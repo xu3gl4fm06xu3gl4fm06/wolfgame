@@ -15,7 +15,9 @@ services:
     runtime: node
     plan: free
     name: wolfgame
-    buildCommand: npm ci && npm run build
+    # NODE_ENV=production 時 npm 會跳過 devDependencies，導致 tsc/vite/@types 缺失。
+    # 明確加 --include=dev（repo 內 .npmrc 也有雙保險），確保建置工具裝齊。
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: node dist/server/server/index.js
     healthCheckPath: /api/health
     envVars:
