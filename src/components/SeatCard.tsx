@@ -1,0 +1,43 @@
+import type { PublicSeat } from '../../shared/types.js';
+import { cls } from '../helpers.js';
+
+interface Props {
+  seat: PublicSeat;
+  isSelf: boolean;
+  voted?: boolean;
+  onPick?: (seatIndex: number) => void;
+  disabled?: boolean;
+}
+
+// 座位卡：點擊空位入座、點自己離座。他人角色一律不顯示。
+export default function SeatCard({ seat, isSelf, voted = false, onPick, disabled = false }: Props) {
+  const empty = seat.playerId === null;
+  const clickable = !disabled && (empty || isSelf) && Boolean(onPick);
+
+  const label = empty ? '空位・點擊入座' : seat.nickname ?? '玩家';
+  const status = empty
+    ? '空位'
+    : [
+        seat.isHost ? '主持人' : '',
+        seat.ready ? '已準備' : '未準備',
+        seat.alive === false ? '已出局' : seat.alive === true ? '存活' : '',
+      ]
+        .filter(Boolean)
+        .join('・');
+
+  return (
+    <button
+      type="button"
+      className={cls('seat-card', empty && 'seat-empty', isSelf && 'seat-self', clickable && 'seat-clickable')}
+      disabled={disabled || !clickable}
+      onClick={clickable ? () => onPick?.(seat.index) : undefined}
+      title={isSelf ? '點擊離座' : empty ? '點擊入座' : undefined}
+    >
+      <span className="seat-index">{seat.index}</span>
+      <span className="seat-name">{label}</span>
+      <span className="seat-status">{status}</span>
+      {voted && <span className="seat-voted">已投票</span>}
+      {isSelf && <span className="seat-self-tag">我</span>}
+    </button>
+  );
+}

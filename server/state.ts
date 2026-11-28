@@ -1,0 +1,364 @@
+// 伺服端房間狀態：記憶體單例、查詢輔助、唯一視角裁剪入口。
+// 本檔為純狀態操作，不碰任何 IO／socket；視角安全全部集中在 projectStateFor。
+import type {
+  RoomState,
+  Seat,
+  NightActions,
+  ChatMessage,
+  PublicState,
+  PublicSeat,
+  PublicSelf,
+  PublicPrivateInfo,
+  RoleId,
+  Phase,
+} from '../shared/types.js';
+import {
+  ROLE_BY_ID,
+  DEFAULT_CONFIG,
+  MIN_PLAYERS,
+  MAX_PLAYERS,
+  MAX_SEATS,
+  configTotal,
+} from '../shared/constants.js';
+
+// ---------------------------------------------------------------------------
+// 初始狀態與單例
+// ---------------------------------------------------------------------------
+
+function emptyNightActions(): NightActions {
+  return {
+    guardTarget: null,
+    lastGuardTarget: null,
+    wolfVotes: {},
+    wolfTarget: null,
+    witchSaveUsed: false,
+    witchPoisonUsed: false,
+    witchSaveTarget: null,
+    witchPoisonTarget: null,
+    seerResults: {},
+    poisonedVictims: [],
+  };
+}
+
+export function createInitialState(): RoomState {
+  const seats: Seat[] = Array.from({ length: MAX_SEATS }, (_, i) => ({
+    index: i + 1,
+    playerId: null,
+    nickname: null,
+    online: false,
+    ready: false,
+    role: null,
+    alive: null,
+    isHost: false,
+  }));
+
+  return {
+    phase: 'WAITING',
+    seats,
+    config: null,
+    configDraft: structuredClone(DEFAULT_CONFIG),
+    speechQueue: [],
+    speakerIndex: 0,
+    currentSpeakerId: null,
+    deadline: 0,
+    nightActions: emptyNightActions(),
+    nightSubmitted: {},
+    votes: {},
+    pkCandidates: [],
+    messages: [],
+    history: [],
+    round: 0,
+    phaseToken: 0,
+    lastWordsQueue: [],
+    hunterPending: null,
+    killedTonight: [],
+    exileTarget: null,
+    winner: null,
+    sheriffId: null,
+    revealedRoles: null,
+    started: false,
+    lastActiveAt: Date.now(),
+  };
+}
+
+let singleton: RoomState = createInitialState();
+
+export function getState(): RoomState {
+  return singleton;
+}
+
+export function resetState(): RoomState {
+  singleton = createInitialState();
+  return singleton;
+}
+
+// ---------------------------------------------------------------------------
+// 查詢輔助
+// ---------------------------------------------------------------------------
+
+export function findSeatByPlayerId(s: RoomState, pid: string): Seat | undefined {
+  return s.seats.find((seat) => seat.playerId === pid);
+}
+
+export function findSeatByNickname(s: RoomState, n: string): Seat | undefined {
+  return s.seats.find((seat) => seat.nickname === n);
+}
+
+export function seatedPlayers(s: RoomState): Seat[] {
+  return s.seats.filter((seat) => seat.playerId !== null);
+}
+
+export function livingPlayers(s: RoomState): Seat[] {
+  return s.seats.filter((seat) => seat.playerId !== null && seat.alive === true);
+}
+
+export function nicknameOf(s: RoomState, pid: string | null): string | null {
+  if (pid === null) return null;
+  return findSeatByPlayerId(s, pid)?.nickname ?? null;
+}
+
+export function roleOf(s: RoomState, pid: string): RoleId | null {
+  return findSeatByPlayerId(s, pid)?.role ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// 訊息／上帝台詞
+// ---------------------------------------------------------------------------
+
+export function pushSystemLog(s: RoomState, text: string): void {
+  const ts = Date.now();
+  s.messages.push({
+    channel: 'system_log',
+    senderId: null,
+    nickname: null,
+    text,
+    ts,
+  });
+  s.history.push({ ts, phase: s.phase, text });
+}
+
+export function pushMessage(s: RoomState, m: ChatMessage): void {
+  // 依 channel 標記原樣存放；可見性裁剪統一由 projectStateFor 處理。
+  s.messages.push(m);
+}
+
+// ---------------------------------------------------------------------------
+// 開局檢查
+// ---------------------------------------------------------------------------
+
+export function canStartGame(s: RoomState): { ok: boolean; reason: string | null } {
+  const players = seatedPlayers(s);
+  const n = players.length;
+
+  if (n < MIN_PLAYERS || n > MAX_PLAYERS) {
+    return {
+      ok: false,
+      reason: `入座人數須為 ${MIN_PLAYERS}～${MAX_PLAYERS} 人（目前 ${n} 人）`,
+    };
+  }
+
+  const cfg = s.config ?? s.configDraft;
+  const total = configTotal(cfg);
+  if (total !== n) {
+    return { ok: false, reason: `角色總數（${total}）必須等於入座人數（${n}）` };
+  }
+
+  for (const rc of cfg.roles) {
+    if (!Number.isInteger(rc.count) || rc.count < 0) {
+      return { ok: false, reason: '角色數量設定無效，請輸入非負整數' };
+    }
+    if (rc.count > 0) {
+      const def = ROLE_BY_ID[rc.roleId];
+      if (!def || !def.implemented) {
+        return { ok: false, reason: `角色「${def?.name ?? String(rc.roleId)}」尚未開放，無法開局` };
+      }
+    }
+  }
+
+  if (cfg.sheriffEnabled) {
+    return { ok: false, reason: '警長競選尚未開放，請關閉後再開局' };
+  }
+
+  const notReady = players.filter((p) => !p.ready);
+  if (notReady.length > 0) {
+    return { ok: false, reason: `尚有 ${notReady.length} 位玩家未準備` };
+  }
+
+  return { ok: true, reason: null };
+}
+
+// ---------------------------------------------------------------------------
+// 視角裁剪：唯一防資訊洩露防線
+// ---------------------------------------------------------------------------
+
+function canActNight(phase: Phase, role: RoleId | null, alive: boolean | null): boolean {
+  if (role === null || alive !== true) return false;
+  switch (phase) {
+    case 'NIGHT_GUARD':
+      return role === 'guard';
+    case 'NIGHT_WOLF':
+      return role === 'werewolf';
+    case 'NIGHT_WITCH':
+      return role === 'witch';
+    case 'NIGHT_SEER':
+      return role === 'seer';
+    default:
+      return false;
+  }
+}
+
+export function projectStateFor(s: RoomState, playerId: string): PublicState {
+  const selfSeat = findSeatByPlayerId(s, playerId);
+  const selfRole: RoleId | null = selfSeat?.role ?? null;
+  const selfAlive: boolean | null = selfSeat?.alive ?? null;
+  const selfCamp = selfRole !== null ? (ROLE_BY_ID[selfRole]?.camp ?? null) : null;
+  const isWolf = selfCamp === 'wolf';
+  const isSeer = selfRole === 'seer';
+  const isWitch = selfRole === 'witch';
+  const isGuard = selfRole === 'guard';
+
+  // seats：只輸出 PublicSeat，絕對不含 role。
+  const seats: PublicSeat[] = s.seats.map((st) => ({
+    index: st.index,
+    playerId: st.playerId,
+    nickname: st.nickname,
+    online: st.online,
+    ready: st.ready,
+    alive: st.alive,
+    isHost: st.isHost,
+  }));
+
+  const self: PublicSelf = {
+    playerId,
+    seatIndex: selfSeat?.index ?? null,
+    isHost: selfSeat?.isHost ?? false,
+    role: selfRole,
+    alive: selfAlive,
+  };
+
+  // 狼隊資訊：只給狼陣營，內容只有 playerId，不含任何 role。
+  const wolfTeammates: string[] = isWolf
+    ? s.seats
+        .filter(
+          (st) =>
+            st.playerId !== null &&
+            st.playerId !== playerId &&
+            st.role !== null &&
+            ROLE_BY_ID[st.role]?.camp === 'wolf',
+        )
+        .map((st) => st.playerId as string)
+    : [];
+  const wolfTarget: string | null = isWolf ? s.nightActions.wolfTarget : null;
+
+  // 預言家結果：只給預言家本人。
+  const seerResult = isSeer && s.nightActions.seerResults[playerId]
+    ? [s.nightActions.seerResults[playerId]]
+    : [];
+
+  // 女巫資訊：只給女巫本人。
+  const privateInfo: PublicPrivateInfo = {
+    wolfTeammates,
+    wolfTarget,
+    seerResult,
+    witchHasAntidote: isWitch && !s.nightActions.witchSaveUsed,
+    witchHasPoison: isWitch && !s.nightActions.witchPoisonUsed,
+    witchVictimTonight: isWitch ? s.nightActions.wolfTarget : null,
+    guardLastTarget: isGuard ? s.nightActions.lastGuardTarget : null,
+    canActNight: canActNight(s.phase, selfRole, selfAlive),
+  };
+
+  // revealedRoles：僅 GAME_OVER 非 null。
+  const revealedRoles: Record<string, RoleId> | null =
+    s.phase === 'GAME_OVER' ? (s.revealedRoles ?? {}) : null;
+
+  // dead_chat 僅 alive === false 的玩家可見；其餘兩個頻道全體可見。
+  const messages: ChatMessage[] = s.messages.filter(
+    (m) =>
+      m.channel === 'system_log' ||
+      m.channel === 'public_speech' ||
+      (m.channel === 'dead_chat' && selfAlive === false),
+  );
+
+  const livingIds = livingPlayers(s).map((st) => st.playerId as string);
+  const voteTargets: string[] | null =
+    s.phase === 'DAY_VOTE'
+      ? livingIds
+      : s.phase === 'EXILE_PK'
+        ? s.pkCandidates.slice()
+        : null;
+
+  const nicknameByPlayerId: Record<string, string> = {};
+  for (const st of s.seats) {
+    if (st.playerId !== null && st.nickname !== null) {
+      nicknameByPlayerId[st.playerId] = st.nickname;
+    }
+  }
+
+  const start = canStartGame(s);
+
+  return {
+    phase: s.phase,
+    round: s.round,
+    phaseToken: s.phaseToken,
+    deadline: s.deadline,
+    seats,
+    self,
+    config: s.config,
+    configDraft: s.configDraft,
+    speechQueue: s.speechQueue.slice(),
+    speakerIndex: s.speakerIndex,
+    currentSpeakerId: s.currentSpeakerId,
+    currentSpeakerNickname: nicknameOf(s, s.currentSpeakerId),
+    messages,
+    history: s.history.slice(),
+    votedCount: Object.keys(s.votes).length,
+    voteTargets,
+    pkCandidates: s.pkCandidates.slice(),
+    privateInfo,
+    winner: s.winner,
+    revealedRoles,
+    hunterShooterId: s.phase === 'HUNTER_SHOOT' ? s.hunterPending : null,
+    lastWordsQueue: s.lastWordsQueue.slice(),
+    sheriffId: s.sheriffId,
+    nicknameByPlayerId,
+    canStart: start.ok,
+    startBlockReason: start.reason,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 狀態機輔助（由 Lead 於整合階段補齊，供 game.ts 使用）
+// ---------------------------------------------------------------------------
+
+/** 進入下一輪夜晚：清空當夜行動，但保留不可連守紀錄與女巫已用藥標記。 */
+export function clearNightForNewRound(s: RoomState): void {
+  const prev = s.nightActions;
+  s.nightActions = {
+    guardTarget: null,
+    lastGuardTarget: prev.guardTarget ?? prev.lastGuardTarget,
+    wolfVotes: {},
+    wolfTarget: null,
+    witchSaveUsed: prev.witchSaveUsed,
+    witchPoisonUsed: prev.witchPoisonUsed,
+    witchSaveTarget: null,
+    witchPoisonTarget: null,
+    seerResults: {},
+    poisonedVictims: [],
+  };
+  s.nightSubmitted = {};
+}
+
+/** 開局時把主持人草稿快照為不可改的 config。 */
+export function cloneConfig(cfg: RoomState['config']): RoomState['config'] {
+  if (!cfg) return null;
+  return structuredClone(cfg);
+}
+
+/** GAME_OVER 公開用：全員 playerId → RoleId（含出局者）。 */
+export function rolesOfAll(s: RoomState): Record<string, RoleId> {
+  const out: Record<string, RoleId> = {};
+  for (const seat of s.seats) {
+    if (seat.playerId && seat.role) out[seat.playerId] = seat.role;
+  }
+  return out;
+}

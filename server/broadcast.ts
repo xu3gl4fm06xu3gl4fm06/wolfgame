@@ -1,0 +1,60 @@
+// 廣播唯一出口：所有伺服端 → 客戶端的訊息都必須經過本檔。
+// 其它檔案禁止呼叫 io.emit / socket.emit。state_update 永遠走 projectStateFor。
+import type { Server } from 'socket.io';
+import type { Phase, RoleId, GameOverPayload, ChatMessage } from '../shared/types.js';
+import { getState, projectStateFor, findSeatByPlayerId } from './state.js';
+
+export interface Broadcaster {
+  broadcast(): void;
+  broadcastMessage(msg: ChatMessage): void;
+  sendTo(socketId: string, playerId: string): void;
+  sendPhaseChanged(phase: Phase, deadline: number): void;
+  sendSpeakerChanged(id: string | null, nickname: string | null, deadline: number): void;
+  sendYourTurn(playerId: string, phase: Phase, deadline: number): void;
+  sendGameOver(winner: 'wolf' | 'good' | null, roles: Record<string, RoleId>): void;
+}
+
+export function createBroadcaster(
+  io: Server,
+  getSocketIds: () => Map<string, string>,
+): Broadcaster {
+  return {
+    broadcast() {
+      const state = getState();
+      for (const [playerId, socketId] of getSocketIds()) {
+        io.to(socketId).emit('state_update', projectStateFor(state, playerId));
+      }
+    },
+    /** 單點回覆該連線的裁剪後全量狀態（resume / request_state 用）。 */
+    sendTo(socketId, playerId) {
+      io.to(socketId).emit('state_update', projectStateFor(getState(), playerId));
+    },
+    /**
+     * 訊息廣播：public_speech / system_log 全體可見，dead_chat 僅出局者可見。
+     * 依視角裁剪後才送出，不直接把同一份訊息丟給所有人。
+     */
+    broadcastMessage(msg) {
+      const state = getState();
+      for (const [playerId, socketId] of getSocketIds()) {
+        const seat = findSeatByPlayerId(state, playerId);
+        if (msg.channel === 'dead_chat' && seat?.alive !== false) continue;
+        io.to(socketId).emit('message', msg);
+      }
+    },
+    sendPhaseChanged(phase, deadline) {
+      io.emit('phase_changed', { phase, deadline });
+    },
+    sendSpeakerChanged(currentSpeakerId, nickname, deadline) {
+      io.emit('speaker_changed', { currentSpeakerId, nickname, deadline });
+    },
+    sendYourTurn(playerId, phase, deadline) {
+      const socketId = getSocketIds().get(playerId);
+      if (!socketId) return;
+      io.to(socketId).emit('your_turn', { phase, deadline });
+    },
+    sendGameOver(winner, roles) {
+      const payload: GameOverPayload = { winner, roles };
+      io.emit('game_over', payload);
+    },
+  };
+}

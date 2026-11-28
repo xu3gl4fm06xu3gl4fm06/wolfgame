@@ -1,0 +1,127 @@
+// 上帝驅動：進 phase 設 deadline、setTimeout 到點自動推進、advanceWhenAllReady 提前推進。
+// 本檔負責排程與廣播，狀態變更一律交給 game.ts 的純函式 transition。
+import type { RoomState, Phase, RoleId } from '../shared/types.js';
+import { transition, allActionsSubmitted } from './game.js';
+import type { GameEvent } from './game.js';
+import { nightActors } from './roleHandlers.js';
+import { nicknameOf } from './state.js';
+import type { Broadcaster } from './broadcast.js';
+
+export interface EngineDeps {
+  getState: () => RoomState;
+  broadcast: () => void;
+  sendPhaseChanged: (phase: Phase, deadline: number) => void;
+  sendSpeakerChanged: (id: string | null, nickname: string | null, deadline: number) => void;
+  sendYourTurn: (playerId: string, phase: Phase, deadline: number) => void;
+  sendGameOver: (winner: 'wolf' | 'good' | null, roles: Record<string, RoleId>) => void;
+}
+
+function secondsFor(state: RoomState, phase: Phase): number {
+  const cfg = state.config;
+  switch (phase) {
+    case 'NIGHT_GUARD':
+    case 'NIGHT_WOLF':
+    case 'NIGHT_WITCH':
+    case 'NIGHT_SEER':
+      return cfg?.nightSeconds ?? 30;
+    case 'DAY_SPEECH': return cfg?.speechSeconds ?? 60;
+    case 'DAY_VOTE':
+    case 'EXILE_PK': return cfg?.voteSeconds ?? 45;
+    case 'LAST_WORDS': return cfg?.lastWordsSeconds ?? 60;
+    case 'HUNTER_SHOOT': return cfg?.nightSeconds ?? 30;
+    case 'DAWN':
+    case 'CHECK_WIN': return 1; // 結算展示極短，避免卡局
+    case 'SHERIFF_ELECTION': return 1; // Phase 1 跳過
+    default: return 0;
+  }
+}
+
+/** 該 phase 逾時時要送給 transition 的事件。 */
+function timeoutEvent(phase: Phase): GameEvent | null {
+  switch (phase) {
+    case 'NIGHT_GUARD':
+    case 'NIGHT_WOLF':
+    case 'NIGHT_WITCH':
+    case 'NIGHT_SEER': return { type: 'NIGHT_TIMEOUT' };
+    case 'DAWN': return { type: 'DAWN_DONE' };
+    case 'SHERIFF_ELECTION': return { type: 'SHERIFF_DONE' };
+    case 'DAY_SPEECH': return { type: 'SPEECH_NEXT' };
+    case 'DAY_VOTE': return { type: 'VOTE_TIMEOUT' };
+    case 'EXILE_PK': return { type: 'PK_TIMEOUT' };
+    case 'LAST_WORDS': return { type: 'LAST_WORDS_NEXT' };
+    case 'HUNTER_SHOOT': return { type: 'HUNTER_TIMEOUT' };
+    case 'CHECK_WIN': return { type: 'CHECK_WIN_DONE' };
+    default: return null;
+  }
+}
+
+export class GodEngine {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private token = 0;
+
+  constructor(private deps: EngineDeps) {}
+
+  stop(): void {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+  }
+
+  /** 進 phase：設 deadline、清舊 timer、廣播 phase_changed / speaker_changed / your_turn。 */
+  enterPhase(phase: Phase): void {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    const state = this.deps.getState();
+    const secs = secondsFor(state, phase);
+    state.deadline = secs > 0 ? Date.now() + secs * 1000 : 0;
+    this.token = state.phaseToken;
+    this.deps.sendPhaseChanged(phase, state.deadline);
+    if (phase === 'DAY_SPEECH' || phase === 'LAST_WORDS') {
+      this.deps.sendSpeakerChanged(state.currentSpeakerId, nicknameOf(state, state.currentSpeakerId), state.deadline);
+    }
+    // 夜晚「輪到你行動」只送相關角色
+    for (const pid of nightActors(state)) {
+      this.deps.sendYourTurn(pid, phase, state.deadline);
+    }
+    this.deps.broadcast();
+
+    if (phase === 'WAITING' || phase === 'GAME_OVER' || secs <= 0) return;
+    this.timer = setTimeout(() => {
+      const cur = this.deps.getState();
+      // 舊 timer 回呼：phaseToken 或 phase 已變 → 丟棄，避免重放
+      if (cur.phaseToken !== this.token || cur.phase !== phase) return;
+      const ev = timeoutEvent(phase);
+      if (ev) this.apply(ev);
+    }, secs * 1000);
+  }
+
+  /** transition 後依新的 state.phase 決定 enterPhase，並補送結束／持麥者事件。 */
+  apply(event: GameEvent): void {
+    const state = this.deps.getState();
+    const before = state.phase;
+    const tokenBefore = state.phaseToken;
+    transition(state, event);
+    const after = state.phase;
+    if (after === 'GAME_OVER' && before !== 'GAME_OVER') {
+      this.deps.sendGameOver(state.winner, state.revealedRoles ?? {});
+    }
+    // phase 變了，或同 phase 但 phaseToken 變了（例如 SPEECH_NEXT 換持麥者、
+    // 夜間行動提交後推進），都要重新 enterPhase 重設 deadline 與 timer。
+    if (after !== before || state.phaseToken !== tokenBefore) {
+      this.enterPhase(after);
+    } else {
+      // 純狀態更新（例如投票累加、發言推播）：只廣播最新狀態
+      this.deps.broadcast();
+    }
+  }
+
+  /** advanceWhenAllReady：所有應行動者都提交時提前推進。 */
+  onActionComplete(): void {
+    const state = this.deps.getState();
+    if (!state.config?.advanceWhenAllReady) return;
+    if (!allActionsSubmitted(state)) return;
+    const ev = timeoutEvent(state.phase);
+    if (ev) this.apply(ev);
+  }
+
+  startFromWaiting(): void {
+    this.apply({ type: 'START_GAME' }); // transition 已進 NIGHT_GUARD，apply 會自動 enterPhase
+  }
+}

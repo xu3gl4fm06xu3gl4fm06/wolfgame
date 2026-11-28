@@ -1,0 +1,32 @@
+# Render Blueprint（Infrastructure as Code）
+# 官方規格：https://render.com/docs/blueprint-spec
+#
+# 【保底路線】Render Free Web Service + Custom Domain + DNS CNAME 指向 onrender.com。
+# 【不可寫 cloudflared】Render Free 無 SSH / Shell access，無法在主機跑 cloudflared，
+#   Cloudflare Tunnel 只適用 Oracle／自有 VM。詳見 README「查證更正與爭議」b 點。
+# 【自帶 TLS】Render 負載平衡器終止 HTTPS、HTTP→HTTPS 導向、並支援 WebSocket，
+#   不需要 nginx、不需要自己管憑證。
+# 參考：https://render.com/docs/free
+#       https://render.com/docs/web-services
+#       https://render.com/docs/custom-domains
+
+services:
+  - type: web
+    runtime: node
+    plan: free
+    name: wolfgame
+    buildCommand: npm ci && npm run build
+    startCommand: node dist/server/server/index.js
+    healthCheckPath: /api/health
+    envVars:
+      # Render 所有 Web Service 的 PORT 預設值為 10000，且必須 bind 0.0.0.0。
+      # 本地 / Oracle 的 config.yml 用的是 3000，兩者不可混用。
+      - key: PORT
+        value: 10000
+      - key: NODE_ENV
+        value: production
+      # sync: false = 不在 Blueprint 內提供值，請到 Render Dashboard
+      # 以 Secret 方式手動填寫（openssl rand -hex 32 產生，至少 32 字元，不得提交）。
+      # production 模式缺 JWT_SECRET 時伺服器會拒絕啟動。
+      - key: JWT_SECRET
+        sync: false

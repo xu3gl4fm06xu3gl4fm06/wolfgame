@@ -1,0 +1,37 @@
+{
+  "name": "wolfgame",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "私人狼人殺網頁：單房間、文字輪麥、主持人配置角色、密碼門禁、伺服端全自動上帝",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run build:server && npm run build:client",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build:client": "vite build",
+    "start": "node dist/server/server/index.js",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "acceptance": "node scripts/acceptance.mjs",
+    "audit": "npm audit --omit=dev"
+  },
+  "dependencies": {
+    "express": "4.22.3",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "socket.io": "4.8.4",
+    "socket.io-client": "4.8.4"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "4.7.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

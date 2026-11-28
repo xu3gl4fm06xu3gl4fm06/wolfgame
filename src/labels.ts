@@ -1,0 +1,56 @@
+import type { Phase, Camp, Channel } from '../shared/types.js';
+
+export const PHASE_LABELS: Record<Phase, string> = {
+  WAITING: '等待大廳',
+  NIGHT_GUARD: '夜晚・守衛',
+  NIGHT_WOLF: '夜晚・狼人',
+  NIGHT_WITCH: '夜晚・女巫',
+  NIGHT_SEER: '夜晚・預言家',
+  DAWN: '天亮',
+  SHERIFF_ELECTION: '警長競選',
+  DAY_SPEECH: '白天・輪麥發言',
+  DAY_VOTE: '白天・投票放逐',
+  EXILE_PK: '放逐・平票 PK',
+  LAST_WORDS: '遺言',
+  HUNTER_SHOOT: '獵人開槍',
+  CHECK_WIN: '勝負判定',
+  GAME_OVER: '遊戲結束',
+};
+
+export const CAMP_LABELS: Record<Camp, string> = {
+  wolf: '狼人陣營',
+  god: '神職',
+  villager: '平民',
+  third: '第三方',
+};
+
+export const CHANNEL_LABELS: Record<Channel, string> = {
+  system_log: '上帝',
+  public_speech: '發言',
+  dead_chat: '死者頻道',
+};
+
+export const NIGHT_PHASES: Phase[] = [
+  'NIGHT_GUARD',
+  'NIGHT_WOLF',
+  'NIGHT_WITCH',
+  'NIGHT_SEER',
+];
+
+export const SPEECH_PHASES: Phase[] = ['DAY_SPEECH', 'LAST_WORDS'];
+
+export const VOTE_PHASES: Phase[] = ['DAY_VOTE', 'EXILE_PK'];
+
+export function winnerLabel(winner: 'wolf' | 'good' | null): string {
+  if (winner === 'wolf') return '狼人勝';
+  if (winner === 'good') return '好人勝';
+  return '勝負未定';
+}
+
+export function formatClock(ts: number): string {
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}

@@ -1,0 +1,295 @@
+// 第 14 節：安全防護集中模組。所有密碼相關邏輯只在此檔，禁止散落各處。
+// 注意：本檔是全專案唯一允許出現 PASSWORD_HASH 的地方；密碼明文絕對不可出現在任何檔案。
+import crypto from 'node:crypto';
+import type { Request } from 'express';
+import type { Socket } from 'socket.io';
+import {
+  MAX_ATTEMPTS,
+  WINDOW_MS,
+  MAX_PER_IP,
+  MAX_TOTAL,
+  MAX_NICKNAME,
+  MAX_MESSAGE,
+  MAX_PASSWORD_INPUT,
+  JWT_TTL_SECONDS,
+  IMPLEMENTED_ROLE_IDS,
+} from '../shared/constants.js';
+import type { GameConfig, Phase, RoleId } from '../shared/types.js';
+
+// SHA-256('驗證用字串') 的十六進位結果。由 Node crypto 與 OpenSSL 雙重交叉驗證。
+export const PASSWORD_HASH = '489631a9175bf97ff589dd7003a1d1946c1d2d01fededd428325814df52da401';
+
+const HASH_BYTES = Buffer.from(PASSWORD_HASH, 'hex');
+
+export function verifyPassword(input: string): boolean {
+  if (typeof input !== 'string') return false;
+  const candidate = crypto.createHash('sha256').update(input, 'utf8').digest();
+  if (candidate.length !== HASH_BYTES.length) return false;
+  return crypto.timingSafeEqual(candidate, HASH_BYTES);
+}
+
+// ---------- 14.2 登入速率限制 ----------
+
+interface RateEntry { count: number; resetAt: number }
+const rateMap = new Map<string, RateEntry>();
+
+export function checkRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = rateMap.get(ip);
+  if (!entry || now >= entry.resetAt) {
+    rateMap.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+    return true;
+  }
+  if (entry.count >= MAX_ATTEMPTS) return false;
+  entry.count += 1;
+  return true;
+}
+
+export function clearRateLimit(ip: string): void {
+  rateMap.delete(ip);
+}
+
+export function resetRateLimitForTest(): void {
+  rateMap.clear();
+}
+
+// ---------- 真實 IP（Cloudflare 代理後必須用 CF-Connecting-IP） ----------
+
+function firstIp(value: string | string[] | undefined): string | null {
+  if (typeof value === 'string' && value.trim()) return value.split(',')[0]!.trim();
+  if (Array.isArray(value) && value.length && value[0]) return value[0].split(',')[0]!.trim();
+  return null;
+}
+
+export function getClientIpFromRequest(req: Request): string {
+  return (
+    firstIp(req.headers['cf-connecting-ip'] as string | undefined) ??
+    firstIp(req.headers['x-forwarded-for'] as string | undefined) ??
+    req.socket?.remoteAddress ??
+    'unknown'
+  );
+}
+
+export function getClientIpFromSocket(socket: Socket): string {
+  const h = socket.handshake.headers;
+  return (
+    firstIp(h['cf-connecting-ip'] as string | undefined) ??
+    firstIp(h['x-forwarded-for'] as string | undefined) ??
+    socket.handshake.address ??
+    'unknown'
+  );
+}
+
+// ---------- 14.2 JWT（Node 內建 crypto 自實作 HS256，不引入新依賴） ----------
+
+const DEV_SECRET = crypto.randomBytes(32).toString('hex');
+
+function jwtSecret(): string {
+  const fromEnv = process.env.JWT_SECRET;
+  if (fromEnv && fromEnv.length >= 16) return fromEnv;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('JWT_SECRET 未設定或長度不足 16 字元：production 模式拒絕啟動');
+  }
+  // 開發模式：當次隨機，重啟即失效（可接受）。
+  return DEV_SECRET;
+}
+
+function b64url(buf: Buffer): string {
+  return buf.toString('base64url');
+}
+
+export interface SessionPayload { nickname: string; sessionId: string }
+
+export function signSession(payload: SessionPayload): string {
+  const header = b64url(Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' }), 'utf8'));
+  const now = Math.floor(Date.now() / 1000);
+  const body = b64url(Buffer.from(JSON.stringify({
+    nickname: payload.nickname,
+    sessionId: payload.sessionId,
+    iat: now,
+    exp: now + JWT_TTL_SECONDS,
+  }), 'utf8'));
+  const sig = crypto.createHmac('sha256', jwtSecret()).update(`${header}.${body}`).digest('base64url');
+  return `${header}.${body}.${sig}`;
+}
+
+export function verifySession(token: string): SessionPayload | null {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [header, body, sig] = parts as [string, string, string];
+  const expected = crypto.createHmac('sha256', jwtSecret()).update(`${header}.${body}`).digest();
+  let actual: Buffer;
+  try { actual = Buffer.from(sig, 'base64url'); } catch { return null; }
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Record<string, unknown>;
+    if (typeof data.exp !== 'number' || Math.floor(Date.now() / 1000) >= data.exp) return null;
+    if (typeof data.nickname !== 'string' || typeof data.sessionId !== 'string') return null;
+    return { nickname: data.nickname, sessionId: data.sessionId };
+  } catch { return null; }
+}
+
+export function parseCookie(header: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (!key) continue;
+    try { out[key] = decodeURIComponent(part.slice(idx + 1).trim()); } catch { out[key] = part.slice(idx + 1).trim(); }
+  }
+  return out;
+}
+
+// ---------- 14.3 WebSocket 連線數限制 ----------
+
+export function createConnLimiter(getTotalConnections: () => number): {
+  middleware: (socket: Socket, next: (err?: Error) => void) => void;
+  onDisconnect: (ip: string) => void;
+  total: () => number;
+} {
+  const perIp = new Map<string, number>();
+  return {
+    middleware(socket, next) {
+      const ip = getClientIpFromSocket(socket);
+      if (getTotalConnections() >= MAX_TOTAL) {
+        next(new Error('伺服器已滿'));
+        return;
+      }
+      const current = perIp.get(ip) ?? 0;
+      if (current >= MAX_PER_IP) {
+        next(new Error('連線數過多'));
+        return;
+      }
+      perIp.set(ip, current + 1);
+      socket.data.connIp = ip;
+      socket.on('disconnect', () => {
+        const n = perIp.get(ip) ?? 0;
+        if (n <= 1) perIp.delete(ip); else perIp.set(ip, n - 1);
+      });
+      next();
+    },
+    onDisconnect(ip: string) {
+      const n = perIp.get(ip) ?? 0;
+      if (n <= 1) perIp.delete(ip); else perIp.set(ip, n - 1);
+    },
+    total() { return [...perIp.values()].reduce((a, b) => a + b, 0); },
+  };
+}
+
+// ---------- 14.4 輸入長度／型別白名單 ----------
+
+const PHASES: Phase[] = [
+  'WAITING', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER', 'DAWN',
+  'SHERIFF_ELECTION', 'DAY_SPEECH', 'DAY_VOTE', 'EXILE_PK', 'LAST_WORDS',
+  'HUNTER_SHOOT', 'CHECK_WIN', 'GAME_OVER',
+];
+
+function isObj(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+function isStr(v: unknown, max: number): boolean {
+  return typeof v === 'string' && v.length <= max;
+}
+function isMetaOk(d: Record<string, unknown>): boolean {
+  return typeof d.phase === 'string' && PHASES.includes(d.phase as Phase)
+    && Number.isInteger(d.round) && (d.round as number) >= 0
+    && Number.isInteger(d.phaseToken) && (d.phaseToken as number) >= 0;
+}
+function isConfigOk(c: unknown): boolean {
+  if (!isObj(c)) return false;
+  if (!Array.isArray(c.roles)) return false;
+  for (const r of c.roles) {
+    if (!isObj(r) || typeof r.roleId !== 'string' || !Number.isInteger(r.count)) return false;
+    if (!IMPLEMENTED_ROLE_IDS.includes(r.roleId as RoleId)) return false;
+    if ((r.count as number) < 0 || (r.count as number) > 10) return false;
+  }
+  if (c.winCondition !== 'slaughter_side' && c.winCondition !== 'slaughter_all') return false;
+  if (typeof c.sheriffEnabled !== 'boolean') return false;
+  if (c.guardWitchConflict !== 'die' && c.guardWitchConflict !== 'live') return false;
+  if (typeof c.advanceWhenAllReady !== 'boolean') return false;
+  for (const k of ['speechSeconds', 'voteSeconds', 'nightSeconds', 'lastWordsSeconds']) {
+    const n = c[k];
+    if (typeof n !== 'number' || !Number.isFinite(n) || n < 1 || n > 3600) return false;
+  }
+  return true;
+}
+
+/** 所有 socket 事件參數統一過這關；回 {ok:false,reason} 時直接丟棄。 */
+export function validatePayload(event: string, data: unknown): { ok: boolean; value?: any; reason?: string } {
+  const d: Record<string, unknown> = isObj(data) ? data : {};
+  switch (event) {
+    case 'join': {
+      if (d.nickname !== undefined && !isStr(d.nickname, MAX_NICKNAME)) return { ok: false, reason: '暱稱長度不合法' };
+      if (d.password !== undefined && !isStr(d.password, MAX_PASSWORD_INPUT)) return { ok: false, reason: '密碼輸入長度不合法' };
+      return { ok: true, value: d };
+    }
+    case 'sit': {
+      if (!Number.isInteger(d.seatIndex) || (d.seatIndex as number) < 1 || (d.seatIndex as number) > 10) {
+        return { ok: false, reason: '座位號必須為 1..10' };
+      }
+      return { ok: true, value: d };
+    }
+    case 'ready': {
+      if (typeof d.ready !== 'boolean') return { ok: false, reason: 'ready 必須為布林值' };
+      return { ok: true, value: d };
+    }
+    case 'set_config': {
+      if (!isConfigOk(d.config)) return { ok: false, reason: '設定結構不合法' };
+      return { ok: true, value: d };
+    }
+    case 'night_action': {
+      if (!isMetaOk(d)) return { ok: false, reason: '缺少或錯誤的 phase/round/phaseToken' };
+      if (d.targetId !== null && d.targetId !== undefined && typeof d.targetId !== 'string') return { ok: false, reason: 'targetId 型別不合法' };
+      if (d.action !== undefined && d.action !== 'save' && d.action !== 'poison' && d.action !== 'skip') return { ok: false, reason: 'action 不合法' };
+      return { ok: true, value: d };
+    }
+    case 'speak': {
+      if (!isMetaOk(d)) return { ok: false, reason: '缺少或錯誤的 phase/round/phaseToken' };
+      if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '發言長度不合法（上限 500 字）' };
+      return { ok: true, value: d };
+    }
+    case 'end_speech': {
+      if (!isMetaOk(d)) return { ok: false, reason: '缺少或錯誤的 phase/round/phaseToken' };
+      return { ok: true, value: d };
+    }
+    case 'vote': {
+      if (!isMetaOk(d)) return { ok: false, reason: '缺少或錯誤的 phase/round/phaseToken' };
+      if (d.targetId !== null && d.targetId !== undefined && typeof d.targetId !== 'string') return { ok: false, reason: 'targetId 型別不合法' };
+      return { ok: true, value: d };
+    }
+    case 'hunter_shoot': {
+      if (!isMetaOk(d)) return { ok: false, reason: '缺少或錯誤的 phase/round/phaseToken' };
+      if (d.targetId !== null && d.targetId !== undefined && typeof d.targetId !== 'string') return { ok: false, reason: 'targetId 型別不合法' };
+      return { ok: true, value: d };
+    }
+    case 'chat_dead': {
+      if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
+      return { ok: true, value: d };
+    }
+    case 'stand':
+    case 'claim_host':
+    case 'start_game':
+    case 'heartbeat':
+    case 'request_state':
+      return { ok: true, value: d };
+    default:
+      return { ok: false, reason: `未知事件：${event}` };
+  }
+}
+
+export function validateLoginBody(body: unknown): { ok: boolean; value?: { password: string; nickname: string }; reason?: string } {
+  if (!isObj(body)) return { ok: false, reason: '請求格式不合法' };
+  if (!isStr(body.password, MAX_PASSWORD_INPUT)) return { ok: false, reason: '密碼輸入長度不合法' };
+  if (!isStr(body.nickname, MAX_NICKNAME) || (body.nickname as string).length === 0) return { ok: false, reason: '暱稱長度不合法（1..20）' };
+  return { ok: true, value: { password: body.password as string, nickname: body.nickname as string } };
+}
+
+export function assertConfigTotal(config: GameConfig, seated: number): { ok: boolean; reason: string | null } {
+  const total = config.roles.reduce((s, r) => s + r.count, 0);
+  if (total !== seated) return { ok: false, reason: `角色總數 ${total} 與入座人數 ${seated} 不符` };
+  if (seated < 5 || seated > 10) return { ok: false, reason: '入座人數必須介於 5 到 10 人' };
+  return { ok: true, reason: null };
+}

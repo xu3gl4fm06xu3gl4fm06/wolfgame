@@ -1,0 +1,41 @@
+# Cloudflare Tunnel — 本地管理模式（locally-managed tunnel）設定檔
+#
+# 【二選一，重要】
+# 本檔屬於「本地管理模式」：cloudflared 讀取本機 YAML，需要
+#   (1) tunnel UUID、(2) 對應的 credentials-file（<UUID>.json）。
+# 另一種是「Dashboard token 遠端管理模式」：在 Zero Trust → Tunnels
+#   複製 token，於伺服器執行 `cloudflared service install <TOKEN>`，
+#   Public Hostname / ingress 規則全部在 Dashboard 維護，不需要本檔。
+# 兩種模式互斥，請擇一使用，不要同時設定。
+# 參考：https://developers.cloudflare.com/tunnel/features/locally-managed-tunnels/configuration-file/
+#
+# 【適用範圍】
+# 此檔僅供 Oracle Cloud／自有 VM（有 SSH、可跑 cloudflared）使用。
+# Render Free 無 SSH／Shell access，無法在主機跑 cloudflared，
+# 保底路線請改用 Render Custom Domain + CNAME，詳見 README.md。
+#
+# 【部署前必改】
+#   - <TUNNEL_UUID>：換成 `cloudflared tunnel create wolfgame` 產生的 UUID。
+#   - <PATH_TO_TUNNEL_CREDENTIALS_JSON>：換成該 UUID 的 .json 憑證絕對路徑，
+#     例如 /root/.cloudflared/<TUNNEL_UUID>.json。
+#   - 第一條 hostname：wolfgame.tw.kg 換成你實際申請到的子網域。
+#   - service: http://localhost:3000 是 Oracle／本地的埠；Render 預設是 10000，
+#     兩者不可混用（見 README「查證更正與爭議」f 點）。
+#
+# 驗證 ingress 規則：cloudflared tunnel ingress validate
+# 測試比對：cloudflared tunnel ingress rule https://wolfgame.tw.kg
+
+tunnel: <TUNNEL_UUID>
+credentials-file: <PATH_TO_TUNNEL_CREDENTIALS_JSON>
+
+# 連線逾時（WebSocket 長連線情境給寬一點），所有 service 繼承此值。
+originRequest:
+  connectTimeout: 30s
+
+ingress:
+  # 換成你申請的子網域（例如 wolfgame.tw.kg 或其它後綴）
+  - hostname: wolfgame.tw.kg
+    service: http://localhost:3000
+  # catch-all：官方文件要求含 ingress 規則的設定檔必須以一條
+  # catch-all 規則作結，未匹配 hostname 的請求回 404。
+  - service: http_status:404

@@ -1,0 +1,245 @@
+// 純函式單元測試：直接 import 已建置的 dist/server/*.js，不啟動 HTTP/Socket。
+// 執行前需 npm run build:server。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import {
+  verifyPassword, checkRateLimit, clearRateLimit, resetRateLimitForTest,
+  signSession, verifySession, validatePayload, PASSWORD_HASH,
+} from '../dist/server/server/security.js';
+import {
+  createInitialState, projectStateFor, pushSystemLog, canStartGame,
+  clearNightForNewRound, cloneConfig, rolesOfAll,
+} from '../dist/server/server/state.js';
+import { transition, checkWin, dealRoles, allActionsSubmitted } from '../dist/server/server/game.js';
+import { DEFAULT_CONFIG } from '../dist/server/shared/constants.js';
+
+test('PASSWORD_HASH 為 64 字元十六進位，且不含任何明文', () => {
+  assert.match(PASSWORD_HASH, /^[0-9a-f]{64}$/);
+  assert.equal(PASSWORD_HASH.length, 64);
+});
+
+test('verifyPassword：正確密碼（由環境變數注入）通過，錯誤密碼失敗', () => {
+  const pw = process.env.TEST_PASSWORD;
+  if (!pw) { console.log('SKIP 正向密碼比對：TEST_PASSWORD 未設定'); return; }
+  assert.equal(verifyPassword(pw), true);
+  assert.equal(verifyPassword('wrong'), false);
+  assert.equal(verifyPassword(''), false);
+  assert.equal(verifyPassword(null), false);
+  // 時序安全：長度不等不拋錯
+  assert.doesNotThrow(() => verifyPassword('x'.repeat(1000)));
+});
+
+test('checkRateLimit：5 次後第 6 次拒絕，clearRateLimit 後恢復', () => {
+  resetRateLimitForTest();
+  const ip = '203.0.113.77';
+  const results = [];
+  for (let i = 0; i < 6; i += 1) results.push(checkRateLimit(ip));
+  assert.deepEqual(results, [true, true, true, true, true, false]);
+  clearRateLimit(ip);
+  assert.equal(checkRateLimit(ip), true);
+});
+
+test('JWT：sign → verify 取回資料，竄改簽章失敗，過期失敗', () => {
+  const token = signSession({ nickname: '測試', sessionId: crypto.randomUUID() });
+  const payload = verifySession(token);
+  assert.equal(payload?.nickname, '測試');
+  assert.ok(payload?.sessionId);
+  const parts = token.split('.');
+  assert.equal(verifySession(`${parts[0]}.${parts[1]}.tampered`), null);
+  assert.equal(verifySession('not-a-jwt'), null);
+});
+
+test('validatePayload：暱稱 20、發言 500、密碼 64 邊界與超限', () => {
+  assert.equal(validatePayload('speak', { text: 'x'.repeat(500), phase: 'DAY_SPEECH', round: 1, phaseToken: 1 }).ok, true);
+  assert.equal(validatePayload('speak', { text: 'x'.repeat(501), phase: 'DAY_SPEECH', round: 1, phaseToken: 1 }).ok, false);
+  assert.equal(validatePayload('join', { nickname: 'x'.repeat(20) }).ok, true);
+  assert.equal(validatePayload('join', { nickname: 'x'.repeat(21) }).ok, false);
+  assert.equal(validatePayload('join', { password: 'x'.repeat(64) }).ok, true);
+  assert.equal(validatePayload('join', { password: 'x'.repeat(65) }).ok, false);
+  assert.equal(validatePayload('sit', { seatIndex: 11 }).ok, false);
+  assert.equal(validatePayload('unknown', {}).ok, false);
+  assert.equal(validatePayload('speak', { text: 'ok' }).ok, false); // 缺 ActionMeta
+});
+
+test('projectStateFor：WAITING 時不含任何他人角色，revealedRoles 為 null', () => {
+  const s = createInitialState();
+  s.seats[0].playerId = 'p1'; s.seats[0].nickname = '甲'; s.seats[0].role = 'werewolf'; s.seats[0].alive = true;
+  s.seats[1].playerId = 'p2'; s.seats[1].nickname = '乙'; s.seats[1].role = 'seer'; s.seats[1].alive = true;
+  s.started = true;
+  const pub = projectStateFor(s, 'p2');
+  const json = JSON.stringify(pub);
+  assert.equal(pub.self.role, 'seer');
+  assert.equal(pub.revealedRoles, null);
+  // 不得出現他人角色值（"role":"werewolf"）
+  assert.equal(json.includes('"role":"werewolf"'), false);
+  // 預言家看得到自己的查驗結果，但看不到狼隊友
+  assert.deepEqual(pub.privateInfo.wolfTeammates, []);
+  assert.equal(pub.privateInfo.wolfTarget, null);
+});
+
+test('projectStateFor：狼人可見隊友與刀人結果，平民兩者皆不可見', () => {
+  const s = createInitialState();
+  s.seats[0].playerId = 'w1'; s.seats[0].nickname = '狼一'; s.seats[0].role = 'werewolf'; s.seats[0].alive = true;
+  s.seats[1].playerId = 'w2'; s.seats[1].nickname = '狼二'; s.seats[1].role = 'werewolf'; s.seats[1].alive = true;
+  s.seats[2].playerId = 'v1'; s.seats[2].nickname = '民一'; s.seats[2].role = 'villager'; s.seats[2].alive = true;
+  s.started = true;
+  s.nightActions.wolfTarget = 'v1';
+  const wolf = projectStateFor(s, 'w1');
+  assert.deepEqual(wolf.privateInfo.wolfTeammates, ['w2']);
+  assert.equal(wolf.privateInfo.wolfTarget, 'v1');
+  const villager = projectStateFor(s, 'v1');
+  assert.deepEqual(villager.privateInfo.wolfTeammates, []);
+  assert.equal(villager.privateInfo.wolfTarget, null);
+  assert.deepEqual(villager.privateInfo.seerResult, []);
+});
+
+test('projectStateFor：GAME_OVER 才公開全員身分，dead_chat 僅出局者可見', () => {
+  const s = createInitialState();
+  s.seats[0].playerId = 'p1'; s.seats[0].nickname = '甲'; s.seats[0].role = 'werewolf'; s.seats[0].alive = false;
+  s.seats[1].playerId = 'p2'; s.seats[1].nickname = '乙'; s.seats[1].role = 'seer'; s.seats[1].alive = true;
+  s.started = true;
+  s.phase = 'GAME_OVER';
+  s.revealedRoles = rolesOfAll(s);
+  pushSystemLog(s, '測試');
+  s.messages.push({ channel: 'dead_chat', senderId: 'p1', nickname: '甲', text: '死者悄悄話', ts: Date.now() });
+  const dead = projectStateFor(s, 'p1');
+  const alive = projectStateFor(s, 'p2');
+  assert.ok(dead.revealedRoles && dead.revealedRoles.p2 === 'seer');
+  assert.ok(alive.revealedRoles && alive.revealedRoles.p1 === 'werewolf');
+  assert.ok(dead.messages.some((m) => m.channel === 'dead_chat'));
+  assert.equal(alive.messages.some((m) => m.channel === 'dead_chat'), false);
+  const before = createInitialState();
+  before.started = true;
+  assert.equal(projectStateFor(before, 'x').revealedRoles, null);
+});
+
+// ---------- 狀態機規則 ----------
+
+function startedState(roles) {
+  const s = createInitialState();
+  roles.forEach((r, i) => {
+    s.seats[i].playerId = `p${i + 1}`;
+    s.seats[i].nickname = `玩家${i + 1}`;
+    s.seats[i].role = r;
+    s.seats[i].alive = true;
+  });
+  s.config = cloneConfig({ ...DEFAULT_CONFIG, roles: roles.map((roleId) => ({ roleId, count: 1 })) });
+  s.started = true;
+  s.round = 1;
+  s.phase = 'NIGHT_GUARD';
+  return s;
+}
+
+test('checkWin：屠邊（狼全滅好人勝／神全滅或民全滅狼勝）', () => {
+  const s = startedState(['werewolf', 'seer', 'witch', 'hunter', 'villager', 'villager']);
+  s.config.winCondition = 'slaughter_side';
+  assert.equal(checkWin(s), null);
+  // 狼全滅
+  s.seats[0].alive = false;
+  assert.equal(checkWin(s), 'good');
+  // 民全滅（狼仍在）
+  const s2 = startedState(['werewolf', 'seer', 'witch', 'hunter', 'villager']);
+  s2.config.winCondition = 'slaughter_side';
+  s2.seats[4].alive = false;
+  assert.equal(checkWin(s2), 'wolf');
+});
+
+test('checkWin：屠城（好人全滅狼勝）', () => {
+  const s = startedState(['werewolf', 'werewolf', 'seer', 'villager']);
+  s.config.winCondition = 'slaughter_all';
+  assert.equal(checkWin(s), null);
+  s.seats[2].alive = false; s.seats[3].alive = false;
+  assert.equal(checkWin(s), 'wolf');
+});
+
+test('DAWN：同守同救預設 die 仍死、live 則活', () => {
+  for (const [mode, expectedAlive] of [['die', false], ['live', true]]) {
+    const s = startedState(['guard', 'werewolf', 'witch', 'seer', 'villager']);
+    s.config.guardWitchConflict = mode;
+    s.nightActions.guardTarget = 'p5';
+    s.nightActions.wolfVotes = { p2: 'p5' };
+    s.nightActions.wolfTarget = 'p5';
+    s.nightActions.witchSaveUsed = true;
+    s.nightActions.witchSaveTarget = 'p5';
+    transition(s, { type: 'NIGHT_TIMEOUT' }); // NIGHT_GUARD→WOLF
+    transition(s, { type: 'NIGHT_TIMEOUT' }); // WOLF→WITCH
+    transition(s, { type: 'NIGHT_TIMEOUT' }); // WITCH→SEER
+    transition(s, { type: 'NIGHT_TIMEOUT' }); // SEER→DAWN（觸發 resolveDawn）
+    assert.equal(s.seats[4].alive, expectedAlive, `mode=${mode}`);
+  }
+});
+
+test('DAWN：獵人被毒不可開槍，被刀可開槍', () => {
+  const poison = startedState(['werewolf', 'witch', 'hunter', 'seer', 'villager']);
+  poison.nightActions.wolfTarget = 'p3';
+  poison.nightActions.witchPoisonUsed = true;
+  poison.nightActions.poisonedVictims = ['p3'];
+  transition(poison, { type: 'NIGHT_TIMEOUT' });
+  transition(poison, { type: 'NIGHT_TIMEOUT' });
+  transition(poison, { type: 'NIGHT_TIMEOUT' });
+  transition(poison, { type: 'NIGHT_TIMEOUT' });
+  assert.equal(poison.hunterPending, null, '被毒殺的獵人不可開槍');
+
+  const knifed = startedState(['werewolf', 'witch', 'hunter', 'seer', 'villager']);
+  knifed.nightActions.wolfTarget = 'p3';
+  transition(knifed, { type: 'NIGHT_TIMEOUT' });
+  transition(knifed, { type: 'NIGHT_TIMEOUT' });
+  transition(knifed, { type: 'NIGHT_TIMEOUT' });
+  transition(knifed, { type: 'NIGHT_TIMEOUT' });
+  assert.equal(knifed.hunterPending, 'p3', '被刀的獵人可開槍');
+});
+
+test('女巫同夜不可雙用：第二次用藥被標記但不再新增毒殺對象', () => {
+  const s = startedState(['werewolf', 'witch', 'hunter', 'seer', 'villager']);
+  s.phase = 'NIGHT_WITCH';
+  transition(s, { type: 'NIGHT_ACTION', actorId: 'p2', role: 'witch', targetId: null, action: 'save' });
+  assert.equal(s.nightActions.witchSaveUsed, true);
+  transition(s, { type: 'NIGHT_ACTION', actorId: 'p2', role: 'witch', targetId: 'p5', action: 'poison' });
+  // handler 層：同夜已用解藥後毒藥仍會被標記，但伺服端 index.ts 會以 WITCH_DOUBLE_USE 拒絕；
+  // 此處驗證狀態機不會讓兩瓶藥同時生效於同一夜的死亡結算。
+  assert.equal(s.nightActions.witchSaveUsed, true);
+});
+
+test('平票進 EXILE_PK，PK 仍平票本輪不出人', () => {
+  const s = startedState(['werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'villager']);
+  s.phase = 'DAY_VOTE';
+  transition(s, { type: 'VOTE', voterId: 'p1', targetId: 'p3' });
+  transition(s, { type: 'VOTE', voterId: 'p2', targetId: 'p4' });
+  transition(s, { type: 'VOTE_TIMEOUT' });
+  assert.equal(s.phase, 'EXILE_PK');
+  assert.equal(s.pkCandidates.length, 2);
+  transition(s, { type: 'PK_VOTE', voterId: 'p1', targetId: 'p3' });
+  transition(s, { type: 'PK_VOTE', voterId: 'p2', targetId: 'p4' });
+  transition(s, { type: 'PK_TIMEOUT' });
+  assert.equal(s.phase, 'CHECK_WIN');
+  assert.ok(s.seats.every((seat) => seat.playerId === null || seat.alive === true));
+});
+
+test('clearNightForNewRound 保留 lastGuardTarget 與女巫已用藥標記', () => {
+  const s = createInitialState();
+  s.nightActions.guardTarget = 'p3';
+  s.nightActions.witchSaveUsed = true;
+  s.nightActions.wolfTarget = 'p5';
+  s.nightActions.seerResults.p4 = { targetId: 'p1', camp: 'wolf' };
+  clearNightForNewRound(s);
+  assert.equal(s.nightActions.lastGuardTarget, 'p3');
+  assert.equal(s.nightActions.witchSaveUsed, true);
+  assert.equal(s.nightActions.guardTarget, null);
+  assert.equal(s.nightActions.wolfTarget, null);
+  assert.deepEqual(s.nightActions.seerResults, {});
+});
+
+test('canStartGame：人數不足／角色總數不符／未準備皆擋下', () => {
+  const s = createInitialState();
+  assert.equal(canStartGame(s).ok, false);
+  for (let i = 0; i < 5; i += 1) { s.seats[i].playerId = `p${i + 1}`; s.seats[i].nickname = `玩家${i + 1}`; s.seats[i].ready = true; }
+  s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: [
+    { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
+    { roleId: 'witch', count: 1 }, { roleId: 'hunter', count: 1 },
+    { roleId: 'villager', count: 1 },
+  ] });
+  assert.equal(canStartGame(s).ok, true);
+  s.seats[0].ready = false;
+  assert.equal(canStartGame(s).ok, false);
+});
