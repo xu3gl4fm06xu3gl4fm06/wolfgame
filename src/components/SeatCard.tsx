@@ -7,12 +7,26 @@ interface Props {
   voted?: boolean;
   onPick?: (seatIndex: number) => void;
   disabled?: boolean;
+  // 主持人 + WAITING 時，點別人卡片開啟管理選單（踢人）。
+  onHostPick?: (seatIndex: number, playerId: string) => void;
+  hostMode?: boolean;
 }
 
-// 座位卡：點擊空位入座、點自己離座。他人角色一律不顯示。
-export default function SeatCard({ seat, isSelf, voted = false, onPick, disabled = false }: Props) {
+// 座位卡：點擊空位入座、點自己離座；主持人模式下點其他已入座者交給上層處理。
+// 他人角色一律不顯示。
+export default function SeatCard({
+  seat,
+  isSelf,
+  voted = false,
+  onPick,
+  disabled = false,
+  onHostPick,
+  hostMode = false,
+}: Props) {
   const empty = seat.playerId === null;
-  const clickable = !disabled && (empty || isSelf) && Boolean(onPick);
+  const hostClickable = Boolean(hostMode && !isSelf && !empty && onHostPick);
+  const normalClickable = !disabled && (empty || isSelf) && Boolean(onPick);
+  const clickable = !disabled && (normalClickable || hostClickable);
 
   const label = empty ? '空位・點擊入座' : seat.nickname ?? '玩家';
   const status = empty
@@ -25,13 +39,21 @@ export default function SeatCard({ seat, isSelf, voted = false, onPick, disabled
         .filter(Boolean)
         .join('・');
 
+  const handleClick = () => {
+    if (hostClickable) {
+      onHostPick?.(seat.index, seat.playerId as string);
+    } else {
+      onPick?.(seat.index);
+    }
+  };
+
   return (
     <button
       type="button"
       className={cls('seat-card', empty && 'seat-empty', isSelf && 'seat-self', clickable && 'seat-clickable')}
-      disabled={disabled || !clickable}
-      onClick={clickable ? () => onPick?.(seat.index) : undefined}
-      title={isSelf ? '點擊離座' : empty ? '點擊入座' : undefined}
+      disabled={!clickable}
+      onClick={clickable ? handleClick : undefined}
+      title={hostClickable ? '主持人：點擊管理此成員' : isSelf ? '點擊離座' : empty ? '點擊入座' : undefined}
     >
       <span className="seat-index">{seat.index}</span>
       <span className="seat-name">{label}</span>

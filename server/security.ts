@@ -13,6 +13,8 @@ import {
   MAX_PASSWORD_INPUT,
   JWT_TTL_SECONDS,
   IMPLEMENTED_ROLE_IDS,
+  MIN_PLAYERS,
+  MAX_PLAYERS,
 } from '../shared/constants.js';
 import type { GameConfig, Phase, RoleId } from '../shared/types.js';
 
@@ -20,6 +22,31 @@ import type { GameConfig, Phase, RoleId } from '../shared/types.js';
 export const PASSWORD_HASH = '489631a9175bf97ff589dd7003a1d1946c1d2d01fededd428325814df52da401';
 
 const HASH_BYTES = Buffer.from(PASSWORD_HASH, 'hex');
+
+// ---------------------------------------------------------------------------
+// session epoch：每個 process 啟動隨機；關閉房間／閒置清空／重啟後舊 JWT 一律失效。
+// ---------------------------------------------------------------------------
+let sessionEpoch: string = crypto.randomBytes(16).toString('hex');
+
+/** 作廢目前所有已簽發的 JWT（重設房間、伺服器重啟時呼叫）。 */
+export function bumpSessionEpoch(): void {
+  sessionEpoch = crypto.randomBytes(16).toString('hex');
+}
+
+// 被踢出的 sessionId 黑名單（給主持人踢人用）。
+const revokedSessions = new Set<string>();
+
+export function isSessionRevoked(sessionId: string): boolean {
+  return revokedSessions.has(sessionId);
+}
+
+export function revokeSession(sessionId: string): void {
+  revokedSessions.add(sessionId);
+}
+
+export function clearRevokedSessions(): void {
+  revokedSessions.clear();
+}
 
 export function verifyPassword(input: string): boolean {
   if (typeof input !== 'string') return false;
@@ -106,6 +133,7 @@ export function signSession(payload: SessionPayload): string {
   const body = b64url(Buffer.from(JSON.stringify({
     nickname: payload.nickname,
     sessionId: payload.sessionId,
+    epoch: sessionEpoch,
     iat: now,
     exp: now + JWT_TTL_SECONDS,
   }), 'utf8'));
@@ -126,6 +154,8 @@ export function verifySession(token: string): SessionPayload | null {
     const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Record<string, unknown>;
     if (typeof data.exp !== 'number' || Math.floor(Date.now() / 1000) >= data.exp) return null;
     if (typeof data.nickname !== 'string' || typeof data.sessionId !== 'string') return null;
+    // 缺 epoch 或與目前 epoch 不符 → 舊／外來 JWT 一律視為無效。
+    if (typeof data.epoch !== 'string' || data.epoch !== sessionEpoch) return null;
     return { nickname: data.nickname, sessionId: data.sessionId };
   } catch { return null; }
 }
@@ -155,26 +185,25 @@ export function createConnLimiter(getTotalConnections: () => number): {
     middleware(socket, next) {
       const ip = getClientIpFromSocket(socket);
       if (getTotalConnections() >= MAX_TOTAL) {
-        next(new Error('伺服器已滿'));
+        next(Object.assign(new Error('伺服器已滿'), { code: 'SERVER_FULL' as const }));
         return;
       }
       const current = perIp.get(ip) ?? 0;
       if (current >= MAX_PER_IP) {
-        next(new Error('連線數過多'));
+        next(Object.assign(new Error('連線數過多'), { code: 'TOO_MANY_CONNECTIONS' as const }));
         return;
       }
       perIp.set(ip, current + 1);
       socket.data.connIp = ip;
+      // perIp 只靠這裡的 disconnect 遞減，避免與入口層重複扣減。
       socket.on('disconnect', () => {
         const n = perIp.get(ip) ?? 0;
         if (n <= 1) perIp.delete(ip); else perIp.set(ip, n - 1);
       });
       next();
     },
-    onDisconnect(ip: string) {
-      const n = perIp.get(ip) ?? 0;
-      if (n <= 1) perIp.delete(ip); else perIp.set(ip, n - 1);
-    },
+    // 向後相容：入口層已移除對它的呼叫，保留成 no-op 以免重複遞減。
+    onDisconnect(_ip: string) { /* no-op：由 middleware 的 disconnect 統一遞減 */ },
     total() { return [...perIp.values()].reduce((a, b) => a + b, 0); },
   };
 }
@@ -272,9 +301,19 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
     case 'stand':
     case 'claim_host':
     case 'start_game':
+    case 'reset_game':
+    case 'close_room':
+    case 'leave_room':
     case 'heartbeat':
     case 'request_state':
       return { ok: true, value: d };
+    case 'kick_player': {
+      const pid = d.playerId;
+      if (typeof pid !== 'string' || pid.length === 0 || pid.length > 64) {
+        return { ok: false, reason: 'playerId 必須為 1..64 字元的非空字串' };
+      }
+      return { ok: true, value: d };
+    }
     default:
       return { ok: false, reason: `未知事件：${event}` };
   }
@@ -290,6 +329,8 @@ export function validateLoginBody(body: unknown): { ok: boolean; value?: { passw
 export function assertConfigTotal(config: GameConfig, seated: number): { ok: boolean; reason: string | null } {
   const total = config.roles.reduce((s, r) => s + r.count, 0);
   if (total !== seated) return { ok: false, reason: `角色總數 ${total} 與入座人數 ${seated} 不符` };
-  if (seated < 5 || seated > 10) return { ok: false, reason: '入座人數必須介於 5 到 10 人' };
+  if (seated < MIN_PLAYERS || seated > MAX_PLAYERS) {
+    return { ok: false, reason: `入座人數必須介於 ${MIN_PLAYERS} 到 ${MAX_PLAYERS} 人` };
+  }
   return { ok: true, reason: null };
 }

@@ -1,7 +1,7 @@
 // 上帝狀態機：transition(state, event) 為純函式，不依賴 IO，方便單元測試與回放。
 // setTimeout / 廣播由 engine.ts 負責；本檔只改 RoomState。
 import crypto from 'node:crypto';
-import { ROLE_BY_ID, configTotal } from '../shared/constants.js';
+import { ROLE_BY_ID } from '../shared/constants.js';
 import type { RoomState } from '../shared/types.js';
 import type { Phase, RoleId } from '../shared/types.js';
 import {
@@ -216,6 +216,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.started = true;
       state.winner = null;
       state.revealedRoles = null;
+      state.seerHistory = {}; // 新的一局：清空上一局預言家查驗歷史
       state.round = 1;
       state.votes = {};
       state.pkCandidates = [];
@@ -238,6 +239,8 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       }
       const handler = ROLE_HANDLERS[event.role];
       if (handler) handler(state, event.actorId, event.targetId);
+      // 純函式也要標記「已提交」：讓「不查驗」「空守」「空刀」等空行動也算完成。
+      state.nightSubmitted[event.actorId] = true;
       return state;
     }
 
@@ -423,6 +426,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.deadline = 0;
       state.nightActions = emptyNightActions(); // 新的一局：女巫藥與守衛紀錄全部重置
       state.nightSubmitted = {};
+      state.seerHistory = {}; // 回到等待大廳：清空上一局預言家查驗歷史
       pushSystemLog(state, '回到等待大廳，可重新配置角色並開下一局。');
       return state;
     }
@@ -438,17 +442,8 @@ export function allActionsSubmitted(state: RoomState): boolean {
   const phase = state.phase;
   if (['NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER'].includes(phase)) {
     const actors = nightActors(state);
-    if (!actors.length) return false;
-    const na = state.nightActions;
-    return actors.every((pid) => {
-      switch (phase) {
-        case 'NIGHT_GUARD': return na.guardTarget !== null || true; // 守衛可空守，視為已提交
-        case 'NIGHT_WOLF': return pid in na.wolfVotes;
-        case 'NIGHT_WITCH': return true; // 女巫可不用藥，交由明確 skip 或逾時
-        case 'NIGHT_SEER': return na.seerResults[pid] !== undefined;
-        default: return true;
-      }
-    });
+    // 夜晚四階段一律以 nightSubmitted 判定：不查驗／空守／空刀／女巫 skip 皆算已提交。
+    return actors.length > 0 && actors.every((pid) => state.nightSubmitted[pid] === true);
   }
   if (phase === 'DAY_VOTE' || phase === 'EXILE_PK') {
     const alive = livingPlayers(state).length;

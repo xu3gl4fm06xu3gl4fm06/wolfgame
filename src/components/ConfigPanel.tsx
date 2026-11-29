@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ROLE_DEFS, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG } from '../../shared/constants.js';
+import { ROLE_DEFS, PRESET_QUICK_4, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG } from '../../shared/constants.js';
 import type { GameConfig, RoleCount } from '../../shared/types.js';
 import { CAMP_LABELS } from '../labels.js';
 import { cls, countOf, setRoleCount, totalOf, withRoles, wolfGoodRatio } from '../helpers.js';
@@ -93,6 +93,9 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
       </header>
 
       <div className="config-presets">
+        <button type="button" className="btn btn-small" disabled={frozen} onClick={() => applyPreset(PRESET_QUICK_4)}>
+          載入快速 4 人（1狼1預言家2民）
+        </button>
         <button type="button" className="btn btn-small" disabled={frozen} onClick={() => applyPreset(PRESET_STANDARD_9)}>
           載入標準 9 人（3狼3神3民）
         </button>
@@ -193,9 +196,9 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
             {diff === 0 ? (
               <span className="hint-ok">符合入座人數</span>
             ) : diff > 0 ? (
-              <span className="hint-bad">多了 {diff} 人</span>
+              <span className="hint-bad">還缺 {diff} 人入座</span>
             ) : (
-              <span className="hint-bad">還差 {-diff} 人</span>
+              <span className="hint-bad">還缺 {-diff} 張牌</span>
             )}
           </div>
 

@@ -28,8 +28,15 @@
 //     故連線一律 transports:['polling']，確保 Cookie 與 CF-Connecting-IP 真的送達。
 //   - 因無 session 什麼都做不了，「需要 session」的項目在無 TEST_PASSWORD 時一律 SKIP，
 //     避免把「全部被拒」誤判成 PASS（假陽性）。
+//   - 本次改版常數：最少開局人數 MIN_PLAYERS=4（4～10 人）、同一 IP 連線上限
+//     MAX_PER_IP=10（MAX_TOTAL=20）、PRESET_QUICK_4 快速 4 人板子（1 狼 1 神 2 民）。
+//   - 本次改版新增入口／協定：POST /api/logout（清 wolf_session cookie）、
+//     close_room / leave_room / kick_player、room_closed / kicked、session epoch、
+//     IDLE_RESET_MS 閒置清空、WAITING_SEAT_TTL_MS 座位 TTL。
+//     這些需要多條連線與可控計時器，本單連線腳本一律 SKIP 並指向
+//     tests/room-lifecycle.test.mjs（npm test 實際驗證），不假裝 PASS。
 //
-// 事件／欄位依據：CONTRACT.md 第 8 節、shared/types.ts、shared/constants.ts。
+// 事件／欄位依據：shared/types.ts、shared/constants.ts 與各任務契約。
 // 若伺服端實際介面與契約不同，請以伺服端為準並回報給 deploy-owner 調整本腳本。
 
 import { spawn } from 'node:child_process';
@@ -796,11 +803,18 @@ async function testStateNoOtherRole() {
 }
 
 // 這些項目需要「完整開局並跑完整局」，單一 acceptance 連線無法穩定構造
-// （洗牌角色隨機、需 5~10 人全員 ready、需跨多夜與投票）。
-// 它們已由 tests/full-game.test.mjs 以真實 5 人 socket 完整對局驗證：
+// （洗牌角色隨機、需 4~10 人全員 ready、需跨多夜與投票；最少開局人數已由 5 改為 4）。
+// 它們已由 tests/full-game.test.mjs 以真實 5 人 socket 完整對局驗證
+// （5 人仍屬合法的 4～10 人局，且 2 狼 1 預言家 1 女巫 1 民有狼有神有民，不被陣營驗證擋下）：
 //   TEST_PASSWORD=<正確密碼> npm test
 // 此處明確 SKIP 並指向該整合測試，不假裝 PASS、也不讓讀者誤以為未驗證。
 const FULL_GAME_NOTE = '已由 tests/full-game.test.mjs 完整對局整合測試實際驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
+
+// 本次改版新增的房間生命週期項目（關閉房間／個人離開／踢人／閒置清空／座位 TTL／
+// session epoch／4 人開局／同 IP 連線上限 10／同暱稱／主持接手…）需要多條連線與
+// 可控計時器，單連線 acceptance 無法乾淨構造，一律明確 SKIP 並指向
+// tests/room-lifecycle.test.mjs（npm test 會實際執行），不假裝 PASS。
+const LIFECYCLE_NOTE = '已由 tests/room-lifecycle.test.mjs 以多條 spawn server 整合測試實際驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
 
 async function testWolfPrivateInfo() {
   skip('狼人可見隊友／刀人而平民不可見', FULL_GAME_NOTE);
@@ -861,6 +875,27 @@ async function testWinAndGameOver() {
   skip('勝負判定與 GAME_OVER 全員身分', FULL_GAME_NOTE);
 }
 
+/**
+ * 本次改版新增的房間生命週期驗收項目：這些都需要多條連線、主持人／非主持人並存，
+ * 或可控的 IDLE_RESET_MS / WAITING_SEAT_TTL_MS 計時器，單連線 acceptance 無法乾淨構造。
+ * 一律明確 SKIP 並指向 tests/room-lifecycle.test.mjs（npm test 會實際 spawn server 驗證），
+ * 絕不把「沒測」寫成 PASS。密碼依舊只從 TEST_PASSWORD 注入。
+ */
+async function testLifecycleSkips() {
+  group('本次改版：房間生命週期（詳見 room-lifecycle.test.mjs）');
+  skip('最少開局人數 4 人（快速 4 人板子 1 狼 1 神 2 民）', LIFECYCLE_NOTE);
+  skip('同一 IP 連線上限 10（第 11 條 connect_error TOO_MANY_CONNECTIONS）', LIFECYCLE_NOTE);
+  skip('主持人關閉房間 close_room → room_closed(host_closed)、舊 cookie 失效', LIFECYCLE_NOTE);
+  skip('主持人踢人 kick_player → kicked、被踢者須重新登入', LIFECYCLE_NOTE);
+  skip('個人換暱稱／離開 leave_room（WAITING 可用、遊戲中 PHASE_NOT_ALLOWED）', LIFECYCLE_NOTE);
+  skip('個人離開後 POST /api/logout 清除 wolf_session cookie', LIFECYCLE_NOTE);
+  skip('20 分鐘閒置自動清空（IDLE_RESET_MS，測試以環境變數縮短）', LIFECYCLE_NOTE);
+  skip('WAITING 座位 TTL 自動釋放（WAITING_SEAT_TTL_MS）', LIFECYCLE_NOTE);
+  skip('session epoch：關房／閒置清空後舊 JWT 失效', LIFECYCLE_NOTE);
+  skip('站起再入座、主持換座位不掉主持、主持離線可接手', LIFECYCLE_NOTE);
+  skip('同暱稱不可搶位、遊戲中新玩家不可亂入', LIFECYCLE_NOTE);
+}
+
 // ---------------- 主流程 ----------------
 async function main() {
   console.log('=== wolfgame 第 12 節自動驗收 ===');
@@ -897,6 +932,8 @@ async function main() {
     await resetRoom(); await testHunterPoison();
     await resetRoom(); await testWitchDoubleUse();
     await resetRoom(); await testWinAndGameOver();
+    // 本次改版新增項目：明確 SKIP 並指向 room-lifecycle.test.mjs，不假裝 PASS。
+    await resetRoom(); await testLifecycleSkips();
   } catch (e) {
     fail('驗收流程未拋出例外', String(e && e.stack ? e.stack : e));
   } finally {

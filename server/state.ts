@@ -19,6 +19,7 @@ import {
   MAX_PLAYERS,
   MAX_SEATS,
   configTotal,
+  campOf,
 } from '../shared/constants.js';
 
 // ---------------------------------------------------------------------------
@@ -63,6 +64,7 @@ export function createInitialState(): RoomState {
     deadline: 0,
     nightActions: emptyNightActions(),
     nightSubmitted: {},
+    seerHistory: {},
     votes: {},
     pkCandidates: [],
     messages: [],
@@ -106,6 +108,24 @@ export function findSeatByNickname(s: RoomState, n: string): Seat | undefined {
 
 export function seatedPlayers(s: RoomState): Seat[] {
   return s.seats.filter((seat) => seat.playerId !== null);
+}
+
+/** 清空一個座位（離座／被踢／TTL 逾期）：身分與遊戲狀態全部清除。 */
+export function releaseSeat(seat: Seat): void {
+  seat.playerId = null;
+  seat.nickname = null;
+  seat.online = false;
+  seat.ready = false;
+  seat.role = null;
+  seat.alive = null;
+  seat.isHost = false;
+}
+
+/** 若目前沒有任何主持人，把第一個在座者設為主持人。 */
+export function assignHostIfNeeded(s: RoomState): void {
+  if (s.seats.some((seat) => seat.isHost)) return;
+  const first = seatedPlayers(s)[0];
+  if (first) first.isHost = true;
 }
 
 export function livingPlayers(s: RoomState): Seat[] {
@@ -179,6 +199,26 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
     return { ok: false, reason: '警長競選尚未開放，請關閉後再開局' };
   }
 
+  // 陣營驗證：屠邊須狼／神／民各至少 1；屠城須至少 1 狼與 1 好人。
+  // 必須在「未準備」檢查之前，讓牌型錯誤明確回報，而不是被準備狀態掩蓋。
+  let wolves = 0;
+  let gods = 0;
+  let villagers = 0;
+  let good = 0;
+  for (const rc of cfg.roles) {
+    const camp = campOf(rc.roleId);
+    if (camp === 'wolf') wolves += rc.count;
+    else if (camp === 'god') { gods += rc.count; good += rc.count; }
+    else if (camp === 'villager') { villagers += rc.count; good += rc.count; }
+  }
+  if (cfg.winCondition === 'slaughter_side') {
+    if (wolves < 1 || gods < 1 || villagers < 1) {
+      return { ok: false, reason: `屠邊牌型至少需 1 狼、1 神、1 民（目前 狼 ${wolves}／神 ${gods}／民 ${villagers}）` };
+    }
+  } else if (wolves < 1 || good < 1) {
+    return { ok: false, reason: `屠城牌型至少需 1 狼、1 好人（目前 狼 ${wolves}／好人 ${good}）` };
+  }
+
   const notReady = players.filter((p) => !p.ready);
   if (notReady.length > 0) {
     return { ok: false, reason: `尚有 ${notReady.length} 位玩家未準備` };
@@ -250,9 +290,12 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     : [];
   const wolfTarget: string | null = isWolf ? s.nightActions.wolfTarget : null;
 
-  // 預言家結果：只給預言家本人。
+  // 預言家結果：seerResult 維持當夜（向後相容）；seerHistory 為跨輪累積。
   const seerResult = isSeer && s.nightActions.seerResults[playerId]
     ? [s.nightActions.seerResults[playerId]]
+    : [];
+  const seerHistory: PublicPrivateInfo['seerHistory'] = isSeer
+    ? (s.seerHistory[playerId] ?? []).slice()
     : [];
 
   // 女巫資訊：只給女巫本人。
@@ -260,6 +303,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     wolfTeammates,
     wolfTarget,
     seerResult,
+    seerHistory,
     witchHasAntidote: isWitch && !s.nightActions.witchSaveUsed,
     witchHasPoison: isWitch && !s.nightActions.witchPoisonUsed,
     witchVictimTonight: isWitch ? s.nightActions.wolfTarget : null,

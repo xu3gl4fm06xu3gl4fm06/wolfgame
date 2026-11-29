@@ -12,6 +12,8 @@ export interface Broadcaster {
   sendSpeakerChanged(id: string | null, nickname: string | null, deadline: number): void;
   sendYourTurn(playerId: string, phase: Phase, deadline: number): void;
   sendGameOver(winner: 'wolf' | 'good' | null, roles: Record<string, RoleId>): void;
+  sendRoomClosed(reason: 'host_closed' | 'idle_reset', message: string): void;
+  sendKicked(socketId: string, message: string): void;
 }
 
 export function createBroadcaster(
@@ -55,6 +57,14 @@ export function createBroadcaster(
     sendGameOver(winner, roles) {
       const payload: GameOverPayload = { winner, roles };
       io.emit('game_over', payload);
+    },
+    /** 房間關閉／閒置清空：對所有連線公告，讓前端回到登入頁並清 cookie。 */
+    sendRoomClosed(reason, message) {
+      io.emit('room_closed', { reason, message });
+    },
+    /** 踢人：只對指定連線送出通知，再由入口端 disconnect。 */
+    sendKicked(socketId, message) {
+      io.to(socketId).emit('kicked', { message });
     },
   };
 }

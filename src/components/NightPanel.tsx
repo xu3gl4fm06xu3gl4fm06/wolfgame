@@ -40,6 +40,8 @@ export default function NightPanel({ state, onNightAction }: Props) {
   const living = state.seats.filter((s) => s.playerId !== null && s.alive !== false);
   const nameOf = (pid: string | null): string =>
     pid === null ? '（無）' : state.nicknameByPlayerId[pid] ?? '未知玩家';
+  // 查驗紀錄以逐晚累積的 seerHistory 為主（向後相容：後端一定會給，缺值時降級空陣列）。
+  const seerHistory = privateInfo.seerHistory ?? [];
 
   const pick = (targetId: string | null, action?: WitchAction) => {
     if (!isMyAction || tokenLocked) return;
@@ -192,13 +194,13 @@ export default function NightPanel({ state, onNightAction }: Props) {
           </div>
           <div className="seer-history">
             <h3 className="mini-title">查驗紀錄</h3>
-            {privateInfo.seerResult.length === 0 ? (
-              <p className="muted">尚無查驗結果。</p>
+            {seerHistory.length === 0 ? (
+              <p className="muted">尚無查驗紀錄</p>
             ) : (
               <ul className="seer-list">
-                {privateInfo.seerResult.map((r, i) => (
+                {seerHistory.map((r, i) => (
                   <li key={`${r.targetId}-${i}`}>
-                    {nameOf(r.targetId)}：{campResultLabel(r.camp)}
+                    第 {i + 1} 次查驗：{nameOf(r.targetId)}：{campResultLabel(r.camp)}
                   </li>
                 ))}
               </ul>

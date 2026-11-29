@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import {
   verifyPassword, checkRateLimit, clearRateLimit, resetRateLimitForTest,
   signSession, verifySession, validatePayload, PASSWORD_HASH,
+  bumpSessionEpoch, revokeSession, isSessionRevoked, clearRevokedSessions,
 } from '../dist/server/server/security.js';
 import {
   createInitialState, projectStateFor, pushSystemLog, canStartGame,
@@ -13,7 +14,7 @@ import {
 } from '../dist/server/server/state.js';
 import { transition, checkWin, dealRoles, allActionsSubmitted } from '../dist/server/server/game.js';
 import { assertSpeakAllowed } from '../dist/server/server/middleware.js';
-import { DEFAULT_CONFIG } from '../dist/server/shared/constants.js';
+import { DEFAULT_CONFIG, MIN_PLAYERS, MAX_PER_IP, PRESET_QUICK_4 } from '../dist/server/shared/constants.js';
 
 test('PASSWORD_HASH 為 64 字元十六進位，且不含任何明文', () => {
   assert.match(PASSWORD_HASH, /^[0-9a-f]{64}$/);
@@ -296,4 +297,146 @@ test('GAME_OVER 後 RESET_GAME 回到等待大廳，可重新開局', () => {
   assert.equal(canStartGame(s).ok, true);
   transition(s, { type: 'START_GAME' });
   assert.equal(s.phase, 'NIGHT_GUARD');
+});
+
+// ---------- 本次改版新增：session epoch / revokedSessions / 開局人數 / 陣營 / seerHistory / nightSubmitted ----------
+// 注意：以下測試一律放在既有 16 個測試之後，避免 bumpSessionEpoch 更動 module 層 epoch 影響前面的 JWT 測試。
+// 每個測試自行 signSession 建立 token，故不受目前 epoch 影響。
+
+test('session epoch：bumpSessionEpoch 後舊 token 失效、新 token 有效', () => {
+  const before = signSession({ nickname: '時期前', sessionId: crypto.randomUUID() });
+  assert.ok(verifySession(before), 'bump 前簽發的 token 應可驗證');
+  bumpSessionEpoch();
+  assert.equal(verifySession(before), null, 'bump 後舊 epoch 的 token 必須失效');
+  const after = signSession({ nickname: '時期後', sessionId: crypto.randomUUID() });
+  assert.ok(verifySession(after), '目前 epoch 簽發的新 token 應可驗證');
+  assert.equal(verifySession(after)?.nickname, '時期後');
+});
+
+test('revokedSessions：revoke / isSessionRevoked / clearRevokedSessions', () => {
+  clearRevokedSessions();
+  const sid = crypto.randomUUID();
+  const other = crypto.randomUUID();
+  assert.equal(isSessionRevoked(sid), false);
+  assert.equal(isSessionRevoked(other), false);
+  revokeSession(sid);
+  assert.equal(isSessionRevoked(sid), true, 'revoke 後應視為已撤銷');
+  assert.equal(isSessionRevoked(other), false, '只撤銷指定 sessionId');
+  clearRevokedSessions();
+  assert.equal(isSessionRevoked(sid), false, 'clear 後應全部恢復');
+});
+
+test('MIN_PLAYERS=4：3 人不可開、4 人可開（快速 4 人板子）', () => {
+  const quickDraft = () => cloneConfig({ ...DEFAULT_CONFIG, roles: PRESET_QUICK_4.map((r) => ({ ...r })) });
+
+  const three = createInitialState();
+  three.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: [
+    { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 }, { roleId: 'villager', count: 1 },
+  ] });
+  for (let i = 0; i < 3; i += 1) {
+    three.seats[i].playerId = `p${i + 1}`;
+    three.seats[i].nickname = `玩家${i + 1}`;
+    three.seats[i].ready = true;
+  }
+  const r3 = canStartGame(three);
+  assert.equal(r3.ok, false, '3 人應被最少人數擋下');
+  assert.match(String(r3.reason), /4/, '理由應明確提到最少 4 人');
+
+  const four = createInitialState();
+  four.configDraft = quickDraft();
+  for (let i = 0; i < 4; i += 1) {
+    four.seats[i].playerId = `p${i + 1}`;
+    four.seats[i].nickname = `玩家${i + 1}`;
+    four.seats[i].ready = true;
+  }
+  const r4 = canStartGame(four);
+  assert.equal(r4.ok, true, `4 人快速板子應可開局：${r4.reason}`);
+});
+
+test('canStartGame 陣營驗證：0 狼／0 神／0 民皆被擋且理由明確', () => {
+  function stateWithRoles(roles) {
+    const s = createInitialState();
+    s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: roles.map((r) => ({ ...r })) });
+    for (let i = 0; i < 4; i += 1) {
+      s.seats[i].playerId = `p${i + 1}`;
+      s.seats[i].nickname = `玩家${i + 1}`;
+      s.seats[i].ready = true;
+    }
+    return s;
+  }
+  const cases = [
+    { name: '0 狼', roles: [
+      { roleId: 'seer', count: 1 }, { roleId: 'witch', count: 1 },
+      { roleId: 'hunter', count: 1 }, { roleId: 'villager', count: 1 },
+    ] },
+    { name: '0 神', roles: [
+      { roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 3 },
+    ] },
+    { name: '0 民', roles: [
+      { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
+      { roleId: 'witch', count: 1 }, { roleId: 'hunter', count: 1 },
+    ] },
+  ];
+  for (const c of cases) {
+    const r = canStartGame(stateWithRoles(c.roles));
+    assert.equal(r.ok, false, `${c.name} 應被陣營驗證擋下`);
+    assert.ok(r.reason && /狼|神|民/.test(r.reason), `${c.name} 的理由應明確提到陣營：${r.reason}`);
+  }
+});
+
+test('seerHistory：START_GAME 清空、兩次查驗逐晚累積、RESET_GAME 清空', () => {
+  const s = createInitialState();
+  s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: PRESET_QUICK_4.map((r) => ({ ...r })) });
+  for (let i = 0; i < 4; i += 1) {
+    s.seats[i].playerId = `p${i + 1}`;
+    s.seats[i].nickname = `玩家${i + 1}`;
+    s.seats[i].ready = true;
+  }
+  // 模擬上一局殘留的查驗歷史
+  s.seerHistory = { p1: [{ targetId: 'p2', camp: 'good' }] };
+  s.phase = 'WAITING';
+  transition(s, { type: 'START_GAME' });
+  assert.deepEqual(s.seerHistory, {}, 'START_GAME 開新局應清空 seerHistory');
+
+  // START_GAME 會洗牌發牌，故從實際發牌結果找出預言家，不寫死座位。
+  const seerSeat = s.seats.find((seat) => seat.role === 'seer');
+  assert.ok(seerSeat?.playerId, '快速 4 人板子應含 1 位預言家');
+  const actorId = seerSeat.playerId;
+  const target = s.seats.find((seat) => seat.playerId && seat.playerId !== actorId);
+  assert.ok(target?.playerId, '應有可查驗的存活對象');
+
+  s.phase = 'NIGHT_SEER';
+  transition(s, { type: 'NIGHT_ACTION', role: 'seer', actorId, targetId: target.playerId });
+  transition(s, { type: 'NIGHT_ACTION', role: 'seer', actorId, targetId: target.playerId });
+  assert.equal(s.seerHistory[actorId]?.length, 2, '兩次查驗應逐晚累積成 2 筆');
+  assert.equal(s.seerHistory[actorId][0].targetId, target.playerId);
+  assert.equal(s.nightActions.seerResults[actorId]?.targetId, target.playerId, '當夜 seerResult 向後相容');
+
+  s.phase = 'GAME_OVER';
+  transition(s, { type: 'RESET_GAME' });
+  assert.deepEqual(s.seerHistory, {}, 'RESET_GAME 應清空 seerHistory');
+});
+
+test('allActionsSubmitted：NIGHT_SEER 以 nightSubmitted 判定，空查驗也算已提交', () => {
+  const s = startedState(['seer', 'werewolf', 'villager', 'villager']);
+  s.phase = 'NIGHT_SEER';
+  if (s.config) s.config.advanceWhenAllReady = true;
+  s.nightSubmitted = {};
+  assert.equal(allActionsSubmitted(s), false, '尚未提交前不應視為全部完成');
+  // p1 為此板子唯一的 NIGHT_SEER 應行動者（預言家）
+  s.nightSubmitted.p1 = true;
+  assert.equal(allActionsSubmitted(s), true, '標記 nightSubmitted 後即視為完成（按「不查驗」也算提交）');
+});
+
+test('連線限制常數：MAX_PER_IP=10、MIN_PLAYERS=4、PRESET_QUICK_4 為 1 狼 1 神 2 民', () => {
+  assert.equal(MAX_PER_IP, 10);
+  assert.equal(MIN_PLAYERS, 4);
+  const total = PRESET_QUICK_4.reduce((n, r) => n + r.count, 0);
+  assert.equal(total, 4, '快速 4 人板子共 4 張牌');
+  const countOf = (ids) => PRESET_QUICK_4
+    .filter((r) => ids.includes(r.roleId))
+    .reduce((n, r) => n + r.count, 0);
+  assert.equal(countOf(['werewolf']), 1, '應含 1 狼');
+  assert.equal(countOf(['seer', 'witch', 'hunter', 'guard']), 1, '應含 1 神（預言家）');
+  assert.equal(countOf(['villager']), 2, '應含 2 民');
 });

@@ -15,8 +15,12 @@ const PW = process.env.TEST_PASSWORD || '';
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
-async function startServer() {
-  const port = 35000 + randomInt(0, 1500);
+// 36500~36799：避開 acceptance.mjs(34000~35999) 與 room-lifecycle.test.mjs(37000+)，
+// 且連跑兩次 npm test 時前一次殘留的 listener 也不會撞到同一 port。
+const PORT_BASE = 36500 + randomInt(0, 200);
+let portSeq = 0;
+
+async function spawnOnPort(port) {
   const base = `http://127.0.0.1:${port}`;
   const proc = spawn(process.execPath, [SERVER], {
     cwd: ROOT,
@@ -24,16 +28,29 @@ async function startServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let err = '';
+  let exited = false;
   proc.stderr.on('data', (d) => { err += String(d); });
+  proc.on('exit', () => { exited = true; });
   for (let i = 0; i < 40; i += 1) {
+    if (exited && /EADDRINUSE/.test(err)) { try { proc.kill('SIGKILL'); } catch {} return { collision: true }; }
     try {
       const r = await fetch(`${base}/api/health`);
       if (r.status === 200) return { proc, base };
     } catch { /* 尚未起來 */ }
     await sleep(100);
   }
-  proc.kill('SIGKILL');
+  try { proc.kill('SIGKILL'); } catch {}
   throw new Error(`伺服器未啟動：${err}`);
+}
+
+async function startServer() {
+  // port 碰撞（EADDRINUSE）時換下一個 port 重試，最多 5 次。
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const port = PORT_BASE + (portSeq++ % 100);
+    const r = await spawnOnPort(port);
+    if (!r.collision) return { proc: r.proc, base: r.base };
+  }
+  throw new Error('無法取得可用測試埠（連續 5 次 EADDRINUSE）');
 }
 
 async function login(base, nick, ip) {
@@ -117,17 +134,36 @@ test('完整對局：開局後視角隔離、狼人/平民差異、投票禁言�
     host.socket.emit('set_config', { config: cfg });
     await sleep(200);
     for (const s of S) s.socket.emit('ready', { ready: true });
-    await sleep(250);
+    // 等所有客戶端的 ready / canStart 狀態同步（polling 廣播密集時需輪詢，避免競態）。
+    for (let i = 0; i < 60 && !host.state?.canStart; i += 1) await sleep(50);
     assert.equal(host.state.canStart, true, `應可開局：${host.state.startBlockReason}`);
 
     host.socket.emit('start_game');
-    const started = await waitPhase(S[0], 'NIGHT_GUARD', 4000);
-    assert.equal(started, 'NIGHT_GUARD', '開局後應進入 NIGHT_GUARD');
+    // 迴歸調整：本次改版後 engine 會對「無角色可動作」的夜晚階段用極短 timer 跳過，
+    // 5 人配置無守衛時 NIGHT_GUARD 可能一閃即逝（約 30ms），輪詢容易錯過。
+    // 故只要求「離開 WAITING 並進入夜晚四階段之一」，不再寫死必須停在 NIGHT_GUARD；
+    // 後續 waitPhase(..., 'NIGHT_WOLF') 等仍照舊，流程不變。
+    const started = await (async () => {
+      for (let i = 0; i < 80; i += 1) {
+        const ph = S[0].state?.phase;
+        if (ph && ph !== 'WAITING') return ph;
+        await sleep(60);
+      }
+      return S[0].state?.phase;
+    })();
+    assert.ok(
+      ['NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER'].includes(started),
+      `開局後應進入夜晚階段，實際 ${started}`,
+    );
+    // 無守衛牌型開局後夜晚階段會以 30ms 連續快轉，state_update 密集；
+    // 等所有客戶端都收到「已發牌」的狀態再檢查角色，避免 polling 競態讀到舊的 WAITING state。
+    for (let i = 0; i < 60 && S.some((s) => s.state?.self?.role == null); i += 1) await sleep(50);
     await sleep(200);
 
     // ---- 開局後每人只看到自己的角色 ----
     for (const s of S) {
       assert.ok(s.state, '應收到 state_update');
+      assert.ok(s.state.self.role, '每個客戶端都應收到自己的角色（發牌後 state 已同步）');
       const json = JSON.stringify(s.state);
       // 除了 self.role、config.roles[].roleId、revealedRoles（GAME_OVER 才有），不得有他人 "role":"..."
       const leaks = json.match(/"role":"(seer|witch|hunter|guard|werewolf|villager)"/g) || [];

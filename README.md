@@ -1,35 +1,48 @@
 # 私人狼人殺（wolfgame）
 
-單房間、文字輪麥的私人狼人殺網頁。前後端即時同步，伺服端全自動上帝（發牌、夜晚結算、白天輪麥、投票、勝負判定），前端以 `state_update` 的 `PublicState` 為唯一真值來源，自己不推導他人角色。入場需密碼門禁，最多 10 人入座、5～10 人開局。
+單房間、文字輪麥的私人狼人殺網頁。前後端即時同步，伺服端全自動上帝（發牌、夜晚結算、白天輪麥、投票、勝負判定），前端以 `state_update` 的 `PublicState` 為唯一真值來源，自己不推導他人角色。入場需密碼門禁，最多 10 人入座、**4～10 人開局**（最少人數由 5 人下修為 4 人，見「本次改版功能與操作」）。
 
-> 本專案狀態保存在**伺服器記憶體**（單例 `RoomState`）。這對免費部署的休眠／重啟行為影響很大，請務必讀「15.6 休眠與保活」與「查證更正與爭議」h 點。
+> 本專案狀態保存在**伺服器記憶體**（單例 `RoomState`）。這對免費部署的休眠／重啟行為影響很大，請務必讀「15.6 休眠與保活」與「查證更正與爭議」h 點；另注意**應用程式本身的 20 分鐘閒置清空**與 Render Free 的 15 分鐘休眠是兩個不同觸發點，見第八節與「本次改版功能與操作」。
+
+> **本次改版（2026-11）**：登入狀態機、最少開局 4 人與快速 4 人板子、同 IP 連線上限放寬到 10、主持人關閉房間／踢人、個人換暱稱／離開、閒置清空與座位 TTL、session epoch、多項 Bug 修復。完整對照見「十二、本次改版功能與操作」。
 
 ---
 
 ## 一、技術棧
 
 - **執行環境**：Node.js ≥ 20（LTS；Oracle init.sh 裝 Node.js 22 LTS）。
-- **後端**：Express 4（HTTP `/api/login`、`/api/health`）、Socket.IO 4（即時事件）。
-- **前端**：React 19 + Vite 7 + TypeScript（ESM，`"type": "module"`）。
-- **安全**：SHA-256 密碼雜湊 + `timingSafeEqual`、以 `JWT_SECRET` 簽章的 session cookie、IP 速率限制與連線數限制、伺服端視角裁剪（`projectStateFor`）。
-- **共用契約**：`shared/types.ts`、`shared/constants.ts`；`CONTRACT.md` 為內部介面契約。
-- **部署**：Oracle Cloud Always Free ARM + Cloudflare Tunnel（首選）／Render Free Web Service + CNAME（保底）。
+- **後端**：Express 4（HTTP `/api/login`、`/api/health`、`/api/logout`、dev-only `/api/test/reset`）、Socket.IO 4（即時事件）。
+- **前端**：React 19 + Vite 7 + TypeScript（ESM，`"type": "module"`）。登入採明確狀態機（`idle / loggingIn / joining`），解決過去「輸入一次後跳出連線中斷、必須填兩次」。
+- **安全**：SHA-256 密碼雜湊 + `timingSafeEqual`、以 `JWT_SECRET` 簽章的 session cookie（附 **session epoch**，關閉房間／閒置清空／重啟後舊 cookie 失效）、IP 速率限制（`MAX_ATTEMPTS=5`／15 分鐘）與連線數限制（**同 IP 10 條**、`MAX_TOTAL=20`）、伺服端視角裁剪（`projectStateFor`）。
+- **共用契約**：`shared/types.ts`、`shared/constants.ts`；`CONTRACT.md` 為內部介面契約。本次改版常數：`MIN_PLAYERS=4`、`MAX_PER_IP=10`、`IDLE_RESET_MS`（20 分）、`WAITING_SEAT_TTL_MS`（2 分）、`PRESET_QUICK_4`。
+- **部署**：Oracle Cloud Always Free ARM + Cloudflare Tunnel（首選）／**Render Free Web Service（保底，目前實際上線）**。現行對外網址 `https://wolfgame-dqvd.onrender.com`。
 
 ## 二、本地啟動
 
 ```bash
-npm ci                # 依 lockfile 安裝依賴
-npm run dev            # 開發模式：同時跑 server + Vite（詳見 scripts/dev.mjs）
+npm ci                 # 依 lockfile 安裝依賴
+npm run typecheck      # 前後端 TypeScript 型別檢查（建議放在 build 前）
 npm run build          # = build:server (tsc) + build:client (vite build)
+npm test               # node --test tests/*.test.mjs
+npm run acceptance     # 第 12 節自動驗收（需先 npm run build，詳見第九節）
+npm run dev            # 開發模式：同時跑 server + Vite（詳見 scripts/dev.mjs）
 npm start              # production 啟動：node dist/server/server/index.js
-npm run typecheck      # 前後端型別檢查
-npm run test           # 19 項測試：18 項純函式單元 + 1 項完整對局整合（node --test tests/*.test.mjs）
-npm run acceptance     # 第 12 節自動驗收（需先 npm run build，詳見第六節）
 npm run audit          # npm audit --omit=dev
 ```
 
+建議的完整順序：`npm ci` → `npm run typecheck` → `npm run build` → `npm test` → `npm run acceptance`。
+
 本地預設 `http://localhost:3000`，健康檢查 `GET /api/health` 應回 200。
-`npm test` 的完整對局整合測試需要正確密碼，請用 `TEST_PASSWORD='<正確密碼>' npm test` 注入（不寫死在檔案）；未注入時該項明確略過，其餘 18 項仍全數執行。僅 `NODE_ENV=development` 才存在的 `POST /api/test/reset` 供驗收案例重置記憶體房間，production 無此端點。
+
+`npm test` 與 `npm run acceptance` 的正向登入／完整對局案例需要正確密碼，請用 `TEST_PASSWORD='<正確密碼>' npm test`／`TEST_PASSWORD='<正確密碼>' npm run acceptance` 注入（**不寫死在任何檔案**）；未注入時該些案例明確輸出 SKIP，其餘仍全數執行。僅 `NODE_ENV=development` 才存在的 `POST /api/test/reset` 供驗收案例重置記憶體房間，production 無此端點。
+
+測試檔案（以 repo 當下實際存在者為準）：
+
+- `tests/unit.test.mjs`：純函式規則單元測試（含 session epoch、revokedSessions、`MIN_PLAYERS=4`、陣營驗證、預言家查驗歷史、`allActionsSubmitted` 空行動也算提交、連線常數等）。
+- `tests/full-game.test.mjs`：真實完整對局整合測試（跑到 `GAME_OVER`）。
+- `tests/room-lifecycle.test.mjs`：本次改版新增的房間生命週期整合測試（登入狀態機、關閉房間、踢人、離開、閒置清空、座位 TTL、同 IP 連線上限等），由測試隊員提供。
+
+**密碼明文零出現**：任何檔案、註解、log、測試、README、env 都不含正確密碼；測試只從 `process.env.TEST_PASSWORD` 取得。
 
 ## 三、環境變數
 
@@ -38,9 +51,13 @@ npm run audit          # npm audit --omit=dev
 | `PORT` | 監聽埠。本地／Oracle 為 `3000`；Render Free 預設 `10000`，且須 bind `0.0.0.0`。 |
 | `NODE_ENV` | `production` 時啟用正式行為；**production 若缺 `JWT_SECRET` 會拒絕啟動**。 |
 | `JWT_SECRET` | Session 簽章密鑰。用 `openssl rand -hex 32` 產生，至少 32 字元，**不得提交**。 |
-| `TEST_PASSWORD` | 僅供 `npm test` 與 `npm run acceptance` 的正向登入／完整對局測試注入（見第六、九節），平時不需設定；**任何檔案都不含正確密碼**。 |
+| `TEST_PASSWORD` | 僅供 `npm test` 與 `npm run acceptance` 的正向登入／完整對局測試注入（見第九、十二節），平時不需設定；**任何檔案都不含正確密碼**。 |
+| `IDLE_RESET_MS` | 房間閒置清空門檻，預設 20 分鐘（`20 * 60 * 1000`）。沒有任何已入座玩家在線達此時間即清空房間與登入狀態；測試可用較小值覆寫。 |
+| `WAITING_SEAT_TTL_MS` | 等待大廳斷線座位保留時間，預設 2 分鐘。遊戲中斷線不套用（保留座位供重連）。 |
 
-複製 `.env.example` 為 `.env` 後自行填值；`.env` 已在 `.gitignore`。**密碼永遠不出現在任何檔案、註解、log、測試、README 或 env 中**；設定檔中僅允許 `JWT_SECRET` 與 `PORT`。
+複製 `.env.example` 為 `.env` 後自行填值；`.env` 已在 `.gitignore`。**密碼永遠不出現在任何檔案、註解、log、測試、README 或 env 中**；設定檔中僅允許 `JWT_SECRET` 與 `PORT`（其餘為選填覆寫值）。
+
+> ⚠️ **GitHub PAT 不得寫入任何檔案**。Public Git Repository 部署若用 PAT 推送遇到 `Invalid username or token`，請改用 GitHub API 或請使用者重新產生 PAT，token 只存在於操作當下，不入庫、不寫進 README／`.env`。
 
 ---
 
@@ -52,7 +69,7 @@ npm run audit          # npm audit --omit=dev
 
 - 官方 [Always Free Resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) 明載：`VM.Standard.A1.Flex` 每月免費 **1,500 OCPU 小時 + 9,000 GB 小時**，對 Always Free 租戶「equivalent to **2 OCPUs and 12 GB of memory**」；Block Volume **200 GB**（開機磁碟與區塊磁碟合計，預設開機磁碟 50 GB）。
 - 原指令寫「**4 核 24GB**」——與上述官方數字不符（應為 2 OCPU / 12 GB）。
-- [Oracle Arm 行銷頁](https://www.oracle.com/cloud/compute/arm/) 又寫「Get a free **64-core** flexible VM」，內文另有「flexible VMs with **up to 80 cores**」「bare metal with 160 cores」等**付費／整體平台**規格描述，與 Always Free 配額是不同層次的东西。
+- [Oracle Arm 行銷頁](https://www.oracle.com/cloud/compute/arm/) 又寫「Get a free **64-core** flexible VM」，內文另有「flexible VMs with **up to 80 cores**」「bare metal with 160 cores」等**付費／整體平台**規格描述，與 Always Free 配額是不同層次的東西。
 - **三者互相矛盾，標註：以 OCI Console 當下顯示的 Always Free 配額為準**（Console → Governance & Administration → Tenancy Management → Limits, Quotas and Usage），行銷頁與舊資料不可直接參考；同一文件也提醒 A1 常見「out of host capacity」需換 availability domain 或稍後重試。
 - 官方並明載**閒置回收**：連續 7 天內 CPU 95 分位 < 20%、網路 < 20%、記憶體 < 20%（記憶體項僅 A1）即可能被 Oracle 回收。**需定期有真實流量**，不能註冊完就放著。
 
@@ -81,7 +98,7 @@ npm run audit          # npm audit --omit=dev
 ### e. Cloudflare 代理後真實 IP 必須用 CF-Connecting-IP
 
 - [Cloudflare HTTP headers](https://developers.cloudflare.com/fundamentals/reference/http-headers/) 明載：`CF-Connecting-IP` 提供連到 Cloudflare 的客戶端 IP；官方建議「look at `CF-Connecting-IP` … instead of `X-Forwarded-For`」（後者可能是逗號串且可被附加偽造）。
-- **否則所有玩家會被算成同一 IP**（Cloudflare edge IP），導致本專案第 14 節的登入速率限制（`MAX_ATTEMPTS=5`）與連線數限制（`MAX_PER_IP=5` / `MAX_TOTAL=20`）誤判，正常人會被誤鎖。
+- **否則所有玩家會被算成同一 IP**（Cloudflare edge IP），導致本專案第 14 節的登入速率限制（`MAX_ATTEMPTS=5`）與連線數限制（本次改版後 **`MAX_PER_IP=10`** / `MAX_TOTAL=20`）誤判，正常人會被誤鎖。同 IP 上限由 5 放寬到 10，正是為了解決「同一個 WiFi 第 6 人進不來」；但標頭沒設好時，10 人仍可能被算成同一 IP 而誤鎖。
 - 本專案 `server/security.ts` 已優先讀取此標頭（`getClientIpFromRequest` / `getClientIpFromSocket`）；`deploy/nginx.conf` 亦轉發 `$http_cf_connecting_ip`。使用 Tunnel 時 cloudflared 亦會帶上該標頭。
 
 ### f. Render 預設 PORT = 10000，不是 3000
@@ -101,6 +118,7 @@ npm run audit          # npm audit --omit=dev
 - 休眠後**本地檔案系統變更全部遺失**（ephemeral filesystem）。本專案狀態在記憶體，**必然丟局**；防重啟丟局（快照／托管）屬 **Phase 2 Redis** 待辦。
 - 另有 **750 Free instance hours / 月**上限（用完暫停至下月）、可能**隨時重啟**、出站流量／build pipeline 分鐘數計入每月免費額度。
 - 因 WebSocket 訊息也算 inbound traffic，遊戲進行中不會休眠；但開局前／散場後會。見 15.6。
+- **本次改版補充**：應用程式另有 20 分鐘閒置清空（`IDLE_RESET_MS`），與此處 15 分鐘平台休眠是不同觸發點；在 Render Free 上通常 15 分鐘休眠先發生，20 分鐘 timer 來不及跑。詳細對照見第八節，勿混為一談。
 
 ---
 
@@ -117,6 +135,15 @@ npm run audit          # npm audit --omit=dev
 
 **切換條件（明確）**：Oracle 註冊需信用卡驗證且常有風控；**若 Oracle 註冊失敗，直接切到 Render**，不要卡在註冊流程。反之若不想管 VM 也直接選 Render，但要接受休眠與丟局。
 
+### 目前實際上線：Render Free（保底路線）
+
+- **對外網址**：`https://wolfgame-dqvd.onrender.com`（Render 提供的 `onrender.com` 子網域；若另綁 Custom Domain 再依 b／f 點加 CNAME，見步驟 5）。
+- **原始碼來源**：**Public Git Repository only**（公開 Git 倉庫 URL）。Render 以「Public Git Repository」方式連來源，不是連 GitHub 帳號授權的私有 repo。
+- **部署方式**：**只能手動部署**。推完 commit 後，到 Render Dashboard 該服務按 **「Deploy latest commit」**（或 Manual Deploy）才會重新建置；**沒有自動部署、沒有 auto-deploy webhook**。請養成「push 完按一下 Deploy latest commit」的習慣，否則線上會停在舊版。
+- **永不綁付款**：本專案維持 **Free plan**，不加信用卡、不升級付費方案、不啟用需綁卡的加值項目。Free 的限制（15 分鐘休眠、750 小時/月、可能隨時重啟）見 h 點；這些限制是本專案刻意接受的取捨。
+- **推送注意**：若 `git push` 使用 PAT 時出現 `Invalid username or token`，代表該 token 無效或權限不足。可改用 GitHub API 上傳／更新檔案，或請使用者重新產生 PAT；**token 不得寫入任何檔案、`.env`、README 或 commit 訊息**。
+- 設定 `JWT_SECRET`（步驟 7）後才會通過 production 啟動檢查；`PORT` 由 Render 給（預設 10000），見 f 點。
+
 ---
 
 ## 六、可自動化產出 vs 需手動完成
@@ -129,11 +156,12 @@ npm run audit          # npm audit --omit=dev
 - `render.yaml`：Render Blueprint。
 - `.env.example`：`PORT` 與 `JWT_SECRET` 說明。
 - `scripts/acceptance.mjs`：第 12 節自動驗收（自行 spawn 建置好的伺服器，每個案例前重置乾淨房間）。
-- `tests/unit.test.mjs`、`tests/full-game.test.mjs`：18 項純函式單元測試＋1 項真實 5 人完整對局整合測試（`npm test`）。
+- `tests/unit.test.mjs`、`tests/full-game.test.mjs`：純函式規則單元測試＋真實完整對局整合測試（`npm test`）。
+- `tests/room-lifecycle.test.mjs`：本次改版新增的房間生命週期整合測試（關閉房間／踢人／離開／閒置清空／座位 TTL／登入狀態機／同 IP 上限），由測試隊員提供。
 
 ### 需手動完成（一律不可自動化）
 
-註冊帳號、申請網域、改 NS、DNS 生效等待、Zero Trust 建 Tunnel 與 token、Oracle 開機器與下載 SSH 金鑰、Render 連 GitHub、Dashboard 填 `JWT_SECRET`、瀏覽器最終確認。以下 15.4 八個步驟逐項列出。
+註冊帳號、申請網域、改 NS、DNS 生效等待、Zero Trust 建 Tunnel 與 token、Oracle 開機器與下載 SSH 金鑰、Render 建服務與**每次手動按 Deploy latest commit**、Dashboard 填 `JWT_SECRET`、瀏覽器最終確認。以下 15.4 八個步驟逐項列出。
 
 ### 15.4 需使用者手動完成的 8 個編號步驟
 
@@ -144,9 +172,9 @@ npm run audit          # npm audit --omit=dev
    > 標註：**僅 Oracle 路線**；若選 `config.yml` 本地管理模式（填 UUID + credentials-file）則**跳過此步**。Render 路線無 SSH，不做此步。
 5. **Public Hostname 設子域名 `wolfgame`、網域選 `tw.kg`、類型 HTTP、URL `localhost:3000`**。
    > 標註：與步驟 4 同屬 **Dashboard token 遠端模式**；與 `config.yml` 本地模式**二選一**。Render 路線改為：Render Dashboard → Custom Domains 加網域 → 在 DNS 加 **CNAME 指向 `onrender.com`** 並按 Render 指示驗證。
-6. **Oracle**：建 ARM `VM.Standard.A1.Flex` + Ubuntu 22.04 映像、下載 SSH 私鑰、連上後 `export REPO_URL=...` 再跑 `deploy/oracle/init.sh`；**或 Render**：連 GitHub 帳號、選 repo、由 `render.yaml` 建立 Blueprint。
+6. **Oracle**：建 ARM `VM.Standard.A1.Flex` + Ubuntu 22.04 映像、下載 SSH 私鑰、連上後 `export REPO_URL=...` 再跑 `deploy/oracle/init.sh`；**或 Render（目前實際採用）**：以 **Public Git Repository** 方式填入公開倉庫 URL、由 `render.yaml` 建立 Blueprint／Web Service，之後每次更新都要**手動按「Deploy latest commit」**，並維持 Free plan、永不綁付款。若 `git push` 的 PAT 出現 `Invalid username or token`，改用 GitHub API 或重新產生 PAT，token 不入庫。
 7. **手動設定 `JWT_SECRET`**：`openssl rand -hex 32` 產生（≥32 字元），寫入 `.env` 或 Render Dashboard 的 Secret / pm2 環境，**不可提交**。
-8. **瀏覽器訪問 `https://wolfgame.tw.kg`**，確認入場頁正常、HTTPS 憑證有效（無警示）、devtools 無連線錯誤，再實際開一局。
+8. **瀏覽器訪問對外網址確認**：目前實際上線為 `https://wolfgame-dqvd.onrender.com`（若已完成自訂網域則為 `https://wolfgame.tw.kg`）。確認入場頁正常、HTTPS 憑證有效（無警示）、devtools 無連線錯誤，再實際開一局。Render Free 首次訪問可能先看到 loading page，等約 1 分鐘喚醒後再測。
 
 ---
 
@@ -157,29 +185,36 @@ npm run audit          # npm audit --omit=dev
 - 相反的 Nginx 案例在 `deploy/nginx.conf`：`proxy_http_version 1.1`、`Upgrade` / `Connection "upgrade"`、`proxy_read_timeout 300s`、`proxy_send_timeout 300s`（**≥300s**）、並轉發 `CF-Connecting-IP`。
 - 所有對外連結與 API 路徑一律用**相對路徑或環境變數**，不得硬編碼 host / IP。`config.yml` 的 `localhost:3000`、Render 的 `10000` 都由各自設定檔管理，不進程式碼。
 
-## 八、15.6 休眠與保活
+## 八、15.6 休眠與保活（含兩個不同閒置機制的誠實對照）
 
-- **行為**：Render Free 15 分鐘無 HTTP 或 WebSocket 流量即休眠；冷啟動約 1 分鐘；休眠後記憶體狀態全丟（必丟局）。Oracle 不會休眠，但有 7 天閒置回收風險（a 點）。
+- **Render Free 休眠（平台層）**：15 分鐘無 HTTP 或 WebSocket 流量即休眠；冷啟動約 1 分鐘；休眠後記憶體狀態全丟（必丟局）。Oracle 不會休眠，但有 7 天閒置回收風險（a 點）。
+- **應用程式 20 分鐘閒置清空（應用層，本次改版新增）**：沒有任何已入座玩家在線滿 `IDLE_RESET_MS`（預設 20 分鐘），伺服端主動 `hardResetRoom`——清狀態、`bumpSessionEpoch()` 讓舊 cookie 失效、廣播 `room_closed{reason:'idle_reset'}`、斷開所有連線。
+- **兩者觸發點不同，請勿混為一談**：
+  - Render 是「平台把整台 instance 停掉」，看的是**有沒有任何 inbound traffic（含 HTTP 與 WebSocket 訊息）**，15 分鐘；清的是**整個 process 的記憶體**，連計時器一起消失。
+  - 應用 idle timer 是「伺服端自己還活著，但沒有任何已入座玩家在線」，20 分鐘；清的是**房間狀態與登入**，process 仍在跑。
+  - 因此在 Render Free 上，**15 分鐘平台休眠通常會先發生**，應用程式的 20 分鐘 timer 根本來不及觸發（instance 已被停掉）。兩者結果「等價」（都是舊局不見、舊登入失效），但**成因與時間點不同**；在自有 VM／Oracle 上才會真的看到 20 分鐘 idle reset。不要把「20 分鐘閒置清空」誤解成「Render 會等 20 分鐘才清」。
 - **開局前 5 分鐘由一位朋友先訪問網址喚醒**，等 loading page 消失、入場頁可操作再邀其他人進來。
-- **可選前端心跳**：本專案協定已有 `heartbeat` / `heartbeat_ack` 事件。建議**僅在 `WAITING` 且有人在線時每 10 分鐘送一次**（低於 15 分鐘門檻即可）；**遊戲進行中靠 WebSocket 訊息本身保活，不額外送心跳**，避免干擾輪麥與計時。
+- **可選前端心跳**：本專案協定已有 `heartbeat` / `heartbeat_ack` 事件。建議**僅在 `WAITING` 且有人在線時每 10 分鐘送一次**（低於 15 分鐘門檻即可）；**遊戲進行中靠 WebSocket 訊息本身保活，不額外送心跳**，避免干擾輪麥與計時。心跳只能避免平台休眠，不能阻止應用 idle timer（後者看的是「已入座玩家在線」）。
 - 防重啟丟局（狀態快照／斷線托管）屬 **Phase 2 Redis**，Phase 1 不做。
 
 ---
 
 ## 九、第 12 節驗收清單逐項對照
 
-以下為純條列。驗證分兩層：`scripts/acceptance.mjs`（單連線、逐項對照第 12 節）與 `tests/*.test.mjs`（`npm test`，含**真實 5 人完整對局**）。另外四項必須部署後人工確認。執行：
+以下為純條列。驗證分兩層：`scripts/acceptance.mjs`（單連線、逐項對照第 12 節）與 `tests/*.test.mjs`（`npm test`，含真實完整對局，以及本次改版新增的 `tests/room-lifecycle.test.mjs` 房間生命週期整合測試）。另外數項必須部署後人工確認。執行：
 
 ```bash
+npm ci
+npm run typecheck
 npm run build
-TEST_PASSWORD='<正確密碼>' npm test           # 19 項：18 純函式 + 1 完整對局（跑到 GAME_OVER）
-TEST_PASSWORD='<正確密碼>' npm run acceptance # PASS 12 / FAIL 0；其餘項目指向整合測試
+TEST_PASSWORD='<正確密碼>' npm test           # 單元 + 完整對局 + 房間生命週期
+TEST_PASSWORD='<正確密碼>' npm run acceptance # 逐項 PASS/FAIL/SKIP
 # 未設定 TEST_PASSWORD 時，正向項目會明確輸出 SKIP，而非假裝 PASS。
 ```
 
-**`npm test` 實際跑過的規則（不是 SKIP）：** `tests/unit.test.mjs` 以純函式狀態機驗證 `verifyPassword`（時序安全）、速率限制 5 次/15 分鐘與成功清除、JWT 簽驗與竄改、`validatePayload` 長度邊界（20/500/64）、`projectStateFor` 六種視角與 `GAME_OVER` 身分公開／`dead_chat` 裁剪、屠邊與屠城勝負、同守同救 `die`/`live`、獵人被毒不可開槍／被刀可開槍、女巫雙藥、平票 PK、`clearNightForNewRound` 保留標記、`canStartGame`；`tests/full-game.test.mjs` 以 5 條真實 socket 完成「登入→入座→準備→配置→開局→夜晚行動→輪麥→投票→出局→勝負」，驗證開局後 `state_update` 不含他人角色、狼人可見隊友／刀人而平民不可見、女巫同夜雙用回 `WITCH_DOUBLE_USE`、投票階段發言被拒、出局者 `public_speech` 被拒而 `dead_chat` 可用且存活者看不到、每階段逾時自動推進不卡局、勝負判定與 `GAME_OVER` 全員 5 人身分公開（`game_over.roles` 同份）。
+**`npm test` 實際跑過的規則（不是 SKIP）：** `tests/unit.test.mjs` 以純函式狀態機驗證 `verifyPassword`（時序安全）、速率限制 5 次/15 分鐘與成功清除、JWT 簽驗與竄改、**session epoch（bump 後舊 token 失效）**、**revokedSessions（revoke/isRevoked/clear）**、`validatePayload` 長度邊界（20/500/64）、`projectStateFor` 六種視角與 `GAME_OVER` 身分公開／`dead_chat` 裁剪、屠邊與屠城勝負、同守同救 `die`/`live`、獵人被毒不可開槍／被刀可開槍、女巫雙藥、平票 PK、`clearNightForNewRound` 保留標記、`canStartGame`（含 **`MIN_PLAYERS=4`**：3 人不可開、4 人可開、**陣營驗證：0 狼／0 神／0 民皆被擋**）、**預言家查驗歷史跨晚累積與 `RESET_GAME` 清空**、**`allActionsSubmitted` 空查驗也算提交**、連線常數（`MAX_PER_IP=10`、`MIN_PLAYERS=4`、`PRESET_QUICK_4`＝1 狼 1 神 2 民共 4 張）；`tests/full-game.test.mjs` 以真實 socket 完成「登入→入座→準備→配置→開局→夜晚行動→輪麥→投票→出局→勝負」，驗證開局後 `state_update` 不含他人角色、狼人可見隊友／刀人而平民不可見、女巫同夜雙用回 `WITCH_DOUBLE_USE`、投票階段發言被拒、出局者 `public_speech` 被拒而 `dead_chat` 可用且存活者看不到、每階段逾時自動推進不卡局、勝負判定與 `GAME_OVER` 全員身分公開（`game_over.roles` 同份）。
 
-**由 `scripts/acceptance.mjs` 自動驗證（PASS 12 / FAIL 0）：**
+**由 `scripts/acceptance.mjs` 自動驗證（輸出 PASS/FAIL/SKIP 與總計，任何 FAIL 時 `process.exitCode=1`）：**
 
 - 伺服器啟動且 `/api/health` 回 200 — 自動。
 - 錯誤密碼無法進入（`POST /api/login` 回 401）— 自動。
@@ -192,7 +227,8 @@ TEST_PASSWORD='<正確密碼>' npm run acceptance # PASS 12 / FAIL 0；其餘項
 - 配置總數不等開局禁用（`canStart: false`）— 自動。
 - WAITING 狀態 `PublicState` 不含他人角色（**RoleId 枚舉精確比對**，白名單：`self.role`、`config/configDraft.roles[].roleId`、僅 `GAME_OVER` 的 `revealedRoles`；`'wolf'` 是 Camp、`'NIGHT_WOLF'` 是 Phase，不算 RoleId）— 自動。
 - 非持麥者 `speak` 被拒（`NOT_YOUR_TURN`）— 自動。
-- 需完整對局的 8 項（開局後視角、狼人／平民差異、投票禁言、出局者頻道、逾時推進、獵人毒殺、女巫雙藥、勝負全員身分）在 acceptance 明確輸出 SKIP 並指向 `tests/full-game.test.mjs` — **這些已由 `npm test` 完整對局實際跑過，不是未驗證**。
+- 需完整對局的項目（開局後視角、狼人／平民差異、投票禁言、出局者頻道、逾時推進、獵人毒殺、女巫雙藥、勝負全員身分）在 acceptance 明確輸出 SKIP 並指向 `tests/full-game.test.mjs` — **這些已由 `npm test` 完整對局實際跑過，不是未驗證**。
+- **本次改版新增的房間生命週期**（登入狀態機不重填兩次、關閉房間／踢人／離開、舊 cookie 失效、閒置清空、座位 TTL、`connect_error` 同 IP 上限 10、`/api/logout`）主要由 `tests/room-lifecycle.test.mjs` 涵蓋；`TEST_PASSWORD` 未設定時，acceptance 對此類項目明確輸出 SKIP 並指向該測試，**不假裝 PASS**。
 
 **必須部署後人工確認（無法在本機自動驗證）：**
 
@@ -230,7 +266,96 @@ npm run audit          # npm audit --omit=dev
 
 - **Phase 2**：斷線重連托管（狀態快照）、**Redis 狀態快照**（防 Render 休眠／重啟丟局，見 h 點）、上警警徽（sheriff）流程、`SHERIFF_ELECTION` 從「保留但跳過」改為實作。
 - **Phase 2 / 3**：擴充角色（`shared/constants.ts` 中 `implemented: false` 的註冊位：白痴、騎士、熊、禁言長老、烏鴉、白狼王、狼美人、狼王、隱狼、投票村民、偵探村民、替補村民、丘比特）、覆盤（歷史回放／`history` 匯出）、多房間、觀戰模式。
-- 心力允許時擴充更多板子組合與長局回放（`tests/full-game.test.mjs` 已可跑完整一局，`npm test` 覆蓋 19 項）。
+- 心力允許時擴充更多板子組合與長局回放（`tests/full-game.test.mjs` 已可跑完整一局；`npm test` 的實際項目數以當下 `node --test tests/*.test.mjs` 輸出為準）。
+
+---
+
+## 十二、本次改版功能與操作（2026-11）
+
+> 本節為改版對照，供工程師與自己查閱；給一般玩家的白話版見手機說明書 `/sdcard/Download/DSH-Go/狼人殺網頁_作品說明書.txt`。以下依實際落地情形據實撰寫，**尚未完成的項目會標註，不假裝已上線**。
+
+### 1. 登入狀態機（修「必須填兩次」）
+
+- 前端 `App.tsx` 集中管理 `authPhase: 'idle' | 'loggingIn' | 'joining'`，並用 `useRef` 保存最新值與 `intentionalDisconnect` flag，避免 stale closure。
+- 流程：`POST /api/login`（`credentials: 'same-origin'`）→ 成功後若已連線則 `disconnect()`，**等 `disconnect` 事件後才 `connect()`**（用 `pendingReconnect` ref，不連續呼叫）→ `connect` 後才 `emit('join', {})` 讓伺服端用 cookie resume。
+- 過去「輸入一次後跳出連線中斷、必須再填一次」的原因，是登入過程中的重連被誤判成異常斷線；現在 `loggingIn` / `joining` 期間的 `disconnect` **不顯示錯誤、不重設表單**，只有 `idle` 且非主動斷線且已 joined 才顯示「連線已中斷，正在重新連線…」。
+- 登入失敗**保留暱稱與密碼欄位**（欄位由 `Entry.tsx` 自己持有，進房後元件卸載才消失）；兩個輸入框加 `autoComplete="off"`，密碼不寫入 localStorage / sessionStorage / log。
+- 新增 `connect_error` 顯示：訊息含「連線數過多」→「同一網路連線數過多，請稍後再試」；「伺服器已滿」→「伺服器已滿，請稍後再試」；其餘→「無法連線至伺服器，請稍後再試」。錯誤碼 `TOO_MANY_CONNECTIONS` / `SERVER_FULL` 由 handshake 透傳。
+- `state_update` 時清除舊錯誤橫幅（避免錯誤一直掛著）。
+
+### 2. 最少開局 4 人與快速 4 人板子
+
+- `MIN_PLAYERS` 由 **5 改為 4**（`MAX_PLAYERS` 仍 10），開局範圍 **4～10 人**。
+- 新增 `PRESET_QUICK_4`：**1 狼、1 預言家、2 村民**（共 4 張），`ConfigPanel` 提供「載入快速 4 人」一鍵載入。
+- `canStartGame` 新增**陣營驗證**：屠邊（`slaughter_side`）須狼 ≥1、神 ≥1、民 ≥1；屠城（`slaughter_all`）須狼 ≥1 且好人 ≥1；`0 狼 / 0 神 / 0 民` 直接擋下並給明確理由，且在 `notReady` 檢查之前。
+- `assertConfigTotal` 的寫死 `seated < 5` 改用 `MIN_PLAYERS`。
+
+### 3. 同一 WiFi／同 IP 連線上限 5 → 10
+
+- `MAX_PER_IP` 由 **5 放寬到 10**（`MAX_TOTAL` 仍 20），解決「全部連同一個 WiFi 時第 6 人進不來」。
+- `createConnLimiter` 移除多餘的 `onDisconnect` 匯出／雙重遞減，只靠 middleware 的 `socket.on('disconnect')` 遞減 perIp；handshake 拒絕時在 err 上帶 `code`。
+- 前提仍是 `CF-Connecting-IP` 必須正確（見查證 e 點）：若標頭沒轉發，10 人仍可能被算成同一 IP。
+
+### 4. 主持人「關閉房間」（大廳與遊戲中皆可）
+
+- 事件 `close_room(ack?)`；僅座位上的主持人可執行，否則 `NOT_HOST`。
+- 成功後 `hardResetRoom('host_closed')`：`engine.stop()`、清所有 idle/TTL timers、`bumpSessionEpoch()`、`clearRevokedSessions()`、`resetState()`、清 `socketIds`、對全員廣播 `room_closed{reason:'host_closed', message:'主持人已關閉房間，請重新登入'}`、約 200ms 後斷開所有連線。
+- 效果：**刪除本局所有資料、所有人回登入頁、舊登入一律失效、可立刻用新暱稱重新登入重進**。
+- 前端 `Lobby`（WAITING）與 `Game`（遊戲中，含 `GAME_OVER`）主持人都看得到「關閉房間」按鈕，點擊先 `window.confirm`。
+
+### 5. 個人「換暱稱／離開」（僅等待大廳）
+
+- 事件 `leave_room(ack?)`；僅允許 `WAITING` 或 `GAME_OVER`，遊戲中回 `PHASE_NOT_ALLOWED`「遊戲進行中不可離開，請等本局結束或由主持人關閉」。
+- 成功：釋放自己座位（原為主持人則 `assignHostIfNeeded` 移交）、清 `socket.data` 身分與 `socketIds`、清 TTL、廣播、若無任何在線入座者則啟動 idle timer；前端隨後 `POST /api/logout` 清 cookie、`socket.disconnect()`、回登入頁，**可換新暱稱重進**。
+- 前端在「我的操作區」提供「換暱稱／離開」按鈕（所有人可見，WAITING 才 enabled），點擊先 `window.confirm`。
+
+### 6. 主持人「踢人」（僅等待大廳）
+
+- 事件 `kick_player({playerId}, ack?)`；須主持人（`NOT_HOST`）、須 WAITING（否則 `PHASE_NOT_ALLOWED`）、目標存在且非自己（`INVALID_TARGET`）。
+- 成功：釋放目標座位、把目標 sessionId 加入 `revokedSessions`、對該 session 的所有分頁送 `kicked{message:'你已被主持人移出房間'}` 後斷線、清 `socketIds` 與 TTL、廣播、必要時啟動 idle timer。
+- 被踢者**須重新登入**（舊 cookie 已被 revoke）；換新暱稱可再加入。
+- 前端：主持人點其他已入座玩家卡片 → 小選單「踢出成員」（紅色 `.btn-danger`）→ `window.confirm` → emit。
+
+### 7. 20 分鐘閒置自動清空
+
+- `IDLE_RESET_MS` 預設 **20 分鐘**（可用環境變數覆寫）。module 層 `idleTimer`，`anySeatedOnline()` 為 false 才啟動；到期再檢查一次，仍無人在線 → `hardResetRoom('idle_reset')`，廣播「房間閒置過久已自動清空，請重新登入」。
+- 與 Render Free 15 分鐘休眠的差異見**第八節**：平台休眠看 inbound traffic、清整個 process；應用 idle 看「已入座玩家在線」、清房間但 process 還活著。在 Render Free 上通常 15 分鐘先發生。
+
+### 8. WAITING 座位 TTL 2 分鐘
+
+- `WAITING_SEAT_TTL_MS` 預設 **2 分鐘**（可覆寫）。等待大廳斷線時 `scheduleSeatTtl(playerId)`，**保留座位 2 分鐘供重新整理**；逾時若仍 offline → `releaseSeat`、若該座位是主持人則 `assignHostIfNeeded`、清 `socketIds`、廣播，並檢查是否該啟動 idle timer。
+- **遊戲中斷線不設 TTL**（保留座位供重連），由 20 分鐘閒置清空兜底。
+- `clearAllTimers()` 在 `hardResetRoom` / dev reset 時清乾淨，避免殘留 callback 打到新 state。
+
+### 9. session epoch 與 `/api/logout`
+
+- `security.ts` module 層 `sessionEpoch = crypto.randomBytes(16).toString('hex')`（每個 process 啟動隨機，非固定 0）。`signSession` 把 `{ epoch }` 寫入 JWT；`verifySession` 比對 `data.epoch === 目前 sessionEpoch`，不符（含缺 epoch）回 null。
+- `bumpSessionEpoch()` 重新產生 → **關閉房間／閒置清空／伺服器重啟後所有舊 cookie 一律失效**。
+- `revokeSession` / `isSessionRevoked` / `clearRevokedSessions` 維護 `Set<string>`，供踢人使用。
+- `POST /api/logout` 回 200 `{ok:true}`，Set-Cookie `wolf_session=; Max-Age=0; Expires=...; Path=/; HttpOnly; SameSite=Lax`（production 加 `Secure`）。前端在 `room_closed` / `kicked` / `leave_room` 成功後都會呼叫它。
+
+### 10. 修復清單（本次一併處理的 Bug）
+
+- 遺言死者可發言（既有）、`GAME_OVER` 可返回大廳（既有，並補上 `validatePayload` 的 `reset_game` 白名單讓它真的能通過，不再被「未知事件」擋下）。
+- **無守衛／女巫／預言家牌型夜晚不再空等 30 秒**：`engine.enterPhase` 偵測該夜間階段 `nightActors(state).length === 0` 時用極短 timer（約 30ms）立即送出 timeout 跳過。
+- **預言家查驗歷史跨晚累積**：`RoomState.seerHistory` + `PublicPrivateInfo.seerHistory`；`START_GAME` / `RESET_GAME` 清空，`START_GAME` 後逐晚 push，`projectStateFor` 只給預言家本人；`clearNightForNewRound` 不清 seerHistory。前端 `NightPanel` 改讀 `seerHistory`。
+- **按「不查驗」不再空等**：`allActionsSubmitted` 改用 `nightSubmitted[pid]`，空行動也算已提交，`NIGHT_SEER` 不再因 `seerResults[pid]` 為空而永遠等。
+- 站起後可再入座（`stand` 不再清 `socket.data.playerId`）。
+- 主持人換座位不掉主持（`sit` 保留 `wasHost` 轉移）。
+- 主持人離線可接手（`claim_host` 允許「無主持人」或「主持人 offline」）。
+- 遊戲中新玩家不可亂入（`GAME_IN_PROGRESS`）。
+- 同暱稱不可搶位（online 同名 → `NICKNAME_TAKEN`；offline 同名視為本人重連可接手）。
+- `socketIds` 正確清理（disconnect 只在 `socketIds.get(playerId) === socket.id` 才 delete）。
+- 連線計數不重複遞減（移除 `connLimiter.onDisconnect`）。
+- `0 狼 / 0 神 / 0 民` 不能開局（陣營驗證）。
+- 大廳提示文案統一（`已入座 X 人／配置 Y 張牌，還缺 Z …`，不再同時出現「多了／還差」矛盾）。
+- 錯誤橫幅會清除（`state_update` 時 `setErrorMsg(null)`）。
+- 每階段不再重複跳「流程已推進」提示。
+
+### 11. 部署（現行）
+
+- **Render Free**、**Public Git Repository only**、**只能手動部署 Deploy latest commit**、**永不綁付款**。網址 `https://wolfgame-dqvd.onrender.com`。詳見第五節「目前實際上線」與第六節步驟 6、8。
+- PAT 處理見第三節紅線與第五節；`Invalid username or token` 時改用 GitHub API 或重新產生 PAT，token 不入任何檔案。
 
 ---
 
@@ -243,5 +368,9 @@ npm run audit          # npm audit --omit=dev
 | `deploy/nginx.conf` | 直接部署時的 nginx 反向代理（Tunnel 情境不需要） |
 | `render.yaml` | Render Blueprint（Free Web Service） |
 | `.env.example` | `PORT` / `JWT_SECRET` 範本 |
-| `scripts/acceptance.mjs` | 第 12 節自動驗收 |
-| `README.md` | 本文件 |
+| `scripts/acceptance.mjs` | 第 12 節自動驗收（PASS/FAIL/SKIP，需先 `npm run build`） |
+| `tests/unit.test.mjs` | 純函式規則單元測試（含 session epoch、`MIN_PLAYERS=4`、陣營驗證、seerHistory） |
+| `tests/full-game.test.mjs` | 真實完整對局整合測試（跑到 `GAME_OVER`） |
+| `tests/room-lifecycle.test.mjs` | 房間生命週期整合測試（本次改版新增，由測試隊員提供） |
+| `/sdcard/Download/DSH-Go/狼人殺網頁_作品說明書.txt` | 給非工程師使用者的白話說明書（手機儲存，不在 repo 內） |
+| `README.md` | 本文件（工程師／維運用完整部署文件） |

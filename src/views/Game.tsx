@@ -14,10 +14,11 @@ interface Props {
   state: PublicState;
   toast: ChatMessage | null; // message 事件即時通知（不進聊天列表）
   onDismissToast: () => void;
+  onCloseRoom: () => void;
 }
 
 // 對局頁：中央上帝日誌、左側玩家列表與角色卡、右側發言／夜晚／投票／結算面板。
-export default function Game({ state, toast, onDismissToast }: Props) {
+export default function Game({ state, toast, onDismissToast, onCloseRoom }: Props) {
   const { self, phase } = state;
   const isDead = self.alive === false;
   const isGameOver = phase === 'GAME_OVER';
@@ -87,6 +88,10 @@ export default function Game({ state, toast, onDismissToast }: Props) {
 
   const backToLobby = () => typedSocket.emit('reset_game');
 
+  const confirmClose = () => {
+    if (window.confirm('關閉後會刪除本局所有資料，所有人回到登入頁，確定？')) onCloseRoom();
+  };
+
   const livingSeats = state.seats.filter((s) => s.playerId !== null);
   // 持麥者即可發言：DAY_SPEECH 為存活玩家，LAST_WORDS 為出局者（遺言）。
   const speakerIsMe = state.currentSpeakerId === self.playerId;
@@ -113,6 +118,11 @@ export default function Game({ state, toast, onDismissToast }: Props) {
         </h1>
         <div className="game-head-right">
           {!isGameOver && <Countdown deadline={state.deadline} suffix=" 後自動推進" />}
+          {self.isHost && (
+            <button type="button" className="btn btn-danger btn-small" onClick={confirmClose}>
+              關閉房間
+            </button>
+          )}
         </div>
       </header>
 

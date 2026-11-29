@@ -80,7 +80,12 @@ const seer: RoleHandler = (state, actorId, targetId) => {
   const target = findSeatByPlayerId(state, chosen);
   if (!target?.role) return;
   const camp: CheckResult = ROLE_BY_ID[target.role].camp === 'wolf' ? 'wolf' : 'good';
-  state.nightActions.seerResults[actorId] = { targetId: chosen, camp };
+  const result = { targetId: chosen, camp };
+  state.nightActions.seerResults[actorId] = result;
+  // 逐晚累積的查驗歷史：跨輪保留，僅開新局／RESET_GAME 時清空。
+  const history = state.seerHistory[actorId];
+  if (history) history.push(result);
+  else state.seerHistory[actorId] = [result];
 };
 
 /** 獵人：無夜間行動；死因判定在 game.ts 的 DAWN / 放逐結算處理。 */

@@ -1,15 +1,19 @@
+import { useState } from 'react';
 import { typedSocket } from '../socket.js';
-import type { GameConfig, PublicState } from '../../shared/types.js';
+import type { GameConfig, PublicSeat, PublicState } from '../../shared/types.js';
 import SeatCard from '../components/SeatCard.js';
 import ConfigPanel from '../components/ConfigPanel.js';
 import { seatCount, totalOf } from '../helpers.js';
 
 interface Props {
   state: PublicState;
+  onCloseRoom: () => void;
+  onLeaveRoom: () => void;
+  onKickPlayer: (playerId: string) => void;
 }
 
 // 等待大廳：10 座位網格 + 準備 / 主持人 + 角色配置 + 開局。
-export default function Lobby({ state }: Props) {
+export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }: Props) {
   const { self, seats } = state;
   const seated = seatCount(state);
   const mySeat = seats.find((s) => s.playerId === self.playerId) ?? null;
@@ -19,11 +23,31 @@ export default function Lobby({ state }: Props) {
   const countMatches = configTotalNum === seated;
   const canStart = state.canStart && countMatches && !frozen;
 
+  // 「成為主持人」只在無主持人，或主持人離線時顯示。
+  const hostSeat = seats.find((s) => s.isHost) ?? null;
+  const canClaimHost = !iAmHost && !frozen && (!hostSeat || !hostSeat.online);
+
+  // 主持人踢人選單（僅 WAITING）。
+  const [kickTarget, setKickTarget] = useState<PublicSeat | null>(null);
+
   const handleSit = (seatIndex: number) => {
     const target = seats.find((s) => s.index === seatIndex);
     if (!target) return;
     if (target.playerId === self.playerId) typedSocket.emit('stand');
     else if (target.playerId === null) typedSocket.emit('sit', { seatIndex });
+  };
+
+  const handleHostPick = (_seatIndex: number, playerId: string) => {
+    const target = seats.find((s) => s.playerId === playerId) ?? null;
+    if (target && target.playerId !== self.playerId && !frozen) setKickTarget(target);
+  };
+
+  const confirmKick = () => {
+    if (!kickTarget || !kickTarget.playerId) return;
+    const label = `${kickTarget.index} 號 ${kickTarget.nickname ?? '玩家'}`;
+    if (!window.confirm(`確定將 ${label} 踢出房間？`)) return;
+    onKickPlayer(kickTarget.playerId);
+    setKickTarget(null);
   };
 
   const toggleReady = () => {
@@ -41,13 +65,23 @@ export default function Lobby({ state }: Props) {
     typedSocket.emit('start_game');
   };
 
+  const confirmClose = () => {
+    if (window.confirm('關閉後會刪除本局所有資料，所有人回到登入頁，確定？')) onCloseRoom();
+  };
+
+  const confirmLeave = () => {
+    if (window.confirm('離開後會釋放座位並回到登入頁，確定？')) onLeaveRoom();
+  };
+
+  // 統一文案：已入座 X 人／配置 Y 張牌，只講「還缺」一邊，不再同時出現「多了／還差」矛盾。
   const blockText = frozen
     ? '遊戲已開始'
-    : !countMatches
-      ? configTotalNum > seated
-        ? `還差 ${configTotalNum - seated} 人入座（配置 ${configTotalNum} 人／已入座 ${seated} 人）`
-        : `還差 ${seated - configTotalNum} 個角色（配置 ${configTotalNum} 人／已入座 ${seated} 人）`
-      : state.startBlockReason ?? null;
+    : `已入座 ${seated} 人／配置 ${configTotalNum} 張牌，` +
+      (configTotalNum > seated
+        ? `還缺 ${configTotalNum - seated} 人入座`
+        : seated > configTotalNum
+          ? `還缺 ${seated - configTotalNum} 張牌`
+          : (state.startBlockReason ?? '符合開局條件'));
 
   return (
     <div className="lobby-wrap">
@@ -66,9 +100,27 @@ export default function Lobby({ state }: Props) {
                 isSelf={seat.playerId === self.playerId}
                 onPick={handleSit}
                 disabled={frozen}
+                hostMode={iAmHost && !frozen}
+                onHostPick={handleHostPick}
               />
             ))}
           </div>
+
+          {kickTarget && (
+            <div className="kick-menu">
+              <div className="kick-menu-row">
+                {kickTarget.index} 號 {kickTarget.nickname ?? '玩家'}
+              </div>
+              <div className="action-row">
+                <button type="button" className="btn btn-danger" onClick={confirmKick}>
+                  踢出成員
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => setKickTarget(null)}>
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="my-actions">
             <span className="me-line">
@@ -85,12 +137,22 @@ export default function Lobby({ state }: Props) {
               >
                 {mySeat?.ready ? '取消準備' : '準備'}
               </button>
-              {!iAmHost && (
-                <button type="button" className="btn btn-ghost" disabled={frozen} onClick={claimHost}>
+              {canClaimHost && (
+                <button type="button" className="btn btn-ghost" onClick={claimHost}>
                   成為主持人
                 </button>
               )}
+              <button type="button" className="btn btn-ghost" disabled={frozen} onClick={confirmLeave}>
+                換暱稱／離開
+              </button>
             </div>
+            {iAmHost && (
+              <div className="host-actions">
+                <button type="button" className="btn btn-danger" onClick={confirmClose}>
+                  關閉房間
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="start-box">

@@ -46,6 +46,31 @@ export type Phase =
 
 export type Channel = 'public_speech' | 'dead_chat' | 'system_log';
 
+/** 伺服端回給客戶端的錯誤碼（第 7 節）。 */
+export type ErrorCode =
+  | 'NOT_HOST'
+  | 'PHASE_NOT_ALLOWED'
+  | 'GAME_IN_PROGRESS'
+  | 'NICKNAME_TAKEN'
+  | 'SEAT_FULL'
+  | 'INVALID_TARGET'
+  | 'NO_SESSION'
+  | 'INVALID_INPUT'
+  | 'STALE_ACTION'
+  | 'NOT_READY'
+  | 'CONFIG_INVALID'
+  | 'NOT_SEATED'
+  | 'WITCH_DOUBLE_USE'
+  | 'RATE_LIMITED'
+  | 'BAD_PASSWORD'
+  | 'SERVER_FULL'
+  | 'TOO_MANY_CONNECTIONS'
+  | 'VOTE_PHASE_NO_SPEECH'
+  | 'DEAD_CANNOT_SPEAK'
+  | 'NOT_YOUR_TURN'
+  | 'DEAD_CHAT_ONLY_FOR_DEAD'
+  | 'KICKED';
+
 export interface RoleDef {
   id: RoleId;
   name: string;
@@ -100,7 +125,7 @@ export interface NightActions {
   witchPoisonUsed: boolean;
   witchSaveTarget: string | null;
   witchPoisonTarget: string | null;
-  seerResults: Record<string, { targetId: string; camp: CheckResult }>; // 僅該預言家可見
+  seerResults: Record<string, { targetId: string; camp: CheckResult }>; // 當夜查驗（僅該預言家可見）
   poisonedVictims: string[]; // 被毒死者（獵人不可開槍）
 }
 
@@ -121,6 +146,8 @@ export interface RoomState {
   deadline: number; // 當前階段截止時間戳
   nightActions: NightActions;
   nightSubmitted: Record<string, boolean>; // 當夜各角色是否已提交行動（advanceWhenAllReady 用）
+  /** 預言家查驗歷史：playerId → 逐晚累積的查驗結果。開新局／重置時清空。 */
+  seerHistory: Record<string, { targetId: string; camp: CheckResult }[]>;
   votes: Record<string, string | null>; // playerId -> targetPlayerId（null 為棄票）
   pkCandidates: string[]; // 平票 PK 候選人
   messages: ChatMessage[]; // 全頻道訊息（含 channel 標記），由 projectStateFor 依視角裁剪
@@ -162,7 +189,8 @@ export interface PublicPrivateInfo {
   // 依角色給予的私有資訊，永遠不含他人 role
   wolfTeammates: string[]; // 狼隊友 playerId
   wolfTarget: string | null; // 狼隊當夜刀人結果
-  seerResult: { targetId: string; camp: CheckResult }[]; // 預言家查驗結果
+  seerResult: { targetId: string; camp: CheckResult }[]; // 當夜查驗結果（向後相容）
+  seerHistory: { targetId: string; camp: CheckResult }[]; // 逐晚累積的查驗歷史
   witchHasAntidote: boolean;
   witchHasPoison: boolean;
   witchVictimTonight: string | null; // 女巫可救的當夜被刀者
@@ -227,6 +255,15 @@ export interface EndSpeechPayload extends ActionMeta {}
 
 export interface ErrorPayload { code: string; message: string; }
 export interface PhaseChangedPayload { phase: Phase; deadline: number; }
+export interface RoomClosedPayload {
+  reason: 'host_closed' | 'idle_reset';
+  message: string;
+}
+export interface KickedPayload { message: string; }
+export interface KickPlayerPayload { playerId: string; }
+export interface LeaveRoomAck { ok: boolean; error?: ErrorPayload; }
+export interface CloseRoomAck { ok: boolean; error?: ErrorPayload; }
+export interface KickPlayerAck { ok: boolean; error?: ErrorPayload; }
 export interface SpeakerChangedPayload {
   currentSpeakerId: string | null;
   nickname: string | null;
@@ -240,6 +277,8 @@ export interface GameOverPayload {
 export interface ServerToClientEvents {
   joined: (p: { playerId: string; nickname: string; resumed: boolean }) => void;
   join_failed: (p: ErrorPayload) => void;
+  room_closed: (p: RoomClosedPayload) => void;
+  kicked: (p: KickedPayload) => void;
   state_update: (p: PublicState) => void;
   phase_changed: (p: PhaseChangedPayload) => void;
   speaker_changed: (p: SpeakerChangedPayload) => void;
@@ -267,6 +306,9 @@ export interface ClientToServerEvents {
   heartbeat: () => void;
   request_state: () => void;
   reset_game: () => void; // GAME_OVER 後回到等待大廳，重新開局
+  close_room: (ack?: (r: CloseRoomAck) => void) => void;
+  leave_room: (ack?: (r: LeaveRoomAck) => void) => void;
+  kick_player: (p: KickPlayerPayload, ack?: (r: KickPlayerAck) => void) => void;
 }
 
 export interface LoginRequest { password: string; nickname: string; }

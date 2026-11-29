@@ -5,14 +5,21 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import express from 'express';
 import { Server } from 'socket.io';
-import type { ClientToServerEvents, ServerToClientEvents, Phase, RoleId, ChatMessage } from '../shared/types.js';
-import { SESSION_COOKIE, MAX_PER_IP, MAX_TOTAL, SPEECH_THROTTLE_MS, JWT_TTL_SECONDS } from '../shared/constants.js';
+import type { ClientToServerEvents, ServerToClientEvents, Phase, RoomState, ChatMessage } from '../shared/types.js';
+import {
+  SESSION_COOKIE, SPEECH_THROTTLE_MS, JWT_TTL_SECONDS,
+  IDLE_RESET_MS, WAITING_SEAT_TTL_MS,
+} from '../shared/constants.js';
 import {
   verifyPassword, checkRateLimit, clearRateLimit, getClientIpFromRequest,
   getClientIpFromSocket, signSession, verifySession, parseCookie,
   createConnLimiter, validateLoginBody, resetRateLimitForTest,
+  bumpSessionEpoch, isSessionRevoked, revokeSession, clearRevokedSessions,
 } from './security.js';
-import { getState, resetState, findSeatByPlayerId, findSeatByNickname, seatedPlayers, nicknameOf, pushMessage, canStartGame, cloneConfig } from './state.js';
+import {
+  getState, resetState, findSeatByPlayerId, findSeatByNickname, seatedPlayers,
+  nicknameOf, pushMessage, canStartGame, cloneConfig, releaseSeat, assignHostIfNeeded,
+} from './state.js';
 import { createBroadcaster } from './broadcast.js';
 import { withGuard, assertSpeakAllowed, assertDeadChatAllowed } from './middleware.js';
 import { GodEngine } from './engine.js';
@@ -27,6 +34,8 @@ interface SocketData {
   authenticated?: boolean;
   lastSpeakAt?: number;
 }
+
+interface AttachResult { ok: boolean; code?: string; message?: string }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIR = path.resolve(__dirname, '../../client'); // dist/server/server → dist/client
@@ -53,7 +62,7 @@ app.post('/api/login', (req, res) => {
     return;
   }
   if (!verifyPassword(body.value!.password)) {
-    // 密碼明文絕不進 log 或回應
+    // 密碼相關資訊絕不進 log 或回應
     res.status(401).json({ code: 'BAD_PASSWORD', message: '密碼錯誤' });
     return;
   }
@@ -66,6 +75,21 @@ app.post('/api/login', (req, res) => {
     'SameSite=Lax',
     'Path=/',
     `Max-Age=${JWT_TTL_SECONDS}`,
+    ...(IS_PROD ? ['Secure'] : []),
+  ].join('; ');
+  res.setHeader('Set-Cookie', cookie);
+  res.status(200).json({ ok: true });
+});
+
+// 登出：清掉 cookie；伺服端 session 失效由 epoch／revoked 機制把關。
+app.post('/api/logout', (_req, res) => {
+  const cookie = [
+    `${SESSION_COOKIE}=`,
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
     ...(IS_PROD ? ['Secure'] : []),
   ].join('; ');
   res.setHeader('Set-Cookie', cookie);
@@ -92,7 +116,10 @@ const connLimiter = createConnLimiter(() => io.engine.clientsCount);
 // 只在 handshake 讀一次 cookie；無有效 cookie 仍允許連線，由 join 判定 NO_SESSION。
 io.use((socket, next) => {
   const cookies = parseCookie(socket.handshake.headers.cookie);
-  const session = cookies[SESSION_COOKIE] ? verifySession(cookies[SESSION_COOKIE]!) : null;
+  const raw = cookies[SESSION_COOKIE];
+  let session = raw ? verifySession(raw) : null;
+  // 被踢除／關閉房間後的舊 session 一律視為未登入。
+  if (session && isSessionRevoked(session.sessionId)) session = null;
   socket.data.ip = getClientIpFromSocket(socket);
   socket.data.authenticated = session !== null;
   if (session) {
@@ -101,8 +128,11 @@ io.use((socket, next) => {
   }
   connLimiter.middleware(socket, (err) => {
     if (err) {
-      const code = err.message.includes('已滿') ? 'SERVER_FULL' : 'TOO_MANY_CONNECTIONS';
-      next(Object.assign(err, { code }));
+      const existing = (err as Error & { code?: string }).code;
+      const code = existing ?? (err.message.includes('已滿') ? 'SERVER_FULL' : 'TOO_MANY_CONNECTIONS');
+      // Socket.IO 只序列化 message/data 到 client 的 connect_error，
+      // 故除了契約要求的 err.code，也帶 data.code 讓前端讀得到。
+      next(Object.assign(err, { code, data: { code } }));
       return;
     }
     next();
@@ -120,11 +150,100 @@ const engine = new GodEngine({
 });
 const guardDeps = { io, engine };
 
+// ---------------------------------------------------------------------------
+// 全域計時器：閒置清空、WAITING 座位 TTL、關房後的延遲斷線
+// ---------------------------------------------------------------------------
+
+const seatTtlTimers = new Map<string, ReturnType<typeof setTimeout>>(); // key = playerId
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+function anySeatedOnline(): boolean {
+  return seatedPlayers(getState()).some((s) => s.online);
+}
+
+function cancelIdleTimer(): void {
+  if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+}
+
+function scheduleIdleTimer(): void {
+  cancelIdleTimer();
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (!anySeatedOnline()) hardResetRoom('idle_reset');
+  }, IDLE_RESET_MS);
+}
+
+function clearSeatTtl(playerId: string): void {
+  const t = seatTtlTimers.get(playerId);
+  if (t) { clearTimeout(t); seatTtlTimers.delete(playerId); }
+}
+
+/** 只在 WAITING 且該座位存在且 offline 時排 TTL；遊戲中斷線保留座位供重連。 */
+function scheduleSeatTtl(playerId: string, phase: Phase): void {
+  clearSeatTtl(playerId);
+  if (phase !== 'WAITING') return;
+  const seat = findSeatByPlayerId(getState(), playerId);
+  if (!seat || seat.online) return;
+  const timer = setTimeout(() => {
+    seatTtlTimers.delete(playerId);
+    const s = getState();
+    const target = findSeatByPlayerId(s, playerId);
+    if (!target || target.online) return;
+    const wasHost = target.isHost;
+    releaseSeat(target);
+    if (wasHost) assignHostIfNeeded(s);
+    socketIds.delete(playerId);
+    clearSeatTtl(playerId);
+    broadcaster.broadcast();
+    maybeScheduleIdle();
+  }, WAITING_SEAT_TTL_MS);
+  seatTtlTimers.set(playerId, timer);
+}
+
+function clearAllTimers(): void {
+  cancelIdleTimer();
+  for (const t of seatTtlTimers.values()) clearTimeout(t);
+  seatTtlTimers.clear();
+  if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
+}
+
+/**
+ * 無人在線且仍有入座者 → 排 idle；房間已空 → 取消先前排程，避免 TTL
+ * 清掉最後一個座位後殘留的 idle 在稍晚誤觸 hardResetRoom 而作廢舊 session。
+ */
+function maybeScheduleIdle(): void {
+  if (seatedPlayers(getState()).length === 0) { cancelIdleTimer(); return; }
+  if (!anySeatedOnline()) scheduleIdleTimer();
+}
+
+/** 關房／閒置清空：停止上帝、清所有計時器、作廢所有舊 JWT、重置狀態並公告。 */
+function hardResetRoom(reason: 'host_closed' | 'idle_reset'): void {
+  engine.stop();
+  clearAllTimers();
+  bumpSessionEpoch();
+  clearRevokedSessions();
+  resetState();
+  socketIds.clear();
+  const message = reason === 'host_closed'
+    ? '主持人已關閉房間，請重新登入'
+    : '房間閒置過久已自動清空，請重新登入';
+  broadcaster.sendRoomClosed(reason, message);
+  // 讓 client 有時間收到 room_closed 並清 cookie，再切斷連線。
+  disconnectTimer = setTimeout(() => {
+    disconnectTimer = null;
+    const ids = [...io.sockets.sockets.keys()];
+    for (const id of ids) io.sockets.sockets.get(id)?.disconnect(true);
+  }, 200);
+}
+
 // 僅開發／驗收模式：重設記憶體房間與速率限制，讓每個驗收案例在乾淨狀態下跑。
 // production 不存在此端點，不會影響正式部署。
 if (!IS_PROD) {
   app.post('/api/test/reset', (_req, res) => {
     engine.stop();
+    clearAllTimers();
+    clearRevokedSessions();
     resetState();
     resetRateLimitForTest();
     socketIds.clear();
@@ -136,30 +255,66 @@ function emitStateTo(socketId: string, playerId: string): void {
   broadcaster.sendTo(socketId, playerId);
 }
 
-function attachSeat(playerId: string, nickname: string, socketId: string): boolean {
-  const state = getState();
-  let seat = findSeatByPlayerId(state, playerId);
-  if (!seat) seat = findSeatByNickname(state, nickname);
-  if (!seat) {
-    const free = state.seats.find((s) => s.playerId === null);
-    if (!free) return false;
-    const isFirst = seatedPlayers(state).length === 0;
-    free.playerId = playerId;
-    free.nickname = nickname;
-    free.online = true;
-    free.ready = false;
-    free.isHost = isFirst;
-    seat = free;
-  }
-  seat.playerId = playerId;
-  seat.nickname = nickname;
-  seat.online = true;
+function finishAttach(state: RoomState, playerId: string, socketId: string): void {
+  assignHostIfNeeded(state);
   socketIds.set(playerId, socketId);
-  return true;
+  clearSeatTtl(playerId);
+  cancelIdleTimer();
+}
+
+/**
+ * 入座／重連：區分錯誤碼供 join 回覆（Bug 9/10/11）。
+ * 不再允許「用暱稱直接搶走別人的線上座位」。
+ */
+function attachSeat(playerId: string, nickname: string, socketId: string): AttachResult {
+  const state = getState();
+
+  // 1. 既有 session resume
+  const seat = findSeatByPlayerId(state, playerId);
+  if (seat) {
+    seat.nickname = nickname;
+    seat.online = true;
+    finishAttach(state, playerId, socketId);
+    return { ok: true };
+  }
+
+  // 2. 同暱稱座位：線上者拒絕；離線者視為本人重連，接手該座位
+  const sameNick = findSeatByNickname(state, nickname);
+  if (sameNick) {
+    if (sameNick.online) {
+      return { ok: false, code: 'NICKNAME_TAKEN', message: '此暱稱已被使用，請換一個' };
+    }
+    const oldPlayerId = sameNick.playerId;
+    if (oldPlayerId) {
+      clearSeatTtl(oldPlayerId);
+      socketIds.delete(oldPlayerId);
+    }
+    sameNick.playerId = playerId;
+    sameNick.nickname = nickname;
+    sameNick.online = true;
+    finishAttach(state, playerId, socketId);
+    return { ok: true };
+  }
+
+  // 3. 全新玩家
+  if (state.phase !== 'WAITING') {
+    return { ok: false, code: 'GAME_IN_PROGRESS', message: '遊戲進行中，無法加入新玩家' };
+  }
+  const free = state.seats.find((s) => s.playerId === null);
+  if (!free) {
+    return { ok: false, code: 'SEAT_FULL', message: '座位已滿' };
+  }
+  const isFirst = seatedPlayers(state).length === 0; // 必須在設入前計算
+  free.playerId = playerId;
+  free.nickname = nickname;
+  free.online = true;
+  free.ready = false;
+  free.isHost = isFirst;
+  finishAttach(state, playerId, socketId);
+  return { ok: true };
 }
 
 io.on('connection', (socket) => {
-  const ip = socket.data.ip ?? getClientIpFromSocket(socket);
   // 綁定 socket 的 guard 捷徑：Socket.IO listener 第一參數是 payload，socket 由 closure 帶入。
   const g = (ev: string, fn: (ctx: any, data: any) => void) => withGuard(guardDeps, ev, fn)(socket);
   const setSession = (playerId: string, sessionId: string, nickname: string) => {
@@ -170,62 +325,146 @@ io.on('connection', (socket) => {
 
   // ---- join：cookie resume 為主；帶 password 的舊協定仍支援但前端不使用 ----
   socket.on('join', (payload, ack) => {
-    if (typeof payload?.nickname === 'string' && payload.nickname.length > 20) {
-      socket.emit('join_failed', { code: 'INVALID_INPUT', message: '暱稱不得超過 20 字' });
-      ack?.({ ok: false, error: { code: 'INVALID_INPUT', message: '暱稱不得超過 20 字' } });
-      return;
-    }
-    if (socket.data.sessionId && socket.data.nickname) {
-      const pid = socket.data.sessionId;
-      const nick = socket.data.nickname;
-      const ok = attachSeat(pid, nick, socket.id);
-      if (!ok) {
-        socket.emit('join_failed', { code: 'SEAT_FULL', message: '座位已滿' });
-        ack?.({ ok: false, error: { code: 'SEAT_FULL', message: '座位已滿' } });
+    const reject = (code: string, message: string) => {
+      socket.emit('join_failed', { code, message });
+      ack?.({ ok: false, error: { code, message } });
+    };
+    const accept = (pid: string, nick: string, resumed: boolean) => {
+      const result = attachSeat(pid, nick, socket.id);
+      if (!result.ok) {
+        reject(result.code ?? 'SEAT_FULL', result.message ?? '無法加入房間');
         return;
       }
       setSession(pid, pid, nick);
-      socket.emit('joined', { playerId: pid, nickname: nick, resumed: true });
+      socket.emit('joined', { playerId: pid, nickname: nick, resumed });
       ack?.({ ok: true });
       emitStateTo(socket.id, pid);
       broadcaster.broadcast();
+      cancelIdleTimer();
+      clearSeatTtl(pid);
+    };
+
+    if (typeof payload?.nickname === 'string' && payload.nickname.length > 20) {
+      reject('INVALID_INPUT', '暱稱不得超過 20 字');
+      return;
+    }
+    if (socket.data.sessionId && socket.data.nickname) {
+      accept(socket.data.sessionId, socket.data.nickname, true);
       return;
     }
     if (typeof payload?.password === 'string') {
       const limIp = getClientIpFromSocket(socket);
       if (!checkRateLimit(limIp)) {
-        socket.emit('join_failed', { code: 'RATE_LIMITED', message: '嘗試次數過多，請 15 分鐘後再試' });
-        ack?.({ ok: false, error: { code: 'RATE_LIMITED', message: '嘗試次數過多，請 15 分鐘後再試' } });
+        reject('RATE_LIMITED', '嘗試次數過多，請 15 分鐘後再試');
         return;
       }
       if (!verifyPassword(payload.password)) {
-        socket.emit('join_failed', { code: 'BAD_PASSWORD', message: '密碼錯誤' });
-        ack?.({ ok: false, error: { code: 'BAD_PASSWORD', message: '密碼錯誤' } });
+        reject('BAD_PASSWORD', '密碼錯誤');
         return;
       }
       clearRateLimit(limIp);
       const nickname = (payload.nickname ?? '玩家').slice(0, 20);
       const sessionId = crypto.randomUUID();
-      const ok = attachSeat(sessionId, nickname, socket.id);
-      if (!ok) {
-        socket.emit('join_failed', { code: 'SEAT_FULL', message: '座位已滿' });
-        ack?.({ ok: false, error: { code: 'SEAT_FULL', message: '座位已滿' } });
-        return;
-      }
-      setSession(sessionId, sessionId, nickname);
-      socket.emit('joined', { playerId: sessionId, nickname, resumed: false });
-      ack?.({ ok: true });
-      emitStateTo(socket.id, sessionId);
-      broadcaster.broadcast();
+      accept(sessionId, nickname, false);
       return;
     }
-    // 無 session、無 password：一律不放行（避免繞過密碼）
-    socket.emit('join_failed', { code: 'NO_SESSION', message: '尚未登入，請輸入密碼與暱稱' });
-    ack?.({ ok: false, error: { code: 'NO_SESSION', message: '尚未登入，請輸入密碼與暱稱' } });
+    // 無 session、無 password：一律不放行
+    reject('NO_SESSION', '尚未登入，請輸入密碼與暱稱');
   });
 
   socket.on('request_state', () => {
     if (socket.data.playerId) emitStateTo(socket.id, socket.data.playerId);
+  });
+
+  // ---- 新增：關閉房間（主持人）----
+  socket.on('close_room', (ack) => {
+    const state = getState();
+    const playerId = socket.data.playerId;
+    const me = playerId ? findSeatByPlayerId(state, playerId) : undefined;
+    if (!me?.isHost) {
+      ack?.({ ok: false, error: { code: 'NOT_HOST', message: '僅主持人可關閉房間' } });
+      return;
+    }
+    ack?.({ ok: true });
+    hardResetRoom('host_closed');
+  });
+
+  // ---- 新增：個人離開（WAITING / GAME_OVER）----
+  socket.on('leave_room', (ack) => {
+    const state = getState();
+    if (state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
+      ack?.({
+        ok: false,
+        error: { code: 'PHASE_NOT_ALLOWED', message: '遊戲進行中不可離開，請等本局結束或由主持人關閉' },
+      });
+      return;
+    }
+    const playerId = socket.data.playerId;
+    if (playerId) {
+      const me = findSeatByPlayerId(state, playerId);
+      if (me) {
+        const wasHost = me.isHost;
+        releaseSeat(me);
+        if (wasHost) assignHostIfNeeded(state);
+      }
+      // 離開後舊 session 失效：前端會 POST /api/logout 清 cookie，
+      // 伺服端也作廢該 sessionId，避免舊 cookie 被保留直接重用（案例 6）。
+      revokeSession(playerId);
+      socketIds.delete(playerId);
+      clearSeatTtl(playerId);
+    }
+    socket.data.playerId = undefined;
+    socket.data.sessionId = undefined;
+    socket.data.nickname = undefined;
+    broadcaster.broadcast();
+    maybeScheduleIdle();
+    ack?.({ ok: true });
+  });
+
+  // ---- 新增：主持人踢人（僅 WAITING）----
+  socket.on('kick_player', (payload, ack) => {
+    const state = getState();
+    const playerId = socket.data.playerId;
+    const me = playerId ? findSeatByPlayerId(state, playerId) : undefined;
+    if (!me?.isHost) {
+      ack?.({ ok: false, error: { code: 'NOT_HOST', message: '僅主持人可踢人' } });
+      return;
+    }
+    if (state.phase !== 'WAITING') {
+      ack?.({ ok: false, error: { code: 'PHASE_NOT_ALLOWED', message: '遊戲進行中不開放踢人' } });
+      return;
+    }
+    const targetId = payload?.playerId;
+    if (typeof targetId !== 'string' || targetId.length === 0 || targetId.length > 64 || targetId === playerId) {
+      ack?.({ ok: false, error: { code: 'INVALID_TARGET', message: '目標不存在或不可踢除自己' } });
+      return;
+    }
+    const target = findSeatByPlayerId(state, targetId);
+    if (!target) {
+      ack?.({ ok: false, error: { code: 'INVALID_TARGET', message: '目標不存在' } });
+      return;
+    }
+    const targetSessionId = targetId; // 座位 playerId 即該玩家的 sessionId
+    const wasHost = target.isHost;
+    releaseSeat(target);
+    if (wasHost) assignHostIfNeeded(state);
+    revokeSession(targetSessionId);
+    socketIds.delete(targetId);
+    clearSeatTtl(targetId);
+
+    // 同一 session 可能開多個分頁，逐一通知後斷線。
+    const kickedMsg = '你已被主持人移出房間';
+    const kickedSocketIds: string[] = [];
+    io.sockets.sockets.forEach((s, id) => {
+      if (s.data.sessionId === targetSessionId) kickedSocketIds.push(id);
+    });
+    for (const id of kickedSocketIds) {
+      broadcaster.sendKicked(id, kickedMsg);
+      io.sockets.sockets.get(id)?.disconnect(true);
+    }
+    broadcaster.broadcast();
+    maybeScheduleIdle();
+    ack?.({ ok: true });
   });
 
   socket.on('sit', g('sit', ({ playerId }, data) => {
@@ -235,12 +474,16 @@ io.on('connection', (socket) => {
     if (!target) { socket.emit('error', { code: 'INVALID_TARGET', message: '座位不存在' }); return; }
     if (target.playerId && target.playerId !== playerId) { socket.emit('error', { code: 'SEAT_FULL', message: '座位已滿' }); return; }
     const me = findSeatByPlayerId(state, playerId);
-    if (me) { me.playerId = null; me.nickname = null; me.online = false; me.ready = false; me.role = null; me.alive = null; me.isHost = false; }
+    const wasHost = me?.isHost === true;
+    if (me) releaseSeat(me);
     target.playerId = playerId;
     target.nickname = socket.data.nickname ?? nicknameOf(state, playerId) ?? '玩家';
     target.online = true;
     target.ready = false;
+    if (wasHost && !target.isHost) target.isHost = true; // Bug 7：主持人換座位不掉主持
     socketIds.set(playerId, socket.id);
+    clearSeatTtl(playerId);
+    cancelIdleTimer();
     broadcaster.broadcast();
   }));
 
@@ -250,15 +493,12 @@ io.on('connection', (socket) => {
     const me = findSeatByPlayerId(state, playerId);
     if (me) {
       const wasHost = me.isHost;
-      me.playerId = null; me.nickname = null; me.online = false; me.ready = false; me.role = null; me.alive = null; me.isHost = false;
-      if (wasHost) {
-        const next = seatedPlayers(state)[0];
-        if (next) next.isHost = true;
-      }
+      releaseSeat(me); // Bug 6：不清 socket.data.playerId，保留身分才能再 sit
+      if (wasHost) assignHostIfNeeded(state);
     }
     socketIds.delete(playerId);
-    socket.data.playerId = undefined;
     broadcaster.broadcast();
+    // 此人仍在線但未入座，不因 stand 啟動 idle；離線殘留座位由 disconnect 的 idle 兜底。
   }));
 
   socket.on('ready', g('ready', ({ playerId }, data) => {
@@ -272,13 +512,15 @@ io.on('connection', (socket) => {
   socket.on('claim_host', g('claim_host', ({ playerId }) => {
     const state = getState();
     if (state.phase !== 'WAITING') { socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '僅等待階段可認領主持人' }); return; }
-    const hosts = state.seats.filter((s) => s.isHost);
-    if (hosts.length && hosts[0]!.playerId !== playerId) {
-      socket.emit('error', { code: 'NOT_HOST', message: '已有主持人' }); return;
+    const me = findSeatByPlayerId(state, playerId);
+    if (!me) { socket.emit('error', { code: 'NOT_SEATED', message: '尚未入座' }); return; }
+    const host = state.seats.find((s) => s.isHost);
+    // Bug 8：無主持人，或主持人已離線，皆可接手
+    if (host && host.online) {
+      socket.emit('error', { code: 'NOT_HOST', message: '主持人仍在線，無法接手' }); return;
     }
     for (const s of state.seats) s.isHost = false;
-    const me = findSeatByPlayerId(state, playerId);
-    if (me) me.isHost = true;
+    me.isHost = true;
     broadcaster.broadcast();
   }));
 
@@ -357,7 +599,7 @@ io.on('connection', (socket) => {
     pushMessage(state, msg);
     broadcaster.broadcast();
     broadcaster.broadcastMessage(msg);
-    // 注意：發言不推進輪次，只靠 end_speech 或逾時（game-owner 明確要求）
+    // 注意：發言不推進輪次，只靠 end_speech 或逾時
   }));
 
   socket.on('end_speech', g('end_speech', ({ playerId }) => {
@@ -405,11 +647,16 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', () => {
-    connLimiter.onDisconnect(ip);
-    if (socket.data.playerId) {
-      const seat = findSeatByPlayerId(getState(), socket.data.playerId);
+    // connLimiter 自行在 middleware 內掛 disconnect 遞減，這裡不可再呼叫 onDisconnect。
+    const playerId = socket.data.playerId;
+    if (playerId) {
+      if (socketIds.get(playerId) === socket.id) socketIds.delete(playerId); // Bug 11
+      const state = getState();
+      const seat = findSeatByPlayerId(state, playerId);
       if (seat) seat.online = false; // 保留 playerId / role，供重新整理 resume
+      if (state.phase === 'WAITING') scheduleSeatTtl(playerId, state.phase);
     }
+    maybeScheduleIdle();
     broadcaster.broadcast();
   });
 });

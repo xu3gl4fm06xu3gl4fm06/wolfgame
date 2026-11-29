@@ -80,6 +80,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .btn-primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
 .btn-primary:hover:not(:disabled) { background: var(--accent); }
+.btn-danger { background: #7f1d1d; border-color: #b91c1c; color: #fff; }
+.btn-danger:hover:not(:disabled) { background: #b91c1c; border-color: var(--bad); }
 .btn-ghost { background: transparent; }
 .btn-block { width: 100%; }
 .btn-small { padding: 5px 10px; font-size: 0.82rem; }
@@ -185,6 +187,15 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 }
 .me-line { font-size: 0.9rem; }
 .start-hint { color: var(--warn); font-size: 0.85rem; margin-top: 8px; }
+.host-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+
+/* 主持人踢人選單 */
+.kick-menu {
+  background: var(--bg-2); border: 1px solid var(--bad);
+  border-radius: 10px; padding: 10px 12px;
+}
+.kick-menu-row { font-size: 0.9rem; font-weight: 600; }
+.kick-menu .action-row { margin-top: 6px; }
 
 /* ---------- ConfigPanel ---------- */
 .config-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }

@@ -2,12 +2,12 @@
 import type { GameConfig, RoleCount, RoleDef, RoleId } from './types.js';
 
 export const MAX_SEATS = 10;
-export const MIN_PLAYERS = 5;
+export const MIN_PLAYERS = 4;
 export const MAX_PLAYERS = 10;
 
 export const MAX_ATTEMPTS = 5;
 export const WINDOW_MS = 15 * 60 * 1000;
-export const MAX_PER_IP = 5;
+export const MAX_PER_IP = 10;
 export const MAX_TOTAL = 20;
 
 export const MAX_NICKNAME = 20;
@@ -16,6 +16,26 @@ export const MAX_PASSWORD_INPUT = 64;
 export const SPEECH_THROTTLE_MS = 2000;
 export const JWT_TTL_SECONDS = 12 * 60 * 60;
 export const SESSION_COOKIE = 'wolf_session';
+
+/**
+ * 可由環境變數覆寫的毫秒常數（測試用短秒數）。
+ * 前端打包時 globalThis.process 不存在，必須安全降級為預設值，不可直接寫 process.env。
+ */
+function envMs(key: string, fallback: number): number {
+  try {
+    const v = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.[key];
+    if (v === undefined || v === '') return fallback;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 沒有任何已入座玩家在線滿此時間 → 清空房間與登入狀態。 */
+export const IDLE_RESET_MS = envMs('IDLE_RESET_MS', 20 * 60 * 1000);
+/** WAITING 階段玩家斷線後保留座位供重新整理的時間。 */
+export const WAITING_SEAT_TTL_MS = envMs('WAITING_SEAT_TTL_MS', 2 * 60 * 1000);
 
 // 角色註冊表。Phase 2 角色只佔註冊位，implemented: false，無 handler。
 export const ROLE_DEFS: RoleDef[] = [
@@ -66,7 +86,13 @@ export const DEFAULT_CONFIG: GameConfig = {
   lastWordsSeconds: 60,
 };
 
-// 內建兩套 9 人板子（第 7 節）
+// 內建板子（第 7 節）
+export const PRESET_QUICK_4: RoleCount[] = [
+  { roleId: 'werewolf', count: 1 },
+  { roleId: 'seer', count: 1 },
+  { roleId: 'villager', count: 2 },
+  // 1 狼 1 神（預言家）2 民
+];
 export const PRESET_STANDARD_9: RoleCount[] = [
   { roleId: 'werewolf', count: 3 },
   { roleId: 'seer', count: 1 },

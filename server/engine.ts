@@ -5,7 +5,6 @@ import { transition, allActionsSubmitted } from './game.js';
 import type { GameEvent } from './game.js';
 import { nightActors } from './roleHandlers.js';
 import { nicknameOf } from './state.js';
-import type { Broadcaster } from './broadcast.js';
 
 export interface EngineDeps {
   getState: () => RoomState;
@@ -35,6 +34,15 @@ function secondsFor(state: RoomState, phase: Phase): number {
     default: return 0;
   }
 }
+
+/** 夜間四階段（有夜間行動的階段）。 */
+function isNightActionPhase(phase: Phase): boolean {
+  return phase === 'NIGHT_GUARD' || phase === 'NIGHT_WOLF'
+    || phase === 'NIGHT_WITCH' || phase === 'NIGHT_SEER';
+}
+
+/** 牌型沒有該夜間角色可動作時，用極短 timer 立即跳過，避免空等 nightSeconds。 */
+const EMPTY_NIGHT_SKIP_MS = 30;
 
 /** 該 phase 逾時時要送給 transition 的事件。 */
 function timeoutEvent(phase: Phase): GameEvent | null {
@@ -70,26 +78,32 @@ export class GodEngine {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     const state = this.deps.getState();
     const secs = secondsFor(state, phase);
-    state.deadline = secs > 0 ? Date.now() + secs * 1000 : 0;
+    const actors = nightActors(state);
+    // 該夜晚階段沒有任何角色可動作（例如快速 4 人板子無守衛／無女巫）：
+    // 不要等 cfg.nightSeconds，30ms 後直接送 timeoutEvent 跳到下一階段。
+    // apply → enterPhase 重設短 timer → callback 再 apply，鏈會自然走完整輪，不會無限遞迴。
+    const skipImmediately = isNightActionPhase(phase) && actors.length === 0;
+    const waitMs = skipImmediately ? EMPTY_NIGHT_SKIP_MS : secs * 1000;
+    state.deadline = waitMs > 0 ? Date.now() + waitMs : 0;
     this.token = state.phaseToken;
     this.deps.sendPhaseChanged(phase, state.deadline);
     if (phase === 'DAY_SPEECH' || phase === 'LAST_WORDS') {
       this.deps.sendSpeakerChanged(state.currentSpeakerId, nicknameOf(state, state.currentSpeakerId), state.deadline);
     }
     // 夜晚「輪到你行動」只送相關角色
-    for (const pid of nightActors(state)) {
+    for (const pid of actors) {
       this.deps.sendYourTurn(pid, phase, state.deadline);
     }
     this.deps.broadcast();
 
-    if (phase === 'WAITING' || phase === 'GAME_OVER' || secs <= 0) return;
+    if (phase === 'WAITING' || phase === 'GAME_OVER' || waitMs <= 0) return;
     this.timer = setTimeout(() => {
       const cur = this.deps.getState();
       // 舊 timer 回呼：phaseToken 或 phase 已變 → 丟棄，避免重放
       if (cur.phaseToken !== this.token || cur.phase !== phase) return;
       const ev = timeoutEvent(phase);
       if (ev) this.apply(ev);
-    }, secs * 1000);
+    }, waitMs);
   }
 
   /** transition 後依新的 state.phase 決定 enterPhase，並補送結束／持麥者事件。 */
