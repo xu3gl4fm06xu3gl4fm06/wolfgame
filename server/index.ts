@@ -326,11 +326,34 @@ io.on('connection', (socket) => {
     socket.data.nickname = nickname;
   };
 
+  // Socket.IO 的 ack 永遠是 listener 參數列中的「最後一個 function」。
+  // 用戶端可能送 (ack)、(payload, ack) 或只送 payload；直接把第一參數當 ack 會在
+  // 物件上呼叫 → TypeError → 未捕獲例外打掛整個 process（線上 502 的根因）。
+  // 統一從參數列取出真正的 ack，並把其餘參數交還 listener。
+  const splitArgs = (args: any[]): { payload: any; ack: ((r: any) => void) | undefined } => {
+    const last = args[args.length - 1];
+    const ack = typeof last === 'function' ? (last as (r: any) => void) : undefined;
+    const payload = ack ? (args.length >= 2 ? args[0] : undefined) : args[0];
+    return { payload, ack };
+  };
+  const replyAck = (ack: ((r: any) => void) | undefined, r: any): void => {
+    if (typeof ack === 'function') { try { ack(r); } catch { /* 用戶端已斷線 */ } }
+  };
+  // 每個 listener 都包一層 try/catch：任何未預期錯誤只記 log，不讓整台服務崩潰。
+  const on = (ev: string, fn: (...args: any[]) => void): void => {
+    socket.on(ev as Parameters<typeof socket.on>[0], (...args: any[]) => {
+      try { fn(...args); } catch (err) {
+        console.error(`[wolfgame] socket event ${ev} 未預期錯誤 (已攔截):`, err instanceof Error ? err.message : String(err));
+      }
+    });
+  };
+
   // ---- join：cookie resume 為主；帶 password 的舊協定仍支援但前端不使用 ----
-  socket.on('join', (payload, ack) => {
+  on('join', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
     const reject = (code: string, message: string) => {
       socket.emit('join_failed', { code, message });
-      ack?.({ ok: false, error: { code, message } });
+      replyAck(ack, { ok: false, error: { code, message } });
     };
     const accept = (pid: string, nick: string, resumed: boolean) => {
       const result = attachSeat(pid, nick, socket.id);
@@ -340,7 +363,7 @@ io.on('connection', (socket) => {
       }
       setSession(pid, pid, nick);
       socket.emit('joined', { playerId: pid, nickname: nick, resumed });
-      ack?.({ ok: true });
+      replyAck(ack, { ok: true });
       emitStateTo(socket.id, pid);
       broadcaster.broadcast();
       cancelIdleTimer();
@@ -375,28 +398,30 @@ io.on('connection', (socket) => {
     reject('NO_SESSION', '尚未登入，請輸入密碼與暱稱');
   });
 
-  socket.on('request_state', () => {
+  on('request_state', () => {
     if (socket.data.playerId) emitStateTo(socket.id, socket.data.playerId);
   });
 
   // ---- 新增：關閉房間（主持人）----
-  socket.on('close_room', (ack) => {
+  on('close_room', (...args: any[]) => {
+    const { ack } = splitArgs(args);
     const state = getState();
     const playerId = socket.data.playerId;
     const me = playerId ? findSeatByPlayerId(state, playerId) : undefined;
     if (!me?.isHost) {
-      ack?.({ ok: false, error: { code: 'NOT_HOST', message: '僅主持人可關閉房間' } });
+      replyAck(ack, { ok: false, error: { code: 'NOT_HOST', message: '僅主持人可關閉房間' } });
       return;
     }
-    ack?.({ ok: true });
+    replyAck(ack, { ok: true });
     hardResetRoom('host_closed');
   });
 
   // ---- 新增：個人離開（WAITING / GAME_OVER）----
-  socket.on('leave_room', (ack) => {
+  on('leave_room', (...args: any[]) => {
+    const { ack } = splitArgs(args);
     const state = getState();
     if (state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
-      ack?.({
+      replyAck(ack, {
         ok: false,
         error: { code: 'PHASE_NOT_ALLOWED', message: '遊戲進行中不可離開，請等本局結束或由主持人關閉' },
       });
@@ -421,30 +446,31 @@ io.on('connection', (socket) => {
     socket.data.nickname = undefined;
     broadcaster.broadcast();
     maybeScheduleIdle();
-    ack?.({ ok: true });
+    replyAck(ack, { ok: true });
   });
 
   // ---- 新增：主持人踢人（僅 WAITING）----
-  socket.on('kick_player', (payload, ack) => {
+  on('kick_player', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
     const state = getState();
     const playerId = socket.data.playerId;
     const me = playerId ? findSeatByPlayerId(state, playerId) : undefined;
     if (!me?.isHost) {
-      ack?.({ ok: false, error: { code: 'NOT_HOST', message: '僅主持人可踢人' } });
+      replyAck(ack, { ok: false, error: { code: 'NOT_HOST', message: '僅主持人可踢人' } });
       return;
     }
     if (state.phase !== 'WAITING') {
-      ack?.({ ok: false, error: { code: 'PHASE_NOT_ALLOWED', message: '遊戲進行中不開放踢人' } });
+      replyAck(ack, { ok: false, error: { code: 'PHASE_NOT_ALLOWED', message: '遊戲進行中不開放踢人' } });
       return;
     }
     const targetId = payload?.playerId;
     if (typeof targetId !== 'string' || targetId.length === 0 || targetId.length > 64 || targetId === playerId) {
-      ack?.({ ok: false, error: { code: 'INVALID_TARGET', message: '目標不存在或不可踢除自己' } });
+      replyAck(ack, { ok: false, error: { code: 'INVALID_TARGET', message: '目標不存在或不可踢除自己' } });
       return;
     }
     const target = findSeatByPlayerId(state, targetId);
     if (!target) {
-      ack?.({ ok: false, error: { code: 'INVALID_TARGET', message: '目標不存在' } });
+      replyAck(ack, { ok: false, error: { code: 'INVALID_TARGET', message: '目標不存在' } });
       return;
     }
     const targetSessionId = targetId; // 座位 playerId 即該玩家的 sessionId
@@ -467,10 +493,10 @@ io.on('connection', (socket) => {
     }
     broadcaster.broadcast();
     maybeScheduleIdle();
-    ack?.({ ok: true });
+    replyAck(ack, { ok: true });
   });
 
-  socket.on('sit', g('sit', ({ playerId }, data) => {
+  on('sit', g('sit', ({ playerId }, data) => {
     const state = getState();
     if (state.phase !== 'WAITING') { socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '開局後不可更換座位' }); return; }
     const target = state.seats.find((s) => s.index === data.seatIndex);
@@ -490,7 +516,7 @@ io.on('connection', (socket) => {
     broadcaster.broadcast();
   }));
 
-  socket.on('stand', g('stand', ({ playerId }) => {
+  on('stand', g('stand', ({ playerId }) => {
     const state = getState();
     if (state.phase !== 'WAITING') { socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '開局後不可離座' }); return; }
     const me = findSeatByPlayerId(state, playerId);
@@ -504,7 +530,7 @@ io.on('connection', (socket) => {
     // 此人仍在線但未入座，不因 stand 啟動 idle；離線殘留座位由 disconnect 的 idle 兜底。
   }));
 
-  socket.on('ready', g('ready', ({ playerId }, data) => {
+  on('ready', g('ready', ({ playerId }, data) => {
     const state = getState();
     if (state.phase !== 'WAITING') return;
     const me = findSeatByPlayerId(state, playerId);
@@ -512,7 +538,7 @@ io.on('connection', (socket) => {
     broadcaster.broadcast();
   }));
 
-  socket.on('claim_host', g('claim_host', ({ playerId }) => {
+  on('claim_host', g('claim_host', ({ playerId }) => {
     const state = getState();
     if (state.phase !== 'WAITING') { socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '僅等待階段可認領主持人' }); return; }
     const me = findSeatByPlayerId(state, playerId);
@@ -527,7 +553,7 @@ io.on('connection', (socket) => {
     broadcaster.broadcast();
   }));
 
-  socket.on('set_config', g('set_config', ({ playerId }, data) => {
+  on('set_config', g('set_config', ({ playerId }, data) => {
     const state = getState();
     if (state.phase !== 'WAITING') { socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '開局後配置已凍結' }); return; }
     const me = findSeatByPlayerId(state, playerId);
@@ -539,7 +565,7 @@ io.on('connection', (socket) => {
     broadcaster.broadcast();
   }));
 
-  socket.on('start_game', g('start_game', ({ playerId }) => {
+  on('start_game', g('start_game', ({ playerId }) => {
     const state = getState();
     const me = findSeatByPlayerId(state, playerId);
     if (!me?.isHost) { socket.emit('error', { code: 'NOT_HOST', message: '僅主持人可開局' }); return; }
@@ -551,7 +577,7 @@ io.on('connection', (socket) => {
     engine.startFromWaiting(); // 自己做 config 快照、發牌、進 NIGHT_GUARD
   }));
 
-  socket.on('reset_game', g('reset_game', ({ playerId }) => {
+  on('reset_game', g('reset_game', ({ playerId }) => {
     const state = getState();
     if (state.phase !== 'GAME_OVER') {
       socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '僅遊戲結束後可回到等待大廳' }); return;
@@ -561,7 +587,7 @@ io.on('connection', (socket) => {
     engine.apply({ type: 'RESET_GAME' });
   }));
 
-  socket.on('night_action', g('night_action', ({ playerId }, data) => {
+  on('night_action', g('night_action', ({ playerId }, data) => {
     const state = getState();
     const role = findSeatByPlayerId(state, playerId)?.role;
     if (!role || !roleCanAct(state.phase, role)) {
@@ -588,7 +614,7 @@ io.on('connection', (socket) => {
     engine.onActionComplete();
   }));
 
-  socket.on('speak', g('speak', ({ playerId }, data) => {
+  on('speak', g('speak', ({ playerId }, data) => {
     const state = getState();
     const allowed = assertSpeakAllowed(state, playerId);
     if (!allowed.ok) { socket.emit('error', { code: allowed.code!, message: allowed.message! }); return; }
@@ -605,7 +631,7 @@ io.on('connection', (socket) => {
     // 注意：發言不推進輪次，只靠 end_speech 或逾時
   }));
 
-  socket.on('end_speech', g('end_speech', ({ playerId }) => {
+  on('end_speech', g('end_speech', ({ playerId }) => {
     const state = getState();
     if (state.currentSpeakerId !== playerId) {
       socket.emit('error', { code: 'NOT_YOUR_TURN', message: '不是你的發言輪次' }); return;
@@ -613,14 +639,14 @@ io.on('connection', (socket) => {
     engine.apply({ type: state.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
   }));
 
-  socket.on('vote', g('vote', ({ playerId }, data) => {
+  on('vote', g('vote', ({ playerId }, data) => {
     const state = getState();
     const evt = state.phase === 'EXILE_PK' ? 'PK_VOTE' : 'VOTE';
     engine.apply({ type: evt, voterId: playerId, targetId: data.targetId ?? null } as any);
     engine.onActionComplete();
   }));
 
-  socket.on('hunter_shoot', g('hunter_shoot', ({ playerId }, data) => {
+  on('hunter_shoot', g('hunter_shoot', ({ playerId }, data) => {
     const state = getState();
     if (state.hunterPending !== playerId) {
       socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是你可開槍的時機' }); return;
@@ -628,7 +654,7 @@ io.on('connection', (socket) => {
     engine.apply({ type: 'HUNTER_SHOOT', shooterId: playerId, targetId: data.targetId ?? null });
   }));
 
-  socket.on('chat_dead', g('chat_dead', ({ playerId }, data) => {
+  on('chat_dead', g('chat_dead', ({ playerId }, data) => {
     const state = getState();
     const allowed = assertDeadChatAllowed(state, playerId);
     if (!allowed.ok) { socket.emit('error', { code: allowed.code!, message: allowed.message! }); return; }
@@ -649,7 +675,7 @@ io.on('connection', (socket) => {
   type SkillCtx = { state: RoomState; playerId: string; data: any };
   type SkillError = { code: string; message: string };
   const skillFailed = (ack: ((r: SkillAck) => void) | undefined, e: SkillError) => {
-    ack?.({ ok: false, error: { code: e.code, message: e.message } });
+    replyAck(ack, { ok: false, error: { code: e.code, message: e.message } });
   };
   const skillHandler = (
     ev: string,
@@ -672,7 +698,7 @@ io.on('connection', (socket) => {
     const err = verify(ctx);
     if (err) { skillFailed(ack, err); return; }
     run(ctx);
-    ack?.({ ok: true });
+    replyAck(ack, { ok: true });
   };
   /** 角色不符／已出局 → NOT_YOUR_ROLE；階段不符 → PHASE_NOT_ALLOWED。 */
   const selfSeatAlive = (state: RoomState, playerId: string, role: string): SkillError | null => {
@@ -693,7 +719,8 @@ io.on('connection', (socket) => {
     return !!seat && seat.alive === true;
   };
 
-  socket.on('knight_duel', (payload, ack) => {
+  on('knight_duel', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
     skillHandler('knight_duel', payload, ack, ({ state, playerId, data }) => {
       const roleErr = selfSeatAlive(state, playerId, 'knight');
       if (roleErr) return roleErr;
@@ -706,7 +733,8 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('elder_silence', (payload, ack) => {
+  on('elder_silence', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
     skillHandler('elder_silence', payload, ack, ({ state, playerId, data }) => {
       const roleErr = selfSeatAlive(state, playerId, 'elder');
       if (roleErr) return roleErr;
@@ -719,7 +747,8 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('white_wolf_explode', (payload, ack) => {
+  on('white_wolf_explode', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
     skillHandler('white_wolf_explode', payload, ack, ({ state, playerId, data }) => {
       const roleErr = selfSeatAlive(state, playerId, 'white_wolf_king');
       if (roleErr) return roleErr;
@@ -737,7 +766,8 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('cupid_link', (payload, ack) => {
+  on('cupid_link', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
     skillHandler('cupid_link', payload, ack, ({ state, playerId, data }) => {
       const roleErr = selfSeatAlive(state, playerId, 'cupid');
       if (roleErr) return roleErr;
@@ -761,7 +791,8 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('designate_substitute', (payload, ack) => {
+  on('designate_substitute', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
     skillHandler('designate_substitute', payload, ack, ({ state, playerId, data }) => {
       const me = findSeatByPlayerId(state, playerId);
       if (!me?.isHost) return { code: 'NOT_HOST', message: '僅主持人可指定替補村民' };
@@ -774,14 +805,14 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('heartbeat', () => {
+  on('heartbeat', () => {
     const state = getState();
     if (state.phase !== 'WAITING' || seatedPlayers(state).length === 0) return; // 遊戲中不增加保活流量
     state.lastActiveAt = Date.now();
     socket.emit('heartbeat_ack', { ts: Date.now() });
   });
 
-  socket.on('disconnect', () => {
+  on('disconnect', () => {
     // connLimiter 自行在 middleware 內掛 disconnect 遞減，這裡不可再呼叫 onDisconnect。
     const playerId = socket.data.playerId;
     if (playerId) {
@@ -794,6 +825,15 @@ io.on('connection', (socket) => {
     maybeScheduleIdle();
     broadcaster.broadcast();
   });
+});
+
+// 最後防線：單一 socket listener 的未預期例外不得讓整個 Node process 崩潰。
+// 真正原因仍應修掉（見各 handler 的 safeAck），這裡只避免「一個惡意/畸形封包打掛全站」。
+process.on('uncaughtException', (err) => {
+  console.error('[wolfgame] uncaughtException (已攔截，服務繼續):', err?.message ?? String(err));
+});
+process.on('unhandledRejection', (err) => {
+  console.error('[wolfgame] unhandledRejection (已攔截，服務繼續):', err instanceof Error ? err.message : String(err));
 });
 
 httpServer.listen(PORT, '0.0.0.0', () => {

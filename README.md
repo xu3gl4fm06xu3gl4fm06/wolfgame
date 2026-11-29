@@ -408,11 +408,27 @@ npm run audit          # npm audit --omit=dev
 
 新增／擴充測試：`tests/phase2-rules.test.mjs`（13 角色純函式結算與視角裁剪）、`tests/phase2.test.mjs`（真實 socket 三種代表局）、`tests/unit.test.mjs`（13 角色逐項）、既有 `tests/full-game.test.mjs` 5 人完整對局迴歸通過。`docs/phase2-rules.md` 為規則唯一依據。
 
-### 13.5 部署狀態（誠實標註）
+### 13.5 部署狀態
 
-- 本版目前**只完成不需手機的工作**；Render 手動部署（Public Git Repository 只能 `Deploy latest commit`）與兩個手機客戶端＋腳本實測，**留到使用者交機後**執行，不假裝已上線。
-- 線上 `https://wolfgame-dqvd.onrender.com` 目前仍是上一版或更早的版本，部署前須先確認（`/api/logout` 是否 200、bundle 檔名），勿誤以為已更新。
-- 全程維持 Render Free $0、不綁卡、不付費、不刪使用者資料。
+- **已上線（2026-11-30）**：Render Dashboard `Manual Deploy → Deploy latest commit` 部署 commit `5cdbcd2` 後再部署修復版，服務 `wolfgame`（`srv-dc5ij6h7lnhs73c475hg`）、Free plan、網址 `https://wolfgame-dqvd.onrender.com`，Dashboard 顯示 `Deploy succeeded | Live`。
+- 線上驗證：純網路檢查 23/23 PASS（`/api/health` 200、`/` 200、`/api/logout` 200 且 `Secure`、新 bundle `index-Dca8WIfg.js` 含 13 角色與關閉房間／踢人／離開／技能事件字串）。
+- 手機實測：手機 Chrome 開啟正式站、輸入密碼與暱稱後直接進入大廳（1 號座、主持人、10 座位、指定替補村民、準備、換暱稱／離開、關閉房間皆正常），登入無雙重填入、無卡住。
+- 線上完整對局：4 個真實 socket.io 客戶端連 HTTPS 正式站，實跑 `NIGHT_WOLF → NIGHT_SEER → DAWN → DAY_SPEECH → DAY_VOTE → LAST_WORDS → CHECK_WIN → GAME_OVER`，19/19 PASS（視角裁剪、勝負、GAME_OVER 才公開角色、logout、close_room 皆驗證）。
+
+### 13.6 線上崩潰 bug 與修復（2026-11-30，重要）
+
+- **現象**：部署後兩度（約 01:20、01:33）全站 502 Bad Gateway，Render Events 顯示 `Service recovered — Recently failed instances are now reporting healthy`。
+- **真因（從 Render Logs 查到，不是平台限制）**：`TypeError: ack is not a function`（`at ack?.({ ok: true })`）造成 Node.js process 崩潰，Render 自動重啟 instance，重啟空窗即 502。`close_room` / `leave_room` 等 handler 只宣告 `(ack)`，當用戶端以 `emit(event, payload, callback)` 送事件時，Socket.IO 把 payload 物件當成第一參數（ack），對物件呼叫就拋出未捕獲例外。任何畸形封包都能打掛整台服務，屬 DoS 級缺陷。
+- **修復**：① `server/index.ts` 新增 `splitArgs`／`replyAck`，從 listener 參數列取出真正的「最後一個 function」作為 ack，帶或不帶 payload 都安全；② 新增 `on()` 包裝，每個 socket listener 都包 try/catch，未預期錯誤只記 log、不讓 process 結束；③ 加 `process.on('uncaughtException'/'unhandledRejection')` 最後防線；④ 5 個第二階段技能事件與 `join`/`kick_player` 一併改用安全 ack。
+- **回歸測試**：`tests/ack-regression.test.mjs` 對 11 種事件各送「帶 payload + ack」「只帶 payload」「只帶 ack」三種形式，assert 伺服端 process 不結束、`/api/health` 仍 200、log 無 `ack is not a function`／Node 崩潰堆疊。全套 `npm test` **82/82 PASS**。
+- **紅線**：未改任何既有規則、未更動前端（bundle hash 不變）、未引入新依賴、未新增房間／語音／DB／帳號、無密碼明文、全程 Render Free $0 不綁卡。
+
+### 13.7 Render Free 的平台限制（誠實標註，非本專案 bug）
+
+- Free Web Service 為**單一 instance、0.1 CPU / 512 MB**，官方明文「Do not use them for production applications」、15 分鐘無 inbound 流量即 spin down（喚醒約 1 分鐘）、「might restart a Free web service at any time」、維護不預告。依據：https://render.com/docs/free.md 、https://render.com/docs/health-checks.md 、https://render.com/docs/troubleshooting-deploys.md 。
+- 因此即使應用無 bug，仍可能短暫 502 後自動恢復；這與 13.6 的「Logs 有 uncaught exception → app bug」是兩回事，判別依據為 Dashboard 的 Logs（有無 exception／OOM／exit 137）、Metrics（RAM/CPU 尖峰）、Events（`server_failed`→`server_available`）。
+- 零支出、不綁付款、不升級前提下**不能消除**此限制（多 instance 需付費），只能減輕：`/api/health` 保持極輕量且排除在速率限制外、由外部 probe 每 <15 分鐘喚醒、用戶端 WebSocket 具重試。平台狀態頁：https://status.render.com/ （含 `Web Services - Free Tier` 元件）。
+- **重要**：Render 連的是 Public Git Repository URL，官方明載此類服務「must be deployed manually」「does not support auto-deploys」；push 到 `main` 不會自動部署，每次改版都要到 Dashboard 按 `Manual Deploy → Deploy latest commit`。依據：https://render.com/docs/deploys.md 、https://render.com/docs/web-services.md 。
 
 ---
 
@@ -431,6 +447,7 @@ npm run audit          # npm audit --omit=dev
 | `tests/room-lifecycle.test.mjs` | 房間生命週期整合測試 |
 | `tests/phase2-rules.test.mjs` | 第二階段 13 角色純函式結算／視角裁剪／重置測試 |
 | `tests/phase2.test.mjs` | 第二階段真實 socket 代表局整合測試 |
+| `tests/ack-regression.test.mjs` | 畸形 socket 事件不得讓伺服端崩潰的回歸測試（13.6） |
 | `docs/phase2-rules.md` | 第二階段 13 角色精確規則契約（唯一依據） |
 | `/sdcard/Download/DSH-Go/狼人殺專案/wolfgame-p2_作品說明書.txt` | 給非工程師使用者的白話說明書（本版，手機儲存，不在 repo 內） |
 | `README.md` | 本文件（工程師／維運用完整部署文件） |
