@@ -12,9 +12,10 @@ import {
   createInitialState, projectStateFor, pushSystemLog, canStartGame,
   clearNightForNewRound, cloneConfig, rolesOfAll,
 } from '../dist/server/server/state.js';
-import { transition, checkWin, dealRoles, allActionsSubmitted } from '../dist/server/server/game.js';
+import { transition, checkWin, dealRoles, allActionsSubmitted, checkCampOf } from '../dist/server/server/game.js';
 import { assertSpeakAllowed } from '../dist/server/server/middleware.js';
-import { DEFAULT_CONFIG, MIN_PLAYERS, MAX_PER_IP, PRESET_QUICK_4 } from '../dist/server/shared/constants.js';
+import { ROLE_HANDLERS, nightActors, roleCanAct } from '../dist/server/server/roleHandlers.js';
+import { DEFAULT_CONFIG, MIN_PLAYERS, MAX_PER_IP, PRESET_QUICK_4, ROLE_BY_ID, campOf, IMPLEMENTED_ROLE_IDS } from '../dist/server/shared/constants.js';
 
 test('PASSWORD_HASH 為 64 字元十六進位，且不含任何明文', () => {
   assert.match(PASSWORD_HASH, /^[0-9a-f]{64}$/);
@@ -439,4 +440,376 @@ test('連線限制常數：MAX_PER_IP=10、MIN_PLAYERS=4、PRESET_QUICK_4 為 1 
   assert.equal(countOf(['werewolf']), 1, '應含 1 狼');
   assert.equal(countOf(['seer', 'witch', 'hunter', 'guard']), 1, '應含 1 神（預言家）');
   assert.equal(countOf(['villager']), 2, '應含 2 民');
+});
+
+// ---------- 第二階段 13 角色：純函式單元測試（規則依據 docs/phase2-rules.md） ----------
+// 全部放在既有 25 個測試之後；每個測試自建 state，互不污染。
+
+/** 第二階段適用的狀態工廠：沿用上方 startedState，另把 phase 設成指定夜／日階段。 */
+function phase2State(roles, phase = 'NIGHT_GUARD') {
+  const s = startedState(roles);
+  s.phase = phase;
+  return s;
+}
+
+test('P2-0 角色解鎖：13 個第二階段角色皆 implemented，且 handler / 陣營註冊齊全', () => {
+  const p2 = [
+    'hidden_wolf', 'white_wolf_king', 'wolf_king', 'wolf_beauty', 'crow', 'cupid',
+    'detective_villager', 'idiot', 'knight', 'bear', 'elder', 'vote_villager', 'substitute_villager',
+  ];
+  for (const id of p2) {
+    assert.equal(ROLE_BY_ID[id]?.implemented, true, `${id} 應已解鎖`);
+    assert.ok(IMPLEMENTED_ROLE_IDS.includes(id), `${id} 應在 IMPLEMENTED_ROLE_IDS`);
+    assert.equal(typeof ROLE_HANDLERS[id], 'function', `${id} 應有 handler`);
+    assert.ok(['wolf', 'god', 'villager', 'third'].includes(campOf(id)), `${id} 陣營應合法`);
+  }
+});
+
+// 1. hidden_wolf 隱狼：查驗顯示好人，但勝負／互見仍算狼。
+test('P2-1 hidden_wolf：checkCampOf 顯示好人；預言家查隱狼 seerResult/seerHistory 皆為 good', () => {
+  assert.equal(checkCampOf('hidden_wolf'), 'good');
+  assert.equal(checkCampOf('werewolf'), 'wolf');
+  assert.equal(checkCampOf('seer'), 'good');
+  const s = phase2State(['seer', 'hidden_wolf', 'villager', 'villager'], 'NIGHT_SEER');
+  transition(s, { type: 'NIGHT_ACTION', role: 'seer', actorId: 'p1', targetId: 'p2' });
+  assert.equal(s.nightActions.seerResults.p1.camp, 'good', '預言家查隱狼應顯示好人');
+  assert.equal(s.seerHistory.p1[0].camp, 'good', '查驗歷史也應顯示好人');
+  assert.equal(campOf('hidden_wolf'), 'wolf', '勝負判定仍算狼陣營');
+  // 隱狼仍被其他狼看見（wolfTeammates 依 camp==='wolf'）
+  const w = phase2State(['werewolf', 'hidden_wolf', 'seer', 'villager'], 'NIGHT_WOLF');
+  assert.deepEqual(projectStateFor(w, 'p1').privateInfo.wolfTeammates, ['p2']);
+});
+
+// 2. vote_villager 投票村民：2 票權（與無加權對照）。
+test('P2-2 vote_villager：2 票權讓原本平票的目標直接被放逐（與普通村民對照）', () => {
+  function voteOnce(voterRole) {
+    const s = phase2State([voterRole, 'werewolf', 'seer', 'villager'], 'DAY_VOTE');
+    // 無加權時 p2 得 2 票、p3 得 2 票 → 平票進 EXILE_PK；
+    // vote_villager 讓 p1 的票算 2 → p2 得 3 票單獨最高 → 直接放逐。
+    transition(s, { type: 'VOTE', voterId: 'p1', targetId: 'p2' });
+    transition(s, { type: 'VOTE', voterId: 'p2', targetId: 'p2' });
+    transition(s, { type: 'VOTE', voterId: 'p3', targetId: 'p3' });
+    transition(s, { type: 'VOTE', voterId: 'p4', targetId: 'p3' });
+    transition(s, { type: 'VOTE_TIMEOUT' });
+    return s;
+  }
+  const weighted = voteOnce('vote_villager');
+  assert.equal(weighted.exileTarget, 'p2', '加權後 p2 應單獨最高而被放逐');
+  assert.equal(weighted.pkCandidates.length, 0, '不應進平票 PK');
+  const plain = voteOnce('villager');
+  assert.equal(plain.phase, 'EXILE_PK', '無加權時應平票進 PK');
+  assert.equal(plain.pkCandidates.length, 2);
+});
+
+// 3. bear 熊：天亮時左右鄰居有狼 → 公開「熊咆哮了」；無狼則無。
+test('P2-3 bear：resolveDawn 左右鄰有狼公開熊咆哮，無狼則不咆哮', () => {
+  function dawnWithNeighborWolf(wolfNeighbor) {
+    const s = phase2State([
+      wolfNeighbor ? 'werewolf' : 'villager', 'bear', 'villager', 'seer',
+    ], 'NIGHT_SEER');
+    s.nightActions.wolfTarget = null; // 平安夜，避免死亡影響鄰居判定
+    transition(s, { type: 'NIGHT_TIMEOUT' }); // → DAWN（觸發 resolveDawn）
+    return s.messages.map((m) => m.text).join('\n');
+  }
+  assert.match(dawnWithNeighborWolf(true), /熊咆哮了/);
+  const quiet = dawnWithNeighborWolf(false);
+  assert.equal(/熊咆哮了/.test(quiet), false, '無狼鄰居不應咆哮');
+  assert.match(quiet, /熊沒有咆哮/);
+});
+
+// 4. idiot 白痴：被放逐翻牌免死、失去投票權、不進遺言。
+test('P2-4 idiot：被放逐後 alive 仍 true、idiotRevealed=true、不進遺言且其後投票不計', () => {
+  const s = phase2State(['idiot', 'werewolf', 'seer', 'villager'], 'DAY_VOTE');
+  transition(s, { type: 'VOTE', voterId: 'p2', targetId: 'p1' });
+  transition(s, { type: 'VOTE', voterId: 'p3', targetId: 'p1' });
+  transition(s, { type: 'VOTE', voterId: 'p4', targetId: 'p1' });
+  transition(s, { type: 'VOTE_TIMEOUT' });
+  assert.equal(s.seats[0].alive, true, '白痴翻牌免死');
+  assert.equal(s.idiotRevealed.p1, true);
+  assert.equal(s.phase, 'CHECK_WIN', '翻牌後直接進勝負判定');
+  assert.equal(s.lastWordsQueue.includes('p1'), false, '不進遺言');
+  // 翻牌後投票不計：只讓白痴投 p2，其餘棄票 → 無有效票，不放逐任何人。
+  s.phase = 'DAY_VOTE';
+  s.votes = { p1: 'p2', p2: null, p3: null, p4: null };
+  transition(s, { type: 'VOTE_TIMEOUT' });
+  assert.equal(s.exileTarget, null, '白痴的票應被 tallyVotes 忽略');
+  assert.ok(s.messages.some((m) => m.text.includes('本輪無人獲得有效票')));
+});
+
+// 5. elder 禁言長老：ELDER_SILENCE 設 silencedNextDay；下輪 setupSpeech 排除。
+test('P2-5 elder：ELDER_SILENCE 設定一次禁言，下輪 DAY_SPEECH 跳過被禁言者', () => {
+  const s = phase2State(['elder', 'werewolf', 'seer', 'villager'], 'DAY_SPEECH');
+  transition(s, { type: 'ELDER_SILENCE', actorId: 'p1', targetId: 'p2' });
+  assert.equal(s.elderSilenceUsed.p1, true);
+  assert.equal(s.silencedNextDay, 'p2');
+  // SHERIFF_DONE 會進 DAY_SPEECH 並呼叫 setupSpeech（模擬下一輪發言）。
+  transition(s, { type: 'SHERIFF_DONE' });
+  assert.equal(s.silencedThisDay, 'p2');
+  assert.equal(s.silencedNextDay, null, '本輪顯示後清除 next');
+  assert.equal(s.speechQueue.includes('p2'), false, '被禁言者應跳過發言');
+  assert.ok(s.messages.some((m) => m.text.includes('本輪遭禁言')));
+});
+
+// 6. crow 烏鴉：夜間詛咒 → resolveDawn 轉 crowCurseForVote → 被投者得票 +1。
+test('P2-6 crow：crowTarget 於天亮轉 crowCurseForVote，tallyVotes 對該目標 +1', () => {
+  const s = phase2State(['crow', 'werewolf', 'seer', 'villager'], 'NIGHT_GUARD');
+  transition(s, { type: 'NIGHT_ACTION', role: 'crow', actorId: 'p1', targetId: 'p2' });
+  assert.equal(s.nightActions.crowTarget, 'p2');
+  s.phase = 'NIGHT_SEER';
+  transition(s, { type: 'NIGHT_TIMEOUT' }); // → DAWN + resolveDawn
+  assert.equal(s.crowCurseForVote, 'p2');
+  function vote(withCurse) {
+    const v = phase2State(['crow', 'werewolf', 'seer', 'villager'], 'DAY_VOTE');
+    v.crowCurseForVote = withCurse ? 'p2' : null;
+    // 無詛咒：p2=1、p3=2 → p3 單獨最高被放逐；
+    // 有詛咒：p2=1+1=2 與 p3=2 平票 → 進 EXILE_PK。
+    v.votes = { p1: 'p2', p2: null, p3: 'p3', p4: 'p3' };
+    transition(v, { type: 'VOTE_TIMEOUT' });
+    return v;
+  }
+  const cursed = vote(true);
+  assert.equal(cursed.phase, 'EXILE_PK', '詛咒 +1 票應造成平票');
+  assert.ok(cursed.pkCandidates.includes('p2'));
+  const plain = vote(false);
+  assert.equal(plain.phase, 'LAST_WORDS', '無詛咒時 p3 應直接被放逐');
+});
+
+// 7. wolf_king 狼王：遭狼刀可開槍（hunterPending）。
+test('P2-7 wolf_king：遭狼刀後 hunterPending 為狼王（與遭毒不可開槍對照）', () => {
+  const knifed = phase2State(['werewolf', 'wolf_king', 'seer', 'villager'], 'NIGHT_SEER');
+  knifed.nightActions.wolfTarget = 'p2';
+  transition(knifed, { type: 'NIGHT_TIMEOUT' });
+  assert.equal(knifed.hunterPending, 'p2', '狼王遭刀應可開槍');
+  const poisoned = phase2State(['werewolf', 'wolf_king', 'witch', 'villager'], 'NIGHT_SEER');
+  poisoned.nightActions.wolfTarget = 'p2';
+  poisoned.nightActions.witchPoisonUsed = true;
+  poisoned.nightActions.poisonedVictims = ['p2'];
+  transition(poisoned, { type: 'NIGHT_TIMEOUT' });
+  assert.equal(poisoned.hunterPending, null, '遭毒殺的狼王不可開槍');
+});
+
+// 8. wolf_beauty 狼美人：出局時被魅惑者殉情，並清除魅惑標記。
+test('P2-8 wolf_beauty：狼美人出局 → 被魅惑者殉情（alive=false）', () => {
+  const s = phase2State(['wolf_beauty', 'werewolf', 'seer', 'villager'], 'NIGHT_SEER');
+  s.nightActions.beautyCharmTarget = 'p3';
+  s.nightActions.wolfTarget = 'p1'; // 狼美人自己遭刀
+  transition(s, { type: 'NIGHT_TIMEOUT' });
+  assert.equal(s.seats[0].alive, false, '狼美人出局');
+  assert.equal(s.seats[2].alive, false, '被魅惑者應殉情');
+  assert.equal(s.nightActions.beautyCharmTarget, null, '殉情後清除魅惑標記');
+});
+
+// 9. white_wolf_king 白狼王：自爆帶走目標、立即入夜、無遺言、不開槍。
+test('P2-9 white_wolf_king：WHITE_WOLF_EXPLODE 自己與目標死、直接進下一輪 NIGHT_GUARD', () => {
+  const s = phase2State([
+    'white_wolf_king', 'werewolf', 'seer', 'villager', 'villager',
+  ], 'DAY_SPEECH');
+  if (s.config) s.config.winCondition = 'slaughter_all'; // 避免死 2 人立即分出勝負而進 GAME_OVER
+  transition(s, { type: 'WHITE_WOLF_EXPLODE', actorId: 'p1', targetId: 'p4' });
+  assert.equal(s.whiteWolfExploded, true);
+  assert.equal(s.seats[0].alive, false, '白狼王自爆死亡');
+  assert.equal(s.seats[3].alive, false, '指定目標一併出局');
+  assert.equal(s.phase, 'NIGHT_GUARD', '立即入夜（不進遺言／開槍／勝負展示）');
+  assert.equal(s.round, 2, '應直接進入第 2 輪');
+  assert.deepEqual(s.lastWordsQueue, [], '自爆無遺言');
+  assert.equal(s.hunterPending, null, '自爆不開槍');
+});
+
+// 10. knight 騎士：決鬥查到狼 → 狼死騎士活；查到好人 → 騎士死。
+test('P2-10 knight：KNIGHT_DUEL 查到狼目標死、查到好人騎士自己死', () => {
+  const vsWolf = phase2State(['knight', 'werewolf', 'seer', 'villager'], 'DAY_SPEECH');
+  transition(vsWolf, { type: 'KNIGHT_DUEL', actorId: 'p1', targetId: 'p2' });
+  assert.equal(vsWolf.seats[1].alive, false, '查到狼 → 狼出局');
+  assert.equal(vsWolf.seats[0].alive, true, '騎士存活');
+  assert.equal(vsWolf.knightDuelUsed.p1, true);
+  assert.equal(vsWolf.phase, 'CHECK_WIN');
+
+  const vsGood = phase2State(['knight', 'werewolf', 'seer', 'villager'], 'DAY_SPEECH');
+  transition(vsGood, { type: 'KNIGHT_DUEL', actorId: 'p1', targetId: 'p3' });
+  assert.equal(vsGood.seats[0].alive, false, '查到好人 → 騎士自己出局');
+  assert.equal(vsGood.seats[2].alive, true, '被查驗的好人存活');
+  assert.ok(vsGood.messages.some((m) => m.text.includes('決鬥')));
+});
+
+// 11. detective_villager 偵探村民：每局一次查驗，結果私有；第二次不再寫入。
+test('P2-11 detective_villager：第一次查驗寫入結果並標記 used，第二次不再行動', () => {
+  const s = phase2State(['detective_villager', 'hidden_wolf', 'seer', 'villager'], 'NIGHT_SEER');
+  transition(s, { type: 'NIGHT_ACTION', role: 'detective_villager', actorId: 'p1', targetId: 'p2' });
+  assert.equal(s.detectiveUsed.p1, true);
+  assert.equal(s.nightActions.detectiveResults.p1.targetId, 'p2');
+  assert.equal(s.nightActions.detectiveResults.p1.camp, 'good', '查隱狼同樣顯示好人');
+  transition(s, { type: 'NIGHT_ACTION', role: 'detective_villager', actorId: 'p1', targetId: 'p3' });
+  assert.equal(s.nightActions.detectiveResults.p1.targetId, 'p2', '第二次不得覆蓋結果');
+});
+
+// 12. substitute_villager 替補村民：DESIGNATE_SUBSTITUTE 記錄公開標記。
+test('P2-12 substitute_villager：DESIGNATE_SUBSTITUTE 設定 substituteId', () => {
+  const s = phase2State(['substitute_villager', 'werewolf', 'seer', 'villager'], 'WAITING');
+  transition(s, { type: 'DESIGNATE_SUBSTITUTE', playerId: 'p1' });
+  assert.equal(s.substituteId, 'p1');
+  assert.equal(projectStateFor(s, 'p2').substituteId, 'p1', 'substituteId 應公開');
+});
+
+// 13. cupid 丘比特：CUPID_LINK、情侶殉情、checkWin 把 third 計好人、含丘比特牌型可開局。
+test('P2-13 cupid：CUPID_LINK 設 lovers、一方死亡另一方殉情、third 計好人且屠邊不放寬', () => {
+  const s = phase2State(['cupid', 'werewolf', 'seer', 'villager'], 'NIGHT_GUARD');
+  transition(s, { type: 'CUPID_LINK', actorId: 'p1', firstId: 'p2', secondId: 'p3' });
+  assert.deepEqual(s.lovers, ['p2', 'p3']);
+  assert.equal(projectStateFor(s, 'p1').privateInfo.loverPair?.length, 2);
+  assert.equal(projectStateFor(s, 'p2').privateInfo.loverPair, null);
+  assert.equal(projectStateFor(s, 'p1').hasLovers, true, 'hasLovers 公開');
+
+  // 情侶之一遭刀 → 另一方殉情
+  s.nightActions.wolfTarget = 'p2';
+  s.phase = 'NIGHT_SEER';
+  transition(s, { type: 'NIGHT_TIMEOUT' });
+  assert.equal(s.seats[1].alive, false, '情侶之一出局');
+  assert.equal(s.seats[2].alive, false, '另一方應殉情');
+
+  // checkWin：third 存活時不應被當成「好人全滅」
+  const thirdAlive = phase2State(['cupid', 'werewolf', 'seer', 'villager'], 'DAY_VOTE');
+  if (thirdAlive.config) thirdAlive.config.winCondition = 'slaughter_all';
+  thirdAlive.seats[2].alive = false;
+  thirdAlive.seats[3].alive = false;
+  assert.equal(checkWin(thirdAlive), null, 'third 應計入好人存活數，不得判狼勝');
+
+  // canStartGame：含丘比特（third）仍要求屠邊狼/神/民各 ≥1
+  function draft(roles) {
+    const d = createInitialState();
+    d.configDraft = cloneConfig({ ...DEFAULT_CONFIG, winCondition: 'slaughter_side', roles });
+    for (let i = 0; i < 4; i += 1) {
+      d.seats[i].playerId = `p${i + 1}`;
+      d.seats[i].nickname = `玩家${i + 1}`;
+      d.seats[i].ready = true;
+    }
+    return d;
+  }
+  assert.equal(canStartGame(draft([
+    { roleId: 'cupid', count: 1 }, { roleId: 'werewolf', count: 1 },
+    { roleId: 'seer', count: 1 }, { roleId: 'villager', count: 1 },
+  ])).ok, true, '1 狼 1 神 1 民 1 第三方應可開局');
+  assert.equal(canStartGame(draft([
+    { roleId: 'cupid', count: 1 }, { roleId: 'werewolf', count: 1 },
+    { roleId: 'villager', count: 2 },
+  ])).ok, false, '缺神職（third 不替代神）仍應被擋');
+});
+
+// 14. 視角裁剪：四種私有資訊僅對應角色可見；seats 不含他人 role；revealedRoles 僅 GAME_OVER。
+test('P2-14 視角裁剪：loverPair/beautyCharmTarget/crowTarget/detectiveResult 僅本人可見', () => {
+  const s = phase2State(['cupid', 'wolf_beauty', 'crow', 'detective_villager'], 'DAY_SPEECH');
+  s.lovers = ['p3', 'p4'];
+  s.nightActions.beautyCharmTarget = 'p3';
+  s.nightActions.crowTarget = 'p1';
+  s.nightActions.detectiveResults.p4 = { targetId: 'p1', camp: 'good' };
+  const cupid = projectStateFor(s, 'p1');
+  const beauty = projectStateFor(s, 'p2');
+  const crow = projectStateFor(s, 'p3');
+  const detective = projectStateFor(s, 'p4');
+  assert.deepEqual(cupid.privateInfo.loverPair, ['p3', 'p4']);
+  assert.equal(beauty.privateInfo.loverPair, null);
+  assert.equal(beauty.privateInfo.beautyCharmTarget, 'p3');
+  assert.equal(cupid.privateInfo.beautyCharmTarget, null);
+  assert.equal(crow.privateInfo.crowTarget, 'p1');
+  assert.equal(cupid.privateInfo.crowTarget, null);
+  assert.ok(detective.privateInfo.detectiveResult);
+  assert.equal(cupid.privateInfo.detectiveResult, null);
+  // seats 永遠不含他人 role
+  const json = JSON.stringify(cupid);
+  assert.equal(json.includes('"role":"wolf_beauty"'), false);
+  assert.equal(json.includes('"role":"crow"'), false);
+  assert.equal(json.includes('"role":"detective_villager"'), false);
+  assert.equal(cupid.self.role, 'cupid', '只含自己的 role');
+  // revealedRoles 僅 GAME_OVER
+  assert.equal(cupid.revealedRoles, null);
+  s.phase = 'GAME_OVER';
+  s.revealedRoles = rolesOfAll(s);
+  assert.ok(projectStateFor(s, 'p1').revealedRoles);
+});
+
+// 15. 重置：START_GAME / RESET_GAME 清空所有第二階段欄位；clearNightForNewRound 保留魅惑、清詛咒。
+test('P2-15 重置：START_GAME/RESET_GAME 清空角色專屬狀態；clearNightForNewRound 保留 beautyCharmTarget', () => {
+  function dirty(s) {
+    s.lovers = ['p1', 'p2'];
+    s.idiotRevealed = { p1: true };
+    s.elderSilenceUsed = { p1: true };
+    s.silencedNextDay = 'p2';
+    s.silencedThisDay = 'p2';
+    s.crowCurseForVote = 'p3';
+    s.knightDuelUsed = { p1: true };
+    s.detectiveUsed = { p1: true };
+    s.whiteWolfExploded = true;
+    s.substituteId = 'p1';
+    return s;
+  }
+  function assertClean(s) {
+    assert.equal(s.lovers, null);
+    assert.deepEqual(s.idiotRevealed, {});
+    assert.deepEqual(s.elderSilenceUsed, {});
+    assert.equal(s.silencedNextDay, null);
+    assert.equal(s.silencedThisDay, null);
+    assert.equal(s.crowCurseForVote, null);
+    assert.deepEqual(s.knightDuelUsed, {});
+    assert.deepEqual(s.detectiveUsed, {});
+    assert.equal(s.whiteWolfExploded, false);
+    assert.equal(s.substituteId, null);
+  }
+  const a = dirty(createInitialState());
+  a.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: PRESET_QUICK_4.map((r) => ({ ...r })) });
+  for (let i = 0; i < 4; i += 1) {
+    a.seats[i].playerId = `p${i + 1}`;
+    a.seats[i].nickname = `玩家${i + 1}`;
+    a.seats[i].ready = true;
+  }
+  a.phase = 'WAITING';
+  transition(a, { type: 'START_GAME' });
+  assertClean(a);
+
+  const b = dirty(createInitialState());
+  b.started = true;
+  b.phase = 'GAME_OVER';
+  transition(b, { type: 'RESET_GAME' });
+  assertClean(b);
+
+  const c = createInitialState();
+  c.nightActions.crowTarget = 'p3';
+  c.nightActions.beautyCharmTarget = 'p2';
+  c.nightActions.detectiveResults.p4 = { targetId: 'p1', camp: 'good' };
+  clearNightForNewRound(c);
+  assert.equal(c.nightActions.crowTarget, null, '詛咒為當夜，應清空');
+  assert.equal(c.nightActions.beautyCharmTarget, 'p2', '魅惑目標跨輪保留');
+  assert.deepEqual(c.nightActions.detectiveResults, {}, '偵探查驗為當夜，應清空');
+});
+
+// 16. nightActors：NIGHT_GUARD 含 guard/crow/cupid(第1夜)、NIGHT_WOLF 含所有狼系、
+//     NIGHT_SEER 含 seer/detective；一次性技能用過後仍算行動者（避免 actors 變空卡局）。
+test('P2-16 nightActors：各夜晚階段角色集合正確，cupid 僅第 1 夜', () => {
+  const g = phase2State(['guard', 'crow', 'cupid', 'werewolf', 'seer', 'villager'], 'NIGHT_GUARD');
+  const gIds = nightActors(g);
+  for (const pid of ['p1', 'p2', 'p3']) assert.ok(gIds.includes(pid), `${pid} 應為 NIGHT_GUARD 行動者`);
+  assert.equal(gIds.includes('p4'), false, '狼不在 NIGHT_GUARD');
+  g.round = 2;
+  assert.equal(nightActors(g).includes('p3'), false, 'cupid 第 2 夜起不算行動者');
+
+  const w = phase2State([
+    'werewolf', 'hidden_wolf', 'white_wolf_king', 'wolf_king', 'wolf_beauty', 'seer', 'villager',
+  ], 'NIGHT_WOLF');
+  const wIds = nightActors(w);
+  for (const pid of ['p1', 'p2', 'p3', 'p4', 'p5']) {
+    assert.ok(wIds.includes(pid), `${pid}（狼系）應為 NIGHT_WOLF 行動者`);
+  }
+  assert.equal(wIds.includes('p6'), false, '預言家不在 NIGHT_WOLF');
+
+  const d = phase2State(['seer', 'detective_villager', 'werewolf', 'villager'], 'NIGHT_SEER');
+  const dIds = nightActors(d);
+  assert.ok(dIds.includes('p1') && dIds.includes('p2'), 'seer 與 detective 應為 NIGHT_SEER 行動者');
+  // 伺服端設計（roleHandlers.ts 註解）：一次性技能用過後仍列為行動者，
+  // 完成與否交給 nightSubmitted，避免 actors 變空導致 allActionsSubmitted 失效、空等逾時。
+  d.detectiveUsed.p2 = true;
+  assert.ok(nightActors(d).includes('p2'), '偵探用過後仍算行動者（完成度由 nightSubmitted 判定）');
+  d.nightSubmitted = { p1: true, p2: true };
+  assert.equal(allActionsSubmitted(d), true, 'nightSubmitted 齊全即視為全部完成');
+  // roleCanAct 明確集合（不再靠 nightOrder）
+  assert.equal(roleCanAct('NIGHT_WOLF', 'hidden_wolf'), true);
+  assert.equal(roleCanAct('NIGHT_GUARD', 'hidden_wolf'), false);
+  assert.equal(roleCanAct('NIGHT_GUARD', 'crow'), true);
 });

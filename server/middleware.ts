@@ -57,6 +57,10 @@ export function withGuard(
 /** public_speech 頻道權限（第 6 節）：伺服端判定，不靠前端隱藏。 */
 export function assertSpeakAllowed(state: RoomState, playerId: string): { ok: boolean; code?: string; message?: string } {
   const seat = state.seats.find((s) => s.playerId === playerId);
+  // 禁言長老：本輪 DAY_SPEECH 被指定的玩家一律不得公開發言（伺服端權威）。
+  if (state.phase === 'DAY_SPEECH' && state.silencedThisDay === playerId) {
+    return { ok: false, code: 'SILENCED', message: '你本輪遭禁言，無法發言' };
+  }
   if (state.phase === 'DAY_VOTE' || state.phase === 'EXILE_PK') {
     return { ok: false, code: 'VOTE_PHASE_NO_SPEECH', message: '投票階段禁止發言' };
   }

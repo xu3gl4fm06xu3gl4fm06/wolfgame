@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import express from 'express';
 import { Server } from 'socket.io';
-import type { ClientToServerEvents, ServerToClientEvents, Phase, RoomState, ChatMessage } from '../shared/types.js';
+import type {
+  ClientToServerEvents, ServerToClientEvents, Phase, RoomState, ChatMessage, SkillAck,
+} from '../shared/types.js';
 import {
   SESSION_COOKIE, SPEECH_THROTTLE_MS, JWT_TTL_SECONDS,
   IDLE_RESET_MS, WAITING_SEAT_TTL_MS,
@@ -15,6 +17,7 @@ import {
   getClientIpFromSocket, signSession, verifySession, parseCookie,
   createConnLimiter, validateLoginBody, resetRateLimitForTest,
   bumpSessionEpoch, isSessionRevoked, revokeSession, clearRevokedSessions,
+  validatePayload,
 } from './security.js';
 import {
   getState, resetState, findSeatByPlayerId, findSeatByNickname, seatedPlayers,
@@ -638,6 +641,138 @@ io.on('connection', (socket) => {
     broadcaster.broadcast();
     broadcaster.broadcastMessage(msg);
   }));
+
+  // ---- 第二階段角色主動技能（5 個新事件）----
+  // 這些事件都需要把 SkillAck 回給前端；withGuard 的 fn 只收 (ctx, data)，
+  // 拿不到 listener 的第二個參數 ack，故改用直接 listener 並自行呼叫
+  // validatePayload（白名單在 security.ts 已補齊，確實會生效），不改 withGuard 簽名。
+  type SkillCtx = { state: RoomState; playerId: string; data: any };
+  type SkillError = { code: string; message: string };
+  const skillFailed = (ack: ((r: SkillAck) => void) | undefined, e: SkillError) => {
+    ack?.({ ok: false, error: { code: e.code, message: e.message } });
+  };
+  const skillHandler = (
+    ev: string,
+    payload: unknown,
+    ack: ((r: SkillAck) => void) | undefined,
+    verify: (ctx: SkillCtx) => SkillError | null,
+    run: (ctx: SkillCtx) => void,
+  ): void => {
+    const checked = validatePayload(ev, payload);
+    if (!checked.ok) {
+      skillFailed(ack, { code: 'INVALID_INPUT', message: checked.reason ?? '輸入不合法' });
+      return;
+    }
+    const playerId = socket.data.playerId;
+    if (!playerId) {
+      skillFailed(ack, { code: 'NO_SESSION', message: '尚未加入房間' });
+      return;
+    }
+    const ctx: SkillCtx = { state: getState(), playerId, data: checked.value ?? {} };
+    const err = verify(ctx);
+    if (err) { skillFailed(ack, err); return; }
+    run(ctx);
+    ack?.({ ok: true });
+  };
+  /** 角色不符／已出局 → NOT_YOUR_ROLE；階段不符 → PHASE_NOT_ALLOWED。 */
+  const selfSeatAlive = (state: RoomState, playerId: string, role: string): SkillError | null => {
+    const seat = findSeatByPlayerId(state, playerId);
+    if (!seat || seat.role !== role) return { code: 'NOT_YOUR_ROLE', message: '你的角色無法使用此技能' };
+    if (seat.alive !== true) return { code: 'NOT_YOUR_ROLE', message: '你目前已出局，無法使用技能' };
+    return null;
+  };
+  /** 目標須為存活的他人。 */
+  const livingOther = (state: RoomState, targetId: string, selfId: string): boolean => {
+    if (targetId === selfId) return false;
+    const seat = findSeatByPlayerId(state, targetId);
+    return !!seat && seat.alive === true;
+  };
+  /** 目標是否存活（不排除自己；結算邏輯會自行忽略無效目標）。 */
+  const livingSeat = (state: RoomState, targetId: string): boolean => {
+    const seat = findSeatByPlayerId(state, targetId);
+    return !!seat && seat.alive === true;
+  };
+
+  socket.on('knight_duel', (payload, ack) => {
+    skillHandler('knight_duel', payload, ack, ({ state, playerId, data }) => {
+      const roleErr = selfSeatAlive(state, playerId, 'knight');
+      if (roleErr) return roleErr;
+      if (state.phase !== 'DAY_SPEECH') return { code: 'PHASE_NOT_ALLOWED', message: '僅白天發言階段可發起決鬥' };
+      if (state.knightDuelUsed[playerId]) return { code: 'ALREADY_USED', message: '騎士決鬥每局僅能使用一次' };
+      if (!livingOther(state, data.targetId, playerId)) return { code: 'INVALID_TARGET', message: '請選擇一名存活的其他玩家' };
+      return null;
+    }, ({ playerId, data }) => {
+      engine.apply({ type: 'KNIGHT_DUEL', actorId: playerId, targetId: data.targetId });
+    });
+  });
+
+  socket.on('elder_silence', (payload, ack) => {
+    skillHandler('elder_silence', payload, ack, ({ state, playerId, data }) => {
+      const roleErr = selfSeatAlive(state, playerId, 'elder');
+      if (roleErr) return roleErr;
+      if (state.phase !== 'DAY_SPEECH') return { code: 'PHASE_NOT_ALLOWED', message: '僅白天發言階段可發起禁言' };
+      if (state.elderSilenceUsed[playerId]) return { code: 'ALREADY_USED', message: '禁言技能每局僅能使用一次' };
+      if (!livingOther(state, data.targetId, playerId)) return { code: 'INVALID_TARGET', message: '請選擇一名存活的其他玩家' };
+      return null;
+    }, ({ playerId, data }) => {
+      engine.apply({ type: 'ELDER_SILENCE', actorId: playerId, targetId: data.targetId });
+    });
+  });
+
+  socket.on('white_wolf_explode', (payload, ack) => {
+    skillHandler('white_wolf_explode', payload, ack, ({ state, playerId, data }) => {
+      const roleErr = selfSeatAlive(state, playerId, 'white_wolf_king');
+      if (roleErr) return roleErr;
+      if (state.phase !== 'DAY_SPEECH' && state.phase !== 'DAY_VOTE') {
+        return { code: 'PHASE_NOT_ALLOWED', message: '僅白天發言或投票階段可自爆' };
+      }
+      if (state.whiteWolfExploded) return { code: 'ALREADY_USED', message: '白狼王已自爆過' };
+      const targetId: string | null = data.targetId ?? null;
+      if (targetId !== null && !livingSeat(state, targetId)) {
+        return { code: 'INVALID_TARGET', message: '請選擇一名存活的玩家，或選擇不帶人' };
+      }
+      return null;
+    }, ({ playerId, data }) => {
+      engine.apply({ type: 'WHITE_WOLF_EXPLODE', actorId: playerId, targetId: data.targetId ?? null });
+    });
+  });
+
+  socket.on('cupid_link', (payload, ack) => {
+    skillHandler('cupid_link', payload, ack, ({ state, playerId, data }) => {
+      const roleErr = selfSeatAlive(state, playerId, 'cupid');
+      if (roleErr) return roleErr;
+      if (state.phase !== 'NIGHT_GUARD') return { code: 'PHASE_NOT_ALLOWED', message: '僅第一夜守衛階段可連結情侶' };
+      if (state.round !== 1) return { code: 'PHASE_NOT_ALLOWED', message: '情侶僅能在第一夜連結' };
+      if (state.lovers) return { code: 'ALREADY_USED', message: '本局情侶已連結' };
+      const a: string = data.firstId;
+      const b: string = data.secondId;
+      if (a === b) return { code: 'INVALID_LOVERS', message: '兩名情侶必須為不同玩家' };
+      // 契約「皆可為任意玩家」：只要求存活且不同，不額外排除丘比特自己
+      // （game.ts 的 CUPID_LINK 結算亦未排除自己，驗證不比結算更嚴格）。
+      if (!livingSeat(state, a) || !livingSeat(state, b)) {
+        return { code: 'INVALID_TARGET', message: '兩名情侶都必須是存活的玩家' };
+      }
+      return null;
+    }, ({ state, playerId, data }) => {
+      engine.apply({ type: 'CUPID_LINK', actorId: playerId, firstId: data.firstId, secondId: data.secondId });
+      // 讓 allActionsSubmitted 判定丘比特已完成，避免卡住 NIGHT_GUARD。
+      state.nightSubmitted[playerId] = true;
+      engine.onActionComplete();
+    });
+  });
+
+  socket.on('designate_substitute', (payload, ack) => {
+    skillHandler('designate_substitute', payload, ack, ({ state, playerId, data }) => {
+      const me = findSeatByPlayerId(state, playerId);
+      if (!me?.isHost) return { code: 'NOT_HOST', message: '僅主持人可指定替補村民' };
+      if (state.phase !== 'WAITING') return { code: 'PHASE_NOT_ALLOWED', message: '僅等待大廳可指定替補村民' };
+      if (!findSeatByPlayerId(state, data.playerId)) return { code: 'INVALID_TARGET', message: '請選擇一位已入座玩家' };
+      return null;
+    }, ({ data }) => {
+      // GameEvent 的 playerId 是「被指定者」。
+      engine.apply({ type: 'DESIGNATE_SUBSTITUTE', playerId: data.playerId });
+    });
+  });
 
   socket.on('heartbeat', () => {
     const state = getState();

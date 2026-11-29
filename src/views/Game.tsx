@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import { ROLE_BY_ID } from '../../shared/constants.js';
-import type { PublicState, ChatMessage, Phase } from '../../shared/types.js';
+import type { PublicState, ChatMessage, Phase, SkillAck } from '../../shared/types.js';
 import { NIGHT_PHASES, SPEECH_PHASES, VOTE_PHASES, PHASE_LABELS, winnerLabel, formatClock } from '../labels.js';
 import { actionMeta, cls } from '../helpers.js';
 import Countdown from '../components/Countdown.js';
@@ -19,7 +19,7 @@ interface Props {
 
 // 對局頁：中央上帝日誌、左側玩家列表與角色卡、右側發言／夜晚／投票／結算面板。
 export default function Game({ state, toast, onDismissToast, onCloseRoom }: Props) {
-  const { self, phase } = state;
+  const { self, phase, privateInfo } = state;
   const isDead = self.alive === false;
   const isGameOver = phase === 'GAME_OVER';
 
@@ -32,6 +32,10 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
   const [votedToken, setVotedToken] = useState<number | null>(null);
   const [shotToken, setShotToken] = useState<number | null>(null);
   const [nightToken, setNightToken] = useState<number | null>(null);
+  // 第二階段主動技能：目標選擇、錯誤訊息、送出鎖。
+  const [skillTarget, setSkillTarget] = useState<string | null>(null);
+  const [skillError, setSkillError] = useState<string | null>(null);
+  const [skillSentToken, setSkillSentToken] = useState<number | null>(null);
 
   // 換 phaseToken 時清空輸入與各種「已送出」鎖。
   useEffect(() => {
@@ -40,6 +44,9 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
     setVotedToken(null);
     setShotToken(null);
     setNightToken(null);
+    setSkillTarget(null);
+    setSkillError(null);
+    setSkillSentToken(null);
   }, [state.phaseToken]);
 
   const nameOf = (pid: string | null): string =>
@@ -92,7 +99,48 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
     if (window.confirm('關閉後會刪除本局所有資料，所有人回到登入頁，確定？')) onCloseRoom();
   };
 
+  // 第二階段主動技能：伺服端為唯一權威（privateInfo.canXxx 決定是否顯示），前端只送出與顯示結果。
+  const handleSkillAck = (ack: SkillAck | undefined) => {
+    if (ack && !ack.ok) setSkillError(ack.error?.message ?? '技能無法使用，請稍後再試');
+  };
+
+  const cupidLink = (firstId: string, secondId: string) => {
+    typedSocket.emit('cupid_link', { firstId, secondId }, handleSkillAck);
+  };
+
+  const knightDuel = (targetId: string) => {
+    if (skillSentToken === state.phaseToken) return;
+    setSkillSentToken(state.phaseToken);
+    setSkillError(null);
+    typedSocket.emit('knight_duel', { targetId }, handleSkillAck);
+  };
+
+  const elderSilence = (targetId: string) => {
+    if (skillSentToken === state.phaseToken) return;
+    setSkillSentToken(state.phaseToken);
+    setSkillError(null);
+    typedSocket.emit('elder_silence', { targetId }, handleSkillAck);
+  };
+
+  const whiteWolfExplode = (targetId: string | null) => {
+    if (skillSentToken === state.phaseToken) return;
+    setSkillSentToken(state.phaseToken);
+    setSkillError(null);
+    typedSocket.emit('white_wolf_explode', { targetId }, handleSkillAck);
+  };
+
   const livingSeats = state.seats.filter((s) => s.playerId !== null);
+  const livingOthers = livingSeats.filter((s) => s.playerId !== self.playerId && s.alive !== false);
+  const skillLocked = skillSentToken === state.phaseToken;
+  const skillAvailable = privateInfo.canDuel || privateInfo.canSilence || privateInfo.canExplode || privateInfo.canActNight;
+
+  // 公開標記（伺服端公開欄位，不含他人角色）。
+  const seatLabelOf = (pid: string | null): string => {
+    if (pid === null) return '（無）';
+    const seat = state.seats.find((s) => s.playerId === pid);
+    return `${seat?.index ?? '?'} 號 ${state.nicknameByPlayerId[pid] ?? '未知玩家'}`;
+  };
+  const revealedIds = Object.keys(state.idiotRevealed).filter((pid) => state.idiotRevealed[pid]);
   // 持麥者即可發言：DAY_SPEECH 為存活玩家，LAST_WORDS 為出局者（遺言）。
   const speakerIsMe = state.currentSpeakerId === self.playerId;
   const speechActive = SPEECH_PHASES.includes(phase) && speakerIsMe;
@@ -129,6 +177,25 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
       {toast && (
         <div className="toast" role="status" onClick={onDismissToast}>
           [{toast.nickname ?? '上帝'}] {toast.text}
+        </div>
+      )}
+
+      {/* 第二階段公開標記：全體可見，來源為伺服端 PublicState，不含他人角色 */}
+      {(revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.substituteId || state.hasLovers) && (
+        <div className="public-flags">
+          {revealedIds.map((pid) => (
+            <span className="public-flag" key={`reveal-${pid}`}>{seatLabelOf(pid)} 已翻牌</span>
+          ))}
+          {state.silencedThisDay && (
+            <span className="public-flag">本輪遭禁言：{seatLabelOf(state.silencedThisDay)}</span>
+          )}
+          {state.crowCurseForVote && (
+            <span className="public-flag">本輪被詛咒（投票 +1 票）：{seatLabelOf(state.crowCurseForVote)}</span>
+          )}
+          {state.substituteId && (
+            <span className="public-flag">替補村民：{seatLabelOf(state.substituteId)}</span>
+          )}
+          {state.hasLovers && <span className="public-flag">本局已有情侶（不公開對象）</span>}
         </div>
       )}
 
@@ -253,7 +320,75 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
 
           {/* 夜晚面板 */}
           {NIGHT_PHASES.includes(phase) && (
-            <NightPanel state={state} onNightAction={nightAction} />
+            <NightPanel state={state} onNightAction={nightAction} onCupidLink={cupidLink} />
+          )}
+
+          {/* 第二階段：白天主動技能（僅伺服端 privateInfo.canXxx 為 true 時顯示） */}
+          {(privateInfo.canDuel || privateInfo.canSilence || privateInfo.canExplode) && (
+            <section className="panel skill-panel">
+              <header className="panel-head"><h2>角色技能</h2></header>
+              <p className="mini-desc">選擇一名存活玩家後發動技能（每局一次）。</p>
+              <div className="target-grid">
+                {livingOthers.map((s) => {
+                  const pid = s.playerId as string;
+                  return (
+                    <button
+                      type="button"
+                      key={pid}
+                      className={cls('btn', 'btn-target', skillTarget === pid && 'btn-target-active')}
+                      disabled={skillLocked}
+                      onClick={() => setSkillTarget(pid)}
+                    >
+                      {s.index} 號 {nameOf(pid)}
+                    </button>
+                  );
+                })}
+              </div>
+              {skillError && <p className="hint-bad">{skillError}</p>}
+              <div className="action-row">
+                {privateInfo.canDuel && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={skillLocked || skillTarget === null}
+                    onClick={() => skillTarget && knightDuel(skillTarget)}
+                  >
+                    騎士決鬥
+                  </button>
+                )}
+                {privateInfo.canSilence && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={skillLocked || skillTarget === null}
+                    onClick={() => skillTarget && elderSilence(skillTarget)}
+                  >
+                    長老禁言
+                  </button>
+                )}
+                {privateInfo.canExplode && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={skillLocked || skillTarget === null}
+                      onClick={() => skillTarget && whiteWolfExplode(skillTarget)}
+                    >
+                      白狼王自爆（帶走目標）
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      disabled={skillLocked}
+                      onClick={() => whiteWolfExplode(null)}
+                    >
+                      自爆（不帶人）
+                    </button>
+                  </>
+                )}
+              </div>
+              {skillLocked && !skillError && <p className="hint-ok">技能已送出，等待判定。</p>}
+            </section>
           )}
 
           {/* 投票 */}
@@ -296,10 +431,10 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
             </section>
           )}
 
-          {/* 獵人開槍 */}
+          {/* 開槍（獵人／狼王共用，標題中性化） */}
           {phase === 'HUNTER_SHOOT' && (
             <section className="panel hunter-panel">
-              <header className="panel-head"><h2>獵人開槍</h2></header>
+              <header className="panel-head"><h2>開槍</h2></header>
               {iAmHunterShooter ? (
                 <>
                   <p className="mini-desc">你可以帶走一名玩家，或選擇不帶人。</p>
@@ -329,17 +464,18 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
                   {shotToken === state.phaseToken && <p className="hint-ok">已送出，等待判定。</p>}
                 </>
               ) : (
-                <p className="waiting-hint">等待獵人開槍。</p>
+                <p className="waiting-hint">等待玩家開槍。</p>
               )}
             </section>
           )}
 
-          {/* 非行動階段提示 */}
+          {/* 非行動階段提示（技能可用時不顯示，避免與技能面板重複） */}
           {!SPEECH_PHASES.includes(phase) &&
             !NIGHT_PHASES.includes(phase) &&
             !VOTE_PHASES.includes(phase) &&
             phase !== 'HUNTER_SHOOT' &&
-            phase !== 'GAME_OVER' && (
+            phase !== 'GAME_OVER' &&
+            !skillAvailable && (
               <section className="panel idle-panel">
                 <p className="waiting-hint">等待上帝推進流程…</p>
                 <p className="turn-sub">剩餘 <Countdown deadline={state.deadline} /></p>

@@ -36,7 +36,14 @@
 //     這些需要多條連線與可控計時器，本單連線腳本一律 SKIP 並指向
 //     tests/room-lifecycle.test.mjs（npm test 實際驗證），不假裝 PASS。
 //
-// 事件／欄位依據：shared/types.ts、shared/constants.ts 與各任務契約。
+//   - 角色解放版：ROLE_DEFS 共 19 個角色（第一階段 6 + 第二階段 13）全數 implemented；
+//     第二階段規則見 docs/phase2-rules.md，另新增 5 個技能事件
+//     （knight_duel / elder_silence / white_wolf_explode / cupid_link / designate_substitute）。
+//     這些角色需要多條連線、指定牌型與跨輪流程，本單連線腳本一律明確 SKIP，
+//     指向 tests/unit.test.mjs（17 個純函式測試）與 tests/phase2.test.mjs（3 局真實 socket 局），
+//     由 `npm test` 實際驗證，不假裝 PASS。
+//
+// 事件／欄位依據：docs/phase2-rules.md、shared/types.ts、shared/constants.ts 與各任務契約。
 // 若伺服端實際介面與契約不同，請以伺服端為準並回報給 deploy-owner 調整本腳本。
 
 import { spawn } from 'node:child_process';
@@ -816,6 +823,12 @@ const FULL_GAME_NOTE = '已由 tests/full-game.test.mjs 完整對局整合測試
 // tests/room-lifecycle.test.mjs（npm test 會實際執行），不假裝 PASS。
 const LIFECYCLE_NOTE = '已由 tests/room-lifecycle.test.mjs 以多條 spawn server 整合測試實際驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
 
+// 角色解放版（第二階段 13 角色）：逐角色規則／私有資訊裁剪／新技能事件／情侶殉情等
+// 需要指定牌型、多條連線與跨輪流程，單連線 acceptance 無法乾淨構造。
+// 一律明確 SKIP 並指向實際執行的測試，不假裝 PASS。
+const PHASE2_UNIT_NOTE = '已由 tests/unit.test.mjs 的第二階段純函式測試逐角色驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
+const PHASE2_SOCKET_NOTE = '已由 tests/phase2.test.mjs 以真實 socket 多局整合測試驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
+
 async function testWolfPrivateInfo() {
   skip('狼人可見隊友／刀人而平民不可見', FULL_GAME_NOTE);
 }
@@ -896,6 +909,35 @@ async function testLifecycleSkips() {
   skip('同暱稱不可搶位、遊戲中新玩家不可亂入', LIFECYCLE_NOTE);
 }
 
+/**
+ * 角色解放版（第二階段 13 角色）驗收項目：需指定牌型、多條連線、跨輪流程與新技能事件，
+ * 單連線 acceptance 無法乾淨構造，一律明確 SKIP 並指向實際執行的測試，不假裝 PASS。
+ * 密碼依舊只從 TEST_PASSWORD 注入，明文零出現。
+ */
+async function testPhase2Skips() {
+  group('角色解放版：第二階段 13 角色（詳見 unit.test.mjs / phase2.test.mjs）');
+  skip('角色庫共 19 個角色（6 既有 + 13 解鎖）且皆可選、皆 implemented', PHASE2_UNIT_NOTE);
+  skip('hidden_wolf 隱狼被查驗顯示好人（checkCampOf / seerResult）', PHASE2_UNIT_NOTE);
+  skip('vote_villager 投票村民 2 票權', PHASE2_UNIT_NOTE);
+  skip('bear 熊咆哮（左右鄰有狼才公開）', PHASE2_UNIT_NOTE);
+  skip('idiot 白痴被放逐翻牌免死、失去投票權、不進遺言', PHASE2_UNIT_NOTE);
+  skip('elder 禁言長老 ELDER_SILENCE 與下輪跳過發言', PHASE2_UNIT_NOTE);
+  skip('crow 烏鴉詛咒 crowCurseForVote 與投票 +1', PHASE2_UNIT_NOTE);
+  skip('wolf_king 狼王出局可開槍（遭毒不可）', PHASE2_UNIT_NOTE);
+  skip('wolf_beauty 狼美人出局被魅惑者殉情', PHASE2_UNIT_NOTE);
+  skip('white_wolf_king 白狼王自爆立即入夜、無遺言', PHASE2_UNIT_NOTE);
+  skip('knight 騎士決鬥（查狼狼死／查好人騎士死）', PHASE2_UNIT_NOTE);
+  skip('detective_villager 偵探村民每局一次查驗', PHASE2_UNIT_NOTE);
+  skip('substitute_villager 替補村民 designate_substitute 公開標記', PHASE2_UNIT_NOTE);
+  skip('cupid 丘比特 CUPID_LINK、情侶殉情、third 計好人、屠邊不放寬', PHASE2_UNIT_NOTE);
+  skip('私有資訊裁剪（loverPair/beautyCharmTarget/crowTarget/detectiveResult）', PHASE2_UNIT_NOTE);
+  skip('START_GAME / RESET_GAME 清空第二階段欄位、clearNightForNewRound 保留魅惑', PHASE2_UNIT_NOTE);
+  skip('nightActors 各夜晚階段角色集合（含 cupid 僅第 1 夜、狼系全員）', PHASE2_UNIT_NOTE);
+  skip('真實 socket：隱狼＋預言家牌型查驗顯示好人', PHASE2_SOCKET_NOTE);
+  skip('真實 socket：投票加權／烏鴉詛咒／白痴翻牌', PHASE2_SOCKET_NOTE);
+  skip('真實 socket：丘比特牌型可開局、情侶殉情、不卡局', PHASE2_SOCKET_NOTE);
+}
+
 // ---------------- 主流程 ----------------
 async function main() {
   console.log('=== wolfgame 第 12 節自動驗收 ===');
@@ -934,6 +976,8 @@ async function main() {
     await resetRoom(); await testWinAndGameOver();
     // 本次改版新增項目：明確 SKIP 並指向 room-lifecycle.test.mjs，不假裝 PASS。
     await resetRoom(); await testLifecycleSkips();
+    // 角色解放版 13 角色：明確 SKIP 並指向 unit.test.mjs / phase2.test.mjs，不假裝 PASS。
+    await resetRoom(); await testPhase2Skips();
   } catch (e) {
     fail('驗收流程未拋出例外', String(e && e.stack ? e.stack : e));
   } finally {

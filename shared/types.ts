@@ -69,7 +69,12 @@ export type ErrorCode =
   | 'DEAD_CANNOT_SPEAK'
   | 'NOT_YOUR_TURN'
   | 'DEAD_CHAT_ONLY_FOR_DEAD'
-  | 'KICKED';
+  | 'KICKED'
+  // 第二階段角色專用
+  | 'NOT_YOUR_ROLE'
+  | 'ALREADY_USED'
+  | 'SILENCED'
+  | 'INVALID_LOVERS';
 
 export interface RoleDef {
   id: RoleId;
@@ -126,13 +131,20 @@ export interface NightActions {
   witchSaveTarget: string | null;
   witchPoisonTarget: string | null;
   seerResults: Record<string, { targetId: string; camp: CheckResult }>; // 當夜查驗（僅該預言家可見）
-  poisonedVictims: string[]; // 被毒死者（獵人不可開槍）
+  poisonedVictims: string[]; // 被毒死者（獵人／狼王不可開槍）
+  // ---- 第二階段：當夜行動資料（跨輪保留規則見 state.ts clearNightForNewRound）----
+  crowTarget: string | null; // 烏鴉當夜詛咒對象 → 天亮後轉為本輪投票加票對象
+  beautyCharmTarget: string | null; // 狼美人當夜魅惑對象（跨輪保留直到狼美人出局）
+  detectiveResults: Record<string, { targetId: string; camp: CheckResult }>; // 偵探村民查驗（私有）
 }
+
+/** 死亡原因（第二階段擴充）。 */
+export type DeathCause = 'wolf' | 'poison' | 'exile' | 'hunter' | 'lover' | 'self_explode' | 'duel';
 
 export interface DeathInfo {
   playerId: string;
-  cause: 'wolf' | 'poison' | 'exile' | 'hunter' | 'lover';
-  canShoot: boolean; // 獵人被毒不可開槍
+  cause: DeathCause;
+  canShoot: boolean; // 獵人／狼王被毒不可開槍；殉情／自爆不可開槍
 }
 
 export interface RoomState {
@@ -148,6 +160,27 @@ export interface RoomState {
   nightSubmitted: Record<string, boolean>; // 當夜各角色是否已提交行動（advanceWhenAllReady 用）
   /** 預言家查驗歷史：playerId → 逐晚累積的查驗結果。開新局／重置時清空。 */
   seerHistory: Record<string, { targetId: string; camp: CheckResult }[]>;
+  // ---- 第二階段狀態欄位（全部在 START_GAME / RESET_GAME 正確初始化與清空）----
+  /** 情侶：[playerId, playerId] | null；由丘比特第一夜連結。 */
+  lovers: [string, string] | null;
+  /** 白痴是否已翻牌（翻牌後喪失投票權）。playerId → boolean。 */
+  idiotRevealed: Record<string, boolean>;
+  /** 禁言長老是否已用過技能。playerId → boolean。 */
+  elderSilenceUsed: Record<string, boolean>;
+  /** 下一輪 DAY_SPEECH 要跳過的玩家（禁言長老指定）。 */
+  silencedNextDay: string | null;
+  /** 本輪 DAY_SPEECH 被跳過的玩家（顯示用）。 */
+  silencedThisDay: string | null;
+  /** 本輪投票中「被詛咒者得票 +1」的對象（烏鴉天亮後寫入）。 */
+  crowCurseForVote: string | null;
+  /** 騎士決鬥是否已用過。playerId → boolean。 */
+  knightDuelUsed: Record<string, boolean>;
+  /** 偵探村民是否已用過查驗。playerId → boolean。 */
+  detectiveUsed: Record<string, boolean>;
+  /** 白狼王是否已自爆（避免重複）。 */
+  whiteWolfExploded: boolean;
+  /** 主持人指定的替補村民 playerId（公開標記，等待大廳可設）。 */
+  substituteId: string | null;
   votes: Record<string, string | null>; // playerId -> targetPlayerId（null 為棄票）
   pkCandidates: string[]; // 平票 PK 候選人
   messages: ChatMessage[]; // 全頻道訊息（含 channel 標記），由 projectStateFor 依視角裁剪
@@ -196,6 +229,25 @@ export interface PublicPrivateInfo {
   witchVictimTonight: string | null; // 女巫可救的當夜被刀者
   guardLastTarget: string | null;
   canActNight: boolean; // 當前夜晚階段是否輪到自己行動
+  // ---- 第二階段私有資訊（僅對應角色看得到，其餘一律空值／null）----
+  /** 丘比特：本局情侶對象 [pid1, pid2]；僅丘比特可見。 */
+  loverPair: [string, string] | null;
+  /** 狼美人：當夜魅惑對象；僅狼美人可見。 */
+  beautyCharmTarget: string | null;
+  /** 烏鴉：當夜詛咒對象；僅烏鴉可見。 */
+  crowTarget: string | null;
+  /** 偵探村民：自己的查驗結果；僅該偵探可見。 */
+  detectiveResult: { targetId: string; camp: CheckResult } | null;
+  /** 自己是否還能用一次偵探查驗。 */
+  detectiveAvailable: boolean;
+  /** 自己是否還能用一次騎士決鬥／長老禁言（依角色）。 */
+  skillAvailable: boolean;
+  /** 自己是白狼王且尚未自爆、目前處於可自爆階段。 */
+  canExplode: boolean;
+  /** 自己是騎士且尚未決鬥、目前處於可決鬥階段。 */
+  canDuel: boolean;
+  /** 自己是長老且尚未禁言、目前處於可禁言階段。 */
+  canSilence: boolean;
 }
 
 export interface PublicState {
@@ -225,6 +277,17 @@ export interface PublicState {
   nicknameByPlayerId: Record<string, string>; // 供顯示，不含角色
   canStart: boolean;
   startBlockReason: string | null;
+  // ---- 第二階段公開資訊（全體可見，不含他人角色）----
+  /** 白痴翻牌公開：playerId → 是否已翻牌。 */
+  idiotRevealed: Record<string, boolean>;
+  /** 本輪發言被禁言的玩家（公開）。 */
+  silencedThisDay: string | null;
+  /** 本輪投票被詛咒者（公開，大家知道誰被加票）。 */
+  crowCurseForVote: string | null;
+  /** 主持人指定的替補村民（公開標記）。 */
+  substituteId: string | null;
+  /** 本局是否有情侶（公開，但不透露是誰）。 */
+  hasLovers: boolean;
 }
 
 // ---------- Socket.IO 事件協定（第 8 節） ----------
@@ -264,6 +327,14 @@ export interface KickPlayerPayload { playerId: string; }
 export interface LeaveRoomAck { ok: boolean; error?: ErrorPayload; }
 export interface CloseRoomAck { ok: boolean; error?: ErrorPayload; }
 export interface KickPlayerAck { ok: boolean; error?: ErrorPayload; }
+
+// ---- 第二階段角色事件 ----
+export interface KnightDuelPayload { targetId: string; }
+export interface ElderSilencePayload { targetId: string; }
+export interface WhiteWolfExplodePayload { targetId: string | null; }
+export interface CupidLinkPayload { firstId: string; secondId: string; }
+export interface DesignateSubstitutePayload { playerId: string; }
+export interface SkillAck { ok: boolean; error?: ErrorPayload; }
 export interface SpeakerChangedPayload {
   currentSpeakerId: string | null;
   nickname: string | null;
@@ -309,6 +380,12 @@ export interface ClientToServerEvents {
   close_room: (ack?: (r: CloseRoomAck) => void) => void;
   leave_room: (ack?: (r: LeaveRoomAck) => void) => void;
   kick_player: (p: KickPlayerPayload, ack?: (r: KickPlayerAck) => void) => void;
+  // ---- 第二階段角色主動技能（伺服端驗角色／階段／目標存活／一次性）----
+  knight_duel: (p: KnightDuelPayload, ack?: (r: SkillAck) => void) => void;
+  elder_silence: (p: ElderSilencePayload, ack?: (r: SkillAck) => void) => void;
+  white_wolf_explode: (p: WhiteWolfExplodePayload, ack?: (r: SkillAck) => void) => void;
+  cupid_link: (p: CupidLinkPayload, ack?: (r: SkillAck) => void) => void;
+  designate_substitute: (p: DesignateSubstitutePayload, ack?: (r: SkillAck) => void) => void;
 }
 
 export interface LoginRequest { password: string; nickname: string; }

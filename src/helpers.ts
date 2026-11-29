@@ -36,7 +36,7 @@ export function wolfGoodRatio(roles: RoleCount[]): { wolves: number; good: numbe
   let good = 0;
   for (const r of roles) {
     if (campOf(r.roleId) === 'wolf') wolves += r.count;
-    else if (campOf(r.roleId) !== 'third') good += r.count;
+    else good += r.count; // third（丘比特）歸入好人，與伺服端 checkWin 一致
   }
   let warning: string | null = null;
   if (wolves > good) warning = '狼人數多於好人數，好人方劣勢偏大。';

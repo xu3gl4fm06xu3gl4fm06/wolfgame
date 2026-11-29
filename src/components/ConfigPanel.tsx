@@ -1,10 +1,17 @@
 import { useMemo, useState } from 'react';
 import { ROLE_DEFS, PRESET_QUICK_4, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG } from '../../shared/constants.js';
-import type { GameConfig, RoleCount } from '../../shared/types.js';
+import type { GameConfig, RoleCount, RoleId } from '../../shared/types.js';
 import { CAMP_LABELS } from '../labels.js';
 import { cls, countOf, setRoleCount, totalOf, withRoles, wolfGoodRatio } from '../helpers.js';
 
 const STORAGE_KEY = 'wolfgame.customPresets.v1';
+
+// 第二階段已解鎖的 13 個角色（僅供角色庫標註，權限仍以 ROLE_DEFS.implemented 為準）。
+const PHASE2_ROLE_IDS = new Set<RoleId>([
+  'idiot', 'knight', 'bear', 'elder', 'crow',
+  'white_wolf_king', 'wolf_beauty', 'wolf_king', 'hidden_wolf',
+  'vote_villager', 'detective_villager', 'substitute_villager', 'cupid',
+]);
 
 interface SavedPreset {
   name: string;
@@ -139,6 +146,9 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                     <span className="role-lib-name">{def.name}</span>
                     <span className={cls('camp-badge', `camp-${def.camp}`)}>{CAMP_LABELS[def.camp]}</span>
                     {phase2 && <span className="phase2-tag">第二階段</span>}
+                    {!phase2 && PHASE2_ROLE_IDS.has(def.id) && (
+                      <span className="phase2-unlocked-tag">第二階段已解鎖</span>
+                    )}
                   </div>
                   <p className="role-lib-desc">{def.desc}</p>
                   <button
@@ -161,8 +171,9 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           <ul className="selected-list">
             {roles.map((r) => {
               const def = ROLE_DEFS.find((d) => d.id === r.roleId);
-              const isGod = def?.camp === 'god';
-              const max = isGod ? 2 : 10; // 神職可乘 2（雙預言家歡樂局）
+              const camp = def?.camp;
+              // 神職與第三方最多 2 張；狼系／平民系維持 10 張，不改壞既有。
+              const max = camp === 'god' || camp === 'third' ? 2 : 10;
               return (
                 <li className="selected-item" key={r.roleId}>
                   <span className="selected-name">{def?.name ?? r.roleId}</span>

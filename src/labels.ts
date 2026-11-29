@@ -12,7 +12,7 @@ export const PHASE_LABELS: Record<Phase, string> = {
   DAY_VOTE: '白天・投票放逐',
   EXILE_PK: '放逐・平票 PK',
   LAST_WORDS: '遺言',
-  HUNTER_SHOOT: '獵人開槍',
+  HUNTER_SHOOT: '開槍',
   CHECK_WIN: '勝負判定',
   GAME_OVER: '遊戲結束',
 };

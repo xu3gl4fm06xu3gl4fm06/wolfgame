@@ -221,6 +221,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .camp-villager { background: #173a24; color: var(--villager); }
 .camp-third { background: #4a3a12; color: var(--third); }
 .phase2-tag { font-size: 0.7rem; color: var(--warn); }
+.phase2-unlocked-tag { font-size: 0.7rem; color: var(--good); }
 .role-lib-desc { font-size: 0.78rem; color: var(--muted); margin: 4px 0 6px; }
 .selected-list { display: flex; flex-direction: column; gap: 8px; }
 .selected-item {
@@ -247,6 +248,21 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .game-round { font-size: 0.9rem; color: var(--muted); font-weight: 400; }
 .game-head-right { font-size: 0.9rem; color: var(--muted); }
 .countdown { color: var(--warn); font-variant-numeric: tabular-nums; font-weight: 600; }
+
+/* 第二階段公開標記列 */
+.public-flags {
+  display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;
+}
+.public-flag {
+  background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 3px 8px; font-size: 0.8rem; color: var(--text);
+}
+
+/* 私有資訊（僅對應角色看得到）／技能面板 */
+.private-info { font-size: 0.82rem; color: var(--accent); margin-top: 8px; }
+.skill-panel .target-grid { margin-top: 6px; }
+.substitute-box { flex-direction: column; align-items: stretch; }
+.substitute-select { max-width: 220px; }
 
 .game-grid {
   display: grid;

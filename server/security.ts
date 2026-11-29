@@ -246,6 +246,11 @@ function isConfigOk(c: unknown): boolean {
   return true;
 }
 
+/** 第二階段技能事件的 id 參數：1..64 字元非空字串。 */
+function isIdStr(v: unknown): boolean {
+  return typeof v === 'string' && v.length >= 1 && v.length <= 64;
+}
+
 /** 所有 socket 事件參數統一過這關；回 {ok:false,reason} 時直接丟棄。 */
 export function validatePayload(event: string, data: unknown): { ok: boolean; value?: any; reason?: string } {
   const d: Record<string, unknown> = isObj(data) ? data : {};
@@ -310,6 +315,34 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
     case 'kick_player': {
       const pid = d.playerId;
       if (typeof pid !== 'string' || pid.length === 0 || pid.length > 64) {
+        return { ok: false, reason: 'playerId 必須為 1..64 字元的非空字串' };
+      }
+      return { ok: true, value: d };
+    }
+    // ---- 第二階段角色主動技能：白名單務必齊全，漏了會被「未知事件」靜默丟棄 ----
+    case 'knight_duel':
+    case 'elder_silence': {
+      if (!isIdStr(d.targetId)) {
+        return { ok: false, reason: 'targetId 必須為 1..64 字元的非空字串' };
+      }
+      return { ok: true, value: d };
+    }
+    case 'white_wolf_explode': {
+      // 自爆可不帶人（null／省略），或帶一名 1..64 字元的目標。
+      const t = d.targetId ?? null;
+      if (t !== null && !isIdStr(t)) {
+        return { ok: false, reason: 'targetId 必須為 null 或 1..64 字元的非空字串' };
+      }
+      return { ok: true, value: d };
+    }
+    case 'cupid_link': {
+      if (!isIdStr(d.firstId) || !isIdStr(d.secondId)) {
+        return { ok: false, reason: 'firstId 與 secondId 必須為 1..64 字元的非空字串' };
+      }
+      return { ok: true, value: d };
+    }
+    case 'designate_substitute': {
+      if (!isIdStr(d.playerId)) {
         return { ok: false, reason: 'playerId 必須為 1..64 字元的非空字串' };
       }
       return { ok: true, value: d };

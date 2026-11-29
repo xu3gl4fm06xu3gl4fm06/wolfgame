@@ -10,7 +10,6 @@ import type {
   PublicSelf,
   PublicPrivateInfo,
   RoleId,
-  Phase,
 } from '../shared/types.js';
 import {
   ROLE_BY_ID,
@@ -38,6 +37,10 @@ export function emptyNightActions(): NightActions {
     witchPoisonTarget: null,
     seerResults: {},
     poisonedVictims: [],
+    // 第二階段：當夜行動資料
+    crowTarget: null,
+    beautyCharmTarget: null,
+    detectiveResults: {},
   };
 }
 
@@ -65,6 +68,17 @@ export function createInitialState(): RoomState {
     nightActions: emptyNightActions(),
     nightSubmitted: {},
     seerHistory: {},
+    // 第二階段：角色專屬狀態初始值（開局／重置時亦會重新初始化）。
+    lovers: null,
+    idiotRevealed: {},
+    elderSilenceUsed: {},
+    silencedNextDay: null,
+    silencedThisDay: null,
+    crowCurseForVote: null,
+    knightDuelUsed: {},
+    detectiveUsed: {},
+    whiteWolfExploded: false,
+    substituteId: null,
     votes: {},
     pkCandidates: [],
     messages: [],
@@ -210,6 +224,8 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
     if (camp === 'wolf') wolves += rc.count;
     else if (camp === 'god') { gods += rc.count; good += rc.count; }
     else if (camp === 'villager') { villagers += rc.count; good += rc.count; }
+    // 第三方（丘比特）歸入好人陣營計勝負，但不替代屠邊所需的「神」或「民」。
+    else if (camp === 'third') good += rc.count;
   }
   if (cfg.winCondition === 'slaughter_side') {
     if (wolves < 1 || gods < 1 || villagers < 1) {
@@ -231,17 +247,25 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
 // 視角裁剪：唯一防資訊洩露防線
 // ---------------------------------------------------------------------------
 
-function canActNight(phase: Phase, role: RoleId | null, alive: boolean | null): boolean {
+/**
+ * 當前夜晚階段該角色是否輪到行動（privateInfo.canActNight 視角旗標）。
+ * 角色集合與 roleHandlers.roleCanAct 一致；一次性技能角色（cupid 第 1 夜、
+ * detective_villager）「用過後仍算」，完成與否交給 nightSubmitted，與 nightActors 同步。
+ * 刻意不 import roleHandlers，避免 state↔roleHandlers 循環依賴。
+ */
+function canActNight(s: RoomState, role: RoleId | null, alive: boolean | null): boolean {
   if (role === null || alive !== true) return false;
-  switch (phase) {
+  switch (s.phase) {
     case 'NIGHT_GUARD':
-      return role === 'guard';
+      if (role === 'cupid') return s.round === 1;
+      return role === 'guard' || role === 'crow';
     case 'NIGHT_WOLF':
-      return role === 'werewolf';
+      // 所有狼陣營角色皆參與刀人（含隱狼／白狼王／狼王／狼美人）。
+      return ROLE_BY_ID[role]?.camp === 'wolf';
     case 'NIGHT_WITCH':
       return role === 'witch';
     case 'NIGHT_SEER':
-      return role === 'seer';
+      return role === 'seer' || role === 'detective_villager';
     default:
       return false;
   }
@@ -256,6 +280,18 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
   const isSeer = selfRole === 'seer';
   const isWitch = selfRole === 'witch';
   const isGuard = selfRole === 'guard';
+  const isCupid = selfRole === 'cupid';
+  const isWolfBeauty = selfRole === 'wolf_beauty';
+  const isCrow = selfRole === 'crow';
+  const isDetective = selfRole === 'detective_villager';
+  const isKnight = selfRole === 'knight';
+  const isElder = selfRole === 'elder';
+  const isWhiteWolfKing = selfRole === 'white_wolf_king';
+  const detectiveAvailable = isDetective && !s.detectiveUsed[playerId];
+  const knightAvailable = isKnight && !s.knightDuelUsed[playerId];
+  const elderAvailable = isElder && !s.elderSilenceUsed[playerId];
+  const isDaySpeech = s.phase === 'DAY_SPEECH';
+  const canExplodePhase = s.phase === 'DAY_SPEECH' || s.phase === 'DAY_VOTE';
 
   // seats：只輸出 PublicSeat，絕對不含 role。
   const seats: PublicSeat[] = s.seats.map((st) => ({
@@ -298,7 +334,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     ? (s.seerHistory[playerId] ?? []).slice()
     : [];
 
-  // 女巫資訊：只給女巫本人。
+  // 女巫資訊：只給女巫本人。第二階段私有資訊一律嚴格依 selfRole 裁剪。
   const privateInfo: PublicPrivateInfo = {
     wolfTeammates,
     wolfTarget,
@@ -308,7 +344,24 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     witchHasPoison: isWitch && !s.nightActions.witchPoisonUsed,
     witchVictimTonight: isWitch ? s.nightActions.wolfTarget : null,
     guardLastTarget: isGuard ? s.nightActions.lastGuardTarget : null,
-    canActNight: canActNight(s.phase, selfRole, selfAlive),
+    canActNight: canActNight(s, selfRole, selfAlive),
+    // 丘比特：僅本人看得到情侶對象（其餘 null）。
+    loverPair: isCupid ? s.lovers : null,
+    // 狼美人：僅本人看得到當夜魅惑對象。
+    beautyCharmTarget: isWolfBeauty ? s.nightActions.beautyCharmTarget : null,
+    // 烏鴉：僅本人看得到當夜詛咒對象。
+    crowTarget: isCrow ? s.nightActions.crowTarget : null,
+    // 偵探村民：僅本人看得到自己的查驗結果。
+    detectiveResult: isDetective ? (s.nightActions.detectiveResults[playerId] ?? null) : null,
+    detectiveAvailable,
+    // 騎士決鬥／長老禁言是否還可用（依角色）。
+    skillAvailable: (isKnight && knightAvailable) || (isElder && elderAvailable),
+    // 白狼王自爆：僅本人、未自爆、且處於可自爆階段。
+    canExplode: isWhiteWolfKing && !s.whiteWolfExploded && canExplodePhase,
+    // 騎士決鬥：僅本人、未用過、且處於白天發言階段。
+    canDuel: isKnight && knightAvailable && isDaySpeech,
+    // 長老禁言：僅本人、未用過、且處於白天發言階段。
+    canSilence: isElder && elderAvailable && isDaySpeech,
   };
 
   // revealedRoles：僅 GAME_OVER 非 null。
@@ -367,6 +420,12 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     nicknameByPlayerId,
     canStart: start.ok,
     startBlockReason: start.reason,
+    // 第二階段公開資訊（全體可見，不含他人角色）。
+    idiotRevealed: { ...s.idiotRevealed },
+    silencedThisDay: s.silencedThisDay,
+    crowCurseForVote: s.crowCurseForVote,
+    substituteId: s.substituteId,
+    hasLovers: s.lovers !== null,
   };
 }
 
@@ -374,7 +433,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
 // 狀態機輔助（由 Lead 於整合階段補齊，供 game.ts 使用）
 // ---------------------------------------------------------------------------
 
-/** 進入下一輪夜晚：清空當夜行動，但保留不可連守紀錄與女巫已用藥標記。 */
+/** 進入下一輪夜晚：清空當夜行動，保留不可連守紀錄、女巫用藥標記與狼美人魅惑目標。 */
 export function clearNightForNewRound(s: RoomState): void {
   const prev = s.nightActions;
   s.nightActions = {
@@ -388,8 +447,13 @@ export function clearNightForNewRound(s: RoomState): void {
     witchPoisonTarget: null,
     seerResults: {},
     poisonedVictims: [],
+    // 第二階段：魅惑目標跨輪保留直到狼美人出局；詛咒／偵探查驗為當夜，清空。
+    crowTarget: null,
+    beautyCharmTarget: prev.beautyCharmTarget,
+    detectiveResults: {},
   };
   s.nightSubmitted = {};
+  // 注意：seerHistory 為跨輪累積，這裡不清（僅開新局／RESET_GAME 清空）。
 }
 
 /** 開局時把主持人草稿快照為不可改的 config。 */

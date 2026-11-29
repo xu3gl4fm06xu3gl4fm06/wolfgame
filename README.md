@@ -265,7 +265,8 @@ npm run audit          # npm audit --omit=dev
 ## 十一、Phase 2 / Phase 3 待辦
 
 - **Phase 2**：斷線重連托管（狀態快照）、**Redis 狀態快照**（防 Render 休眠／重啟丟局，見 h 點）、上警警徽（sheriff）流程、`SHERIFF_ELECTION` 從「保留但跳過」改為實作。
-- **Phase 2 / 3**：擴充角色（`shared/constants.ts` 中 `implemented: false` 的註冊位：白痴、騎士、熊、禁言長老、烏鴉、白狼王、狼美人、狼王、隱狼、投票村民、偵探村民、替補村民、丘比特）、覆盤（歷史回放／`history` 匯出）、多房間、觀戰模式。
+- **已完成（第二階段角色解鎖）**：`shared/constants.ts` 中原本 `implemented: false` 的 13 個註冊位（白痴、騎士、熊、禁言長老、烏鴉、白狼王、狼美人、狼王、隱狼、投票村民、偵探村民、替補村民、丘比特）已全數解鎖並完整實作規則、伺服端結算、前端操作與測試，詳見「十三、第二階段角色解鎖」。
+- **Phase 2 / 3 其餘待辦**：覆盤（歷史回放／`history` 匯出）、多房間、觀戰模式。
 - 心力允許時擴充更多板子組合與長局回放（`tests/full-game.test.mjs` 已可跑完整一局；`npm test` 的實際項目數以當下 `node --test tests/*.test.mjs` 輸出為準）。
 
 ---
@@ -359,6 +360,62 @@ npm run audit          # npm audit --omit=dev
 
 ---
 
+## 十三、第二階段角色解鎖（2026-11，13 個角色）
+
+> 本版從「只剩部署」的上一版複製而來（`wolfgame-p2`），上一版工作區 `/root/workspace/wolfgame` 與手機 `/sdcard/Download/DSH-Go/狼人殺專案/wolfgame` **保留不動**。完整規則契約見 `docs/phase2-rules.md`（repo 內），規則也寫進各 handler 註解。以下據實撰寫，所有項目皆已通過本地驗證。
+
+### 13.1 已解鎖角色與精確規則
+
+| id | 名稱 | 陣營 | 規則（伺服端權威） |
+| --- | --- | --- | --- |
+| `hidden_wolf` | 隱狼 | 狼 | 與狼隊共同刀人、互見；被預言家／偵探村民查驗顯示「好人」（`checkCampOf` 伺服端特例）。勝負仍算狼。 |
+| `vote_villager` | 投票村民 | 民 | 投票時 2 票權（`tallyVotes` 加權），可與烏鴉詛咒加票疊加。 |
+| `bear` | 熊 | 神 | 天亮時若左右兩位存活鄰居（座位 1..10 循環）有狼，上帝公開宣布「熊咆哮」，不指明是誰；熊死亡後不再咆哮。 |
+| `idiot` | 白痴 | 神 | 第一次被投票放逐時翻牌免死、從此失去投票權、不進遺言；仍可發言、仍可被刀殺／毒殺／殉情。翻牌為公開事件。 |
+| `elder` | 禁言長老 | 神 | 每局一次，白天發言階段可指定一名存活玩家，下一輪 `DAY_SPEECH` 跳過其發言（`setupSpeech` 與 `assertSpeakAllowed` 雙重伺服端阻擋）。 |
+| `crow` | 烏鴉 | 神 | 每晚可詛咒一名玩家（可空）；天亮後公開「本輪投票中該玩家若被投，得票額外 +1」。每晚可改目標。 |
+| `white_wolf_king` | 白狼王 | 狼 | 與狼隊共同刀人；白天（`DAY_SPEECH`／`DAY_VOTE`）可自爆帶走一人（可不帶人），立即入夜、無遺言、不可開槍；狼全滅時直接結束。 |
+| `wolf_beauty` | 狼美人 | 狼 | 與狼隊共同刀人，另可魅惑一人（跨輪保留直到出局）；自己出局時被魅惑者殉情，魅惑標記隨即清除。 |
+| `wolf_king` | 狼王 | 狼 | 與狼隊共同刀人；出局時可開槍帶走一人（沿用既有 `HUNTER_SHOOT` 階段），遭毒殺／殉情／自爆不可開槍。 |
+| `knight` | 騎士 | 神 | 白天發言階段每局一次決鬥：查到狼（含隱狼）則對方出局，查到好人則騎士自己出局；決鬥後直接進勝負判定。 |
+| `detective_villager` | 偵探村民 | 民 | 每局一次，夜晚（`NIGHT_SEER`）可查驗一名玩家陣營，結果僅自己可見；隱狼同樣顯示好人。 |
+| `substitute_villager` | 替補村民 | 民 | 平民陣營、無夜間行動；主持人可於等待大廳指定其為替補並公開標記（`designate_substitute`）。此為明確簡化版，不更動發牌與勝負。 |
+| `cupid` | 丘比特 | 第三方 | 第一夜可連結兩名不同存活玩家為情侶（可含自己）；一方死亡另一方殉情，殉情者不開槍、不連鎖。**歸入好人陣營**計勝負（不新增第三方獨立勝利）。 |
+
+### 13.2 架構裁決（避免卡局／不新增 Phase）
+
+- **不新增 `Phase`**：夜間角色歸進既有 4 個夜晚階段，靠 `roleCanAct` 的明確角色集合判定；`NIGHT_GUARD`＝守衛／烏鴉／丘比特（僅第 1 夜）、`NIGHT_WOLF`＝所有狼陣營、`NIGHT_WITCH`＝女巫、`NIGHT_SEER`＝預言家／偵探村民。`engine.enterPhase` 的「無行動者 30ms 快轉」維持。
+- **白天主動技能用新 socket 事件**：`knight_duel`／`elder_silence`／`white_wolf_explode`／`cupid_link`／`designate_substitute`，伺服端逐項驗角色、存活、階段、一次性、目標存活；`validatePayload` 已補齊白名單（避免上次踩過的「未知事件」靜默丟棄）。
+- **一次性技能角色用過後仍算 `nightActors` 行動者**，完成與否交給既有 `nightSubmitted` 判定 → `cupid_link`／查驗送出後立即推進，不會白等 30 秒。
+- **`third` 明確計入好人**：`canStartGame` 與 `checkWin` 同步（屠邊仍要求狼／神／民各 ≥1，third 不替代；屠城狼 ≥1 且好人 ≥1），**不放寬成不檢查**。`winner` union 維持 `'wolf' | 'good' | null`。
+- **開槍一致性**：沿用既有「獵人被毒不可開槍」；狼王比照獵人；殉情／自爆者不開槍。開槍沿用既有 `HUNTER_SHOOT` 階段，標題與訊息已中性化。
+- **私有資訊只在 `projectStateFor` 依 `self.role` 裁剪**：情侶對象（僅丘比特）、魅惑對象（僅狼美人）、詛咒對象（僅烏鴉）、查驗結果（僅該偵探）；`seats` 永遠不含他人 `role`；`revealedRoles` 僅 `GAME_OVER` 非 null。公開標記（白痴翻牌、禁言、詛咒加票、替補、是否有情侶）走 `PublicState`。
+
+### 13.3 與既有規則的交互（未 revert）
+
+同守同救（`guardWitchConflict`）、獵人被毒不可開槍、屠邊／屠城勝負、遺言死者可發言、`GAME_OVER` 返回大廳、預言家查驗歷史、無角色夜晚快轉、`nightSubmitted`、登入狀態機、關閉房間／踢人／換暱稱離開、閒置清空／座位 TTL／session epoch、4 人開局、同 IP 10 連線——**全部維持**。另外修掉一個既有殘留：`VOTE_TIMEOUT`／`PK_TIMEOUT` 無效票分支與進入新一輪投票時會清除 `exileTarget`，避免上一輪放逐標記殘留。
+
+### 13.4 驗證結果（本機實跑）
+
+| 檢查 | 結果 |
+| --- | --- |
+| `npm run typecheck` | exit 0（server + client strict） |
+| `npm run build` | exit 0（bundle `index-Dca8WIfg.js`） |
+| `TEST_PASSWORD='<由使用者私下提供>' npm test` | **81/81 全綠**（序列模式 `--test-concurrency=1`） |
+| `npm run acceptance` | PASS 12 / FAIL 0 / SKIP 39（SKIP 明確指向 `tests/phase2.test.mjs`、`tests/phase2-rules.test.mjs`、`tests/unit.test.mjs`、`tests/full-game.test.mjs`） |
+| `npm audit --omit=dev` | 0 弱點 |
+| 密碼明文全專案掃描 | 零命中 |
+
+新增／擴充測試：`tests/phase2-rules.test.mjs`（13 角色純函式結算與視角裁剪）、`tests/phase2.test.mjs`（真實 socket 三種代表局）、`tests/unit.test.mjs`（13 角色逐項）、既有 `tests/full-game.test.mjs` 5 人完整對局迴歸通過。`docs/phase2-rules.md` 為規則唯一依據。
+
+### 13.5 部署狀態（誠實標註）
+
+- 本版目前**只完成不需手機的工作**；Render 手動部署（Public Git Repository 只能 `Deploy latest commit`）與兩個手機客戶端＋腳本實測，**留到使用者交機後**執行，不假裝已上線。
+- 線上 `https://wolfgame-dqvd.onrender.com` 目前仍是上一版或更早的版本，部署前須先確認（`/api/logout` 是否 200、bundle 檔名），勿誤以為已更新。
+- 全程維持 Render Free $0、不綁卡、不付費、不刪使用者資料。
+
+---
+
 ## 附錄：檔案對照
 
 | 檔案 | 用途 |
@@ -369,8 +426,11 @@ npm run audit          # npm audit --omit=dev
 | `render.yaml` | Render Blueprint（Free Web Service） |
 | `.env.example` | `PORT` / `JWT_SECRET` 範本 |
 | `scripts/acceptance.mjs` | 第 12 節自動驗收（PASS/FAIL/SKIP，需先 `npm run build`） |
-| `tests/unit.test.mjs` | 純函式規則單元測試（含 session epoch、`MIN_PLAYERS=4`、陣營驗證、seerHistory） |
+| `tests/unit.test.mjs` | 純函式規則單元測試（含 session epoch、`MIN_PLAYERS=4`、陣營驗證、seerHistory、13 角色逐項） |
 | `tests/full-game.test.mjs` | 真實完整對局整合測試（跑到 `GAME_OVER`） |
-| `tests/room-lifecycle.test.mjs` | 房間生命週期整合測試（本次改版新增，由測試隊員提供） |
-| `/sdcard/Download/DSH-Go/狼人殺網頁_作品說明書.txt` | 給非工程師使用者的白話說明書（手機儲存，不在 repo 內） |
+| `tests/room-lifecycle.test.mjs` | 房間生命週期整合測試 |
+| `tests/phase2-rules.test.mjs` | 第二階段 13 角色純函式結算／視角裁剪／重置測試 |
+| `tests/phase2.test.mjs` | 第二階段真實 socket 代表局整合測試 |
+| `docs/phase2-rules.md` | 第二階段 13 角色精確規則契約（唯一依據） |
+| `/sdcard/Download/DSH-Go/狼人殺專案/wolfgame-p2_作品說明書.txt` | 給非工程師使用者的白話說明書（本版，手機儲存，不在 repo 內） |
 | `README.md` | 本文件（工程師／維運用完整部署文件） |

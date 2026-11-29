@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { typedSocket } from '../socket.js';
-import type { GameConfig, PublicSeat, PublicState } from '../../shared/types.js';
+import type { GameConfig, PublicSeat, PublicState, SkillAck } from '../../shared/types.js';
 import SeatCard from '../components/SeatCard.js';
 import ConfigPanel from '../components/ConfigPanel.js';
 import { seatCount, totalOf } from '../helpers.js';
@@ -29,6 +29,19 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
 
   // 主持人踢人選單（僅 WAITING）。
   const [kickTarget, setKickTarget] = useState<PublicSeat | null>(null);
+  // 主持人指定替補村民（僅 WAITING）。
+  const [substitutePick, setSubstitutePick] = useState('');
+  const [substituteError, setSubstituteError] = useState<string | null>(null);
+
+  const seatedPlayers = seats.filter((s) => s.playerId !== null);
+
+  const designateSubstitute = () => {
+    if (!substitutePick) return;
+    setSubstituteError(null);
+    typedSocket.emit('designate_substitute', { playerId: substitutePick }, (ack: SkillAck | undefined) => {
+      if (ack && !ack.ok) setSubstituteError(ack.error?.message ?? '無法指定替補，請稍後再試');
+    });
+  };
 
   const handleSit = (seatIndex: number) => {
     const target = seats.find((s) => s.index === seatIndex);
@@ -146,6 +159,34 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
                 換暱稱／離開
               </button>
             </div>
+            {iAmHost && !frozen && (
+              <div className="host-actions substitute-box">
+                <label className="mini-label" htmlFor="substitute-select">指定替補村民</label>
+                <div className="action-row">
+                  <select
+                    id="substitute-select"
+                    className="text-input substitute-select"
+                    value={substitutePick}
+                    onChange={(e) => setSubstitutePick(e.target.value)}
+                    disabled={frozen}
+                  >
+                    <option value="">選擇已入座玩家</option>
+                    {seatedPlayers.map((s) => (
+                      <option key={s.playerId as string} value={s.playerId as string}>
+                        {s.index} 號 {s.nickname ?? '玩家'}
+                      </option>
+                    ))}
+                  </select>
+                  <button type="button" className="btn btn-small" disabled={frozen || !substitutePick} onClick={designateSubstitute}>
+                    指定
+                  </button>
+                </div>
+                {substituteError && <p className="hint-bad">{substituteError}</p>}
+                {state.substituteId && (
+                  <p className="private-info">目前替補：{state.nicknameByPlayerId[state.substituteId] ?? state.substituteId}</p>
+                )}
+              </div>
+            )}
             {iAmHost && (
               <div className="host-actions">
                 <button type="button" className="btn btn-danger" onClick={confirmClose}>
