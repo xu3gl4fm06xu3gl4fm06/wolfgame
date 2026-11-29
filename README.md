@@ -23,13 +23,13 @@ npm run dev            # 開發模式：同時跑 server + Vite（詳見 scripts
 npm run build          # = build:server (tsc) + build:client (vite build)
 npm start              # production 啟動：node dist/server/server/index.js
 npm run typecheck      # 前後端型別檢查
-npm run test           # 17 項測試：16 項純函式單元 + 1 項完整對局整合（node --test tests/*.test.mjs）
+npm run test           # 19 項測試：18 項純函式單元 + 1 項完整對局整合（node --test tests/*.test.mjs）
 npm run acceptance     # 第 12 節自動驗收（需先 npm run build，詳見第六節）
 npm run audit          # npm audit --omit=dev
 ```
 
 本地預設 `http://localhost:3000`，健康檢查 `GET /api/health` 應回 200。
-`npm test` 的完整對局整合測試需要正確密碼，請用 `TEST_PASSWORD='<正確密碼>' npm test` 注入（不寫死在檔案）；未注入時該項明確略過，其餘 16 項仍全數執行。僅 `NODE_ENV=development` 才存在的 `POST /api/test/reset` 供驗收案例重置記憶體房間，production 無此端點。
+`npm test` 的完整對局整合測試需要正確密碼，請用 `TEST_PASSWORD='<正確密碼>' npm test` 注入（不寫死在檔案）；未注入時該項明確略過，其餘 18 項仍全數執行。僅 `NODE_ENV=development` 才存在的 `POST /api/test/reset` 供驗收案例重置記憶體房間，production 無此端點。
 
 ## 三、環境變數
 
@@ -129,7 +129,7 @@ npm run audit          # npm audit --omit=dev
 - `render.yaml`：Render Blueprint。
 - `.env.example`：`PORT` 與 `JWT_SECRET` 說明。
 - `scripts/acceptance.mjs`：第 12 節自動驗收（自行 spawn 建置好的伺服器，每個案例前重置乾淨房間）。
-- `tests/unit.test.mjs`、`tests/full-game.test.mjs`：16 項純函式單元測試＋1 項真實 5 人完整對局整合測試（`npm test`）。
+- `tests/unit.test.mjs`、`tests/full-game.test.mjs`：18 項純函式單元測試＋1 項真實 5 人完整對局整合測試（`npm test`）。
 
 ### 需手動完成（一律不可自動化）
 
@@ -172,7 +172,7 @@ npm run audit          # npm audit --omit=dev
 
 ```bash
 npm run build
-TEST_PASSWORD='<正確密碼>' npm test           # 17 項：16 純函式 + 1 完整對局（跑到 GAME_OVER）
+TEST_PASSWORD='<正確密碼>' npm test           # 19 項：18 純函式 + 1 完整對局（跑到 GAME_OVER）
 TEST_PASSWORD='<正確密碼>' npm run acceptance # PASS 12 / FAIL 0；其餘項目指向整合測試
 # 未設定 TEST_PASSWORD 時，正向項目會明確輸出 SKIP，而非假裝 PASS。
 ```
@@ -230,7 +230,7 @@ npm run audit          # npm audit --omit=dev
 
 - **Phase 2**：斷線重連托管（狀態快照）、**Redis 狀態快照**（防 Render 休眠／重啟丟局，見 h 點）、上警警徽（sheriff）流程、`SHERIFF_ELECTION` 從「保留但跳過」改為實作。
 - **Phase 2 / 3**：擴充角色（`shared/constants.ts` 中 `implemented: false` 的註冊位：白痴、騎士、熊、禁言長老、烏鴉、白狼王、狼美人、狼王、隱狼、投票村民、偵探村民、替補村民、丘比特）、覆盤（歷史回放／`history` 匯出）、多房間、觀戰模式。
-- 心力允許時擴充更多板子組合與長局回放（`tests/full-game.test.mjs` 已可跑完整一局，`npm test` 覆蓋 17 項）。
+- 心力允許時擴充更多板子組合與長局回放（`tests/full-game.test.mjs` 已可跑完整一局，`npm test` 覆蓋 19 項）。
 
 ---
 
