@@ -306,6 +306,16 @@ io.on('connection', (socket) => {
     engine.startFromWaiting(); // 自己做 config 快照、發牌、進 NIGHT_GUARD
   }));
 
+  socket.on('reset_game', g('reset_game', ({ playerId }) => {
+    const state = getState();
+    if (state.phase !== 'GAME_OVER') {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '僅遊戲結束後可回到等待大廳' }); return;
+    }
+    const me = findSeatByPlayerId(state, playerId);
+    if (!me) { socket.emit('error', { code: 'NOT_SEATED', message: '尚未入座' }); return; }
+    engine.apply({ type: 'RESET_GAME' });
+  }));
+
   socket.on('night_action', g('night_action', ({ playerId }, data) => {
     const state = getState();
     const role = findSeatByPlayerId(state, playerId)?.role;

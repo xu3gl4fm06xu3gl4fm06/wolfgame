@@ -25,7 +25,7 @@ import {
 // 初始狀態與單例
 // ---------------------------------------------------------------------------
 
-function emptyNightActions(): NightActions {
+export function emptyNightActions(): NightActions {
   return {
     guardTarget: null,
     lastGuardTarget: null,

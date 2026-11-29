@@ -266,6 +266,7 @@ export interface ClientToServerEvents {
   chat_dead: (p: ChatDeadPayload) => void;
   heartbeat: () => void;
   request_state: () => void;
+  reset_game: () => void; // GAME_OVER 後回到等待大廳，重新開局
 }
 
 export interface LoginRequest { password: string; nickname: string; }

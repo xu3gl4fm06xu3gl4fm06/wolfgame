@@ -6,7 +6,7 @@ import type { RoomState } from '../shared/types.js';
 import type { Phase, RoleId } from '../shared/types.js';
 import {
   findSeatByPlayerId, livingPlayers, seatedPlayers, nicknameOf,
-  pushSystemLog, clearNightForNewRound, cloneConfig, rolesOfAll,
+  pushSystemLog, clearNightForNewRound, cloneConfig, rolesOfAll, emptyNightActions,
 } from './state.js';
 import { ROLE_HANDLERS, nightActors } from './roleHandlers.js';
 
@@ -25,7 +25,8 @@ export type GameEvent =
   | { type: 'LAST_WORDS_NEXT' }
   | { type: 'HUNTER_SHOOT'; shooterId: string; targetId: string | null }
   | { type: 'HUNTER_TIMEOUT' }
-  | { type: 'CHECK_WIN_DONE' };
+  | { type: 'CHECK_WIN_DONE' }
+  | { type: 'RESET_GAME' };
 
 const PHASE_ORDER: Phase[] = [
   'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER', 'DAWN',
@@ -391,6 +392,38 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       } else {
         startNewRound(state);
       }
+      return state;
+    }
+
+    case 'RESET_GAME': {
+      // GAME_OVER 後回到等待大廳：保留入座者與主持人，清掉整局狀態。
+      // 不清 messages/history，讓上一局的上帝日誌仍可回顧。
+      if (state.phase !== 'GAME_OVER') return state;
+      for (const s of state.seats) {
+        s.role = null;
+        s.alive = null;
+        s.ready = false;
+      }
+      state.phase = 'WAITING';
+      state.phaseToken += 1;
+      state.started = false;
+      state.winner = null;
+      state.revealedRoles = null;
+      state.config = null; // 下次開局重新快照 configDraft
+      state.round = 0;
+      state.votes = {};
+      state.pkCandidates = [];
+      state.exileTarget = null;
+      state.killedTonight = [];
+      state.lastWordsQueue = [];
+      state.hunterPending = null;
+      state.speechQueue = [];
+      state.speakerIndex = 0;
+      state.currentSpeakerId = null;
+      state.deadline = 0;
+      state.nightActions = emptyNightActions(); // 新的一局：女巫藥與守衛紀錄全部重置
+      state.nightSubmitted = {};
+      pushSystemLog(state, '回到等待大廳，可重新配置角色並開下一局。');
       return state;
     }
 

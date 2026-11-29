@@ -60,14 +60,16 @@ export function assertSpeakAllowed(state: RoomState, playerId: string): { ok: bo
   if (state.phase === 'DAY_VOTE' || state.phase === 'EXILE_PK') {
     return { ok: false, code: 'VOTE_PHASE_NO_SPEECH', message: '投票階段禁止發言' };
   }
-  if (seat?.alive === false) {
-    return { ok: false, code: 'DEAD_CANNOT_SPEAK', message: '已出局玩家不可公開發言' };
-  }
   if (state.currentSpeakerId !== playerId) {
     return { ok: false, code: 'NOT_YOUR_TURN', message: '不是你的發言輪次' };
   }
   if (state.phase !== 'DAY_SPEECH' && state.phase !== 'LAST_WORDS') {
     return { ok: false, code: 'VOTE_PHASE_NO_SPEECH', message: '目前階段不可公開發言' };
+  }
+  // 遺言階段（LAST_WORDS）的持麥者必然是已出局者，必須放行；
+  // 白天發言（DAY_SPEECH）則禁止出局者公開發言。
+  if (state.phase === 'DAY_SPEECH' && seat?.alive === false) {
+    return { ok: false, code: 'DEAD_CANNOT_SPEAK', message: '已出局玩家不可公開發言' };
   }
   return { ok: true };
 }

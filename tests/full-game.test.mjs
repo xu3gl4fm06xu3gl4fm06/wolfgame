@@ -202,10 +202,24 @@ test('完整對局：開局後視角隔離、狼人/平民差異、投票禁言�
       await sleep(100);
     }
     if (deadSocket) {
-      const before = deadSocket.errors.length;
-      deadSocket.socket.emit('speak', { text: '死者想公開發言', ...meta(deadSocket) });
-      await sleep(150);
-      assert.ok(deadSocket.errors.slice(before).some((e) => e.code === 'DEAD_CANNOT_SPEAK' || e.code === 'VOTE_PHASE_NO_SPEECH' || e.code === 'NOT_YOUR_TURN'), '出局者不可公開發言');
+      const st = deadSocket.state;
+      const isTheirLastWords = st?.phase === 'LAST_WORDS' && st?.currentSpeakerId === st?.self?.playerId;
+      if (isTheirLastWords) {
+        // 遺言階段：持麥的死者必須能發言（這是遺言功能的核心）
+        const before = deadSocket.errors.length;
+        deadSocket.socket.emit('speak', { text: '遺言：我先走了', ...meta(deadSocket) });
+        await sleep(250);
+        assert.equal(
+          deadSocket.errors.slice(before).some((e) => e.code === 'DEAD_CANNOT_SPEAK'),
+          false,
+          '遺言階段持麥的死者應可發言',
+        );
+      } else {
+        const before = deadSocket.errors.length;
+        deadSocket.socket.emit('speak', { text: '死者想公開發言', ...meta(deadSocket) });
+        await sleep(150);
+        assert.ok(deadSocket.errors.slice(before).some((e) => e.code === 'DEAD_CANNOT_SPEAK' || e.code === 'VOTE_PHASE_NO_SPEECH' || e.code === 'NOT_YOUR_TURN'), '出局者不可公開發言');
+      }
       const deadBefore = deadSocket.errors.length;
       deadSocket.socket.emit('chat_dead', { text: '死者頻道訊息' });
       await sleep(180);

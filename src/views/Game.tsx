@@ -85,7 +85,7 @@ export default function Game({ state, toast, onDismissToast }: Props) {
     setShotToken(state.phaseToken);
   };
 
-  const backToLobby = () => window.location.reload();
+  const backToLobby = () => typedSocket.emit('reset_game');
 
   const livingSeats = state.seats.filter((s) => s.playerId !== null);
   // 持麥者即可發言：DAY_SPEECH 為存活玩家，LAST_WORDS 為出局者（遺言）。
@@ -367,7 +367,7 @@ export default function Game({ state, toast, onDismissToast }: Props) {
               <button type="button" className="btn btn-primary btn-block" onClick={backToLobby}>
                 返回大廳
               </button>
-              <p className="muted">重新載入後會回到等待大廳。</p>
+              <p className="muted">按下後回到等待大廳，可重新配置並開下一局。</p>
             </section>
           )}
         </aside>

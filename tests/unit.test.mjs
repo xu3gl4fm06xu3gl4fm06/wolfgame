@@ -12,6 +12,7 @@ import {
   clearNightForNewRound, cloneConfig, rolesOfAll,
 } from '../dist/server/server/state.js';
 import { transition, checkWin, dealRoles, allActionsSubmitted } from '../dist/server/server/game.js';
+import { assertSpeakAllowed } from '../dist/server/server/middleware.js';
 import { DEFAULT_CONFIG } from '../dist/server/shared/constants.js';
 
 test('PASSWORD_HASH 為 64 字元十六進位，且不含任何明文', () => {
@@ -242,4 +243,57 @@ test('canStartGame：人數不足／角色總數不符／未準備皆擋下', ()
   assert.equal(canStartGame(s).ok, true);
   s.seats[0].ready = false;
   assert.equal(canStartGame(s).ok, false);
+});
+
+test('遺言：LAST_WORDS 持麥的死者可發言；白天死者不可公開發言', () => {
+  const s = createInitialState();
+  s.seats[0].playerId = 'dead1';
+  s.seats[0].nickname = '死者';
+  s.seats[0].alive = false;
+  s.seats[1].playerId = 'alive1';
+  s.seats[1].nickname = '活人';
+  s.seats[1].alive = true;
+  s.phase = 'LAST_WORDS';
+  s.currentSpeakerId = 'dead1';
+  assert.equal(assertSpeakAllowed(s, 'dead1').ok, true);
+  assert.equal(assertSpeakAllowed(s, 'alive1').ok, false); // 不是持麥者
+  s.phase = 'DAY_SPEECH';
+  assert.equal(assertSpeakAllowed(s, 'dead1').ok, false); // 白天死者不可發言
+  s.currentSpeakerId = 'alive1';
+  assert.equal(assertSpeakAllowed(s, 'alive1').ok, true);
+});
+
+test('GAME_OVER 後 RESET_GAME 回到等待大廳，可重新開局', () => {
+  const s = createInitialState();
+  for (let i = 0; i < 5; i += 1) {
+    s.seats[i].playerId = `p${i + 1}`;
+    s.seats[i].nickname = `玩家${i + 1}`;
+    s.seats[i].ready = true;
+  }
+  s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: [
+    { roleId: 'werewolf', count: 2 }, { roleId: 'seer', count: 1 },
+    { roleId: 'witch', count: 1 }, { roleId: 'villager', count: 1 },
+  ] });
+  s.phase = 'GAME_OVER';
+  s.started = true;
+  s.round = 3;
+  s.winner = 'wolf';
+  s.revealedRoles = { p1: 'werewolf' };
+  s.seats[0].role = 'werewolf';
+  s.seats[0].alive = false;
+  s.nightActions.witchSaveUsed = true;
+  transition(s, { type: 'RESET_GAME' });
+  assert.equal(s.phase, 'WAITING');
+  assert.equal(s.started, false);
+  assert.equal(s.winner, null);
+  assert.equal(s.revealedRoles, null);
+  assert.equal(s.seats[0].role, null);
+  assert.equal(s.seats[0].alive, null);
+  assert.equal(s.seats[0].ready, false);
+  assert.equal(s.nightActions.witchSaveUsed, false);
+  // 重新按準備後可以再開一局
+  for (const seat of s.seats) if (seat.playerId) seat.ready = true;
+  assert.equal(canStartGame(s).ok, true);
+  transition(s, { type: 'START_GAME' });
+  assert.equal(s.phase, 'NIGHT_GUARD');
 });
