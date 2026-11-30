@@ -86,6 +86,32 @@ export function assertDeadChatAllowed(state: RoomState, playerId: string): { ok:
   return { ok: true };
 }
 
+/**
+ * v3 大廳聊天（第 7 節）：僅 WAITING 階段放行。
+ * 開局後訊息由 game.ts 清空，projectStateFor 亦雙重裁剪，這裡是事件入口的伺服端權威檢查。
+ * 需有 session（withGuard 已保證 playerId 存在）；alive 與否不重要（WAITING 尚未發牌）。
+ */
+export function assertLobbyChatAllowed(state: RoomState, playerId: string): { ok: boolean; code?: string; message?: string } {
+  void playerId; // 身分已由 withGuard 的 NO_SESSION 檢查把關
+  if (state.phase !== 'WAITING') {
+    return { ok: false, code: 'LOBBY_CHAT_CLOSED', message: '大廳聊天僅在等待階段開放' };
+  }
+  return { ok: true };
+}
+
+/**
+ * v3 幽靈私聊（第 6 節）：僅 ghostPair 的兩名成員（幽靈本人＋被喚醒死者）可送 ghost_chat。
+ * 其他存活者、其他死者、上帝日誌一律看不到（broadcastMessage 與 projectStateFor 雙重裁剪）。
+ */
+export function assertGhostChatAllowed(state: RoomState, playerId: string): { ok: boolean; code?: string; message?: string } {
+  const pair = state.ghostPair;
+  if (!pair || (pair[0] !== playerId && pair[1] !== playerId)) {
+    return { ok: false, code: 'GHOST_CHAT_NOT_ALLOWED', message: '你不在這段私聊中' };
+  }
+  return { ok: true };
+}
+
 export function isNightPhase(phase: Phase): boolean {
-  return ['NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER'].includes(phase);
+  // v3：NIGHT_JAIL 為獄卒關押相位，屬夜間行動階段之一。
+  return ['NIGHT_JAIL', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER'].includes(phase);
 }

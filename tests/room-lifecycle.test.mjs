@@ -580,9 +580,9 @@ test('案例 8 WAITING TTL：A 斷線 300ms 後座位消失，但舊 cookie 仍�
 });
 
 // ---------------------------------------------------------------------------
-// 案例 9：4 人開局 + 無守衛牌型 NIGHT_GUARD 短 timer 跳過
+// 案例 9：4 人開局 + 無守衛／無獄卒牌型，NIGHT_JAIL / NIGHT_GUARD 短 timer 快轉
 // ---------------------------------------------------------------------------
-test('案例 9 四人開局：canStart → NIGHT_GUARD，無守衛時 1.5 秒內跳到 NIGHT_WOLF', async (t) => {
+test('案例 9 四人開局：canStart → NIGHT_JAIL，無獄卒/守衛時 1.5 秒內跳到 NIGHT_WOLF', async (t) => {
   if (!PW) { t.skip('TEST_PASSWORD 未設定，整合測試略過'); return; }
   const { proc, base } = await startServer();
   const conns = [];
@@ -591,19 +591,20 @@ test('案例 9 四人開局：canStart → NIGHT_GUARD，無守衛時 1.5 秒內
     const made = await seatPlayers(base, ['開局A', '開局B', '開局C', '開局D'], '198.51.106', conns, cookies);
     // nightSeconds=5：若 engine 未用短 timer 跳過無角色夜晚，到 NIGHT_WOLF 需等 5 秒 → 測試會 FAIL
     const { t0 } = await beginGame(made, quickConfig(5));
+    // v3 第 5 節：開局第一夜相位為 NIGHT_JAIL（置於所有夜相位之前）。
     assert.ok(
-      made[0].phases.some((p) => p.phase === 'NIGHT_GUARD'),
-      '應收到 NIGHT_GUARD 的 phase_changed（開局進夜）',
+      made[0].phases.some((p) => p.phase === 'NIGHT_JAIL'),
+      '應收到 NIGHT_JAIL 的 phase_changed（v3 開局進夜首相位）',
     );
     const reachedWolf = await waitFor(() => made[0].state?.phase === 'NIGHT_WOLF', 2500);
     const elapsed = Date.now() - t0;
     assert.equal(
       reachedWolf, true,
-      `無守衛牌型應跳過 NIGHT_GUARD 到 NIGHT_WOLF（目前 phase=${made[0].state?.phase}）`,
+      `無獄卒/守衛牌型應快轉 NIGHT_JAIL、NIGHT_GUARD 到 NIGHT_WOLF（目前 phase=${made[0].state?.phase}）`,
     );
     assert.ok(
       elapsed < 1500,
-      `應在 1.5 秒內跳過無守衛的 NIGHT_GUARD，實際 ${elapsed}ms`,
+      `應在 1.5 秒內快轉無角色的夜晚相位到 NIGHT_WOLF，實際 ${elapsed}ms`,
     );
   } finally {
     cleanup(proc, conns);

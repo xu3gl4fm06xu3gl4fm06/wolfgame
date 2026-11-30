@@ -18,6 +18,7 @@ export interface EngineDeps {
 function secondsFor(state: RoomState, phase: Phase): number {
   const cfg = state.config;
   switch (phase) {
+    case 'NIGHT_JAIL':
     case 'NIGHT_GUARD':
     case 'NIGHT_WOLF':
     case 'NIGHT_WITCH':
@@ -35,9 +36,9 @@ function secondsFor(state: RoomState, phase: Phase): number {
   }
 }
 
-/** 夜間四階段（有夜間行動的階段）。 */
+/** 夜間行動階段（含 v3 獄卒關押相位）。 */
 function isNightActionPhase(phase: Phase): boolean {
-  return phase === 'NIGHT_GUARD' || phase === 'NIGHT_WOLF'
+  return phase === 'NIGHT_JAIL' || phase === 'NIGHT_GUARD' || phase === 'NIGHT_WOLF'
     || phase === 'NIGHT_WITCH' || phase === 'NIGHT_SEER';
 }
 
@@ -47,6 +48,7 @@ const EMPTY_NIGHT_SKIP_MS = 30;
 /** 該 phase 逾時時要送給 transition 的事件。 */
 function timeoutEvent(phase: Phase): GameEvent | null {
   switch (phase) {
+    case 'NIGHT_JAIL':
     case 'NIGHT_GUARD':
     case 'NIGHT_WOLF':
     case 'NIGHT_WITCH':
@@ -83,6 +85,10 @@ export class GodEngine {
     // 不要等 cfg.nightSeconds，30ms 後直接送 timeoutEvent 跳到下一階段。
     // apply → enterPhase 重設短 timer → callback 再 apply，鏈會自然走完整輪，不會無限遞迴。
     const skipImmediately = isNightActionPhase(phase) && actors.length === 0;
+    // v3 第 4 節：speechSeconds === 0 代表「不限時」——deadline 固定 0、完全不設 timer，
+    // 換人只靠 end_speech（SPEECH_NEXT）。apply 會因 phaseToken 變動重新進 enterPhase，
+    // 這裡先清掉舊 timer 且不再建立新 timer，故 0 秒時不會有殘留 timer。
+    const unlimitedSpeech = phase === 'DAY_SPEECH' && secs === 0;
     const waitMs = skipImmediately ? EMPTY_NIGHT_SKIP_MS : secs * 1000;
     state.deadline = waitMs > 0 ? Date.now() + waitMs : 0;
     this.token = state.phaseToken;
@@ -96,7 +102,9 @@ export class GodEngine {
     }
     this.deps.broadcast();
 
-    if (phase === 'WAITING' || phase === 'GAME_OVER' || waitMs <= 0) return;
+    // WAITING / GAME_OVER 不排程；waitMs<=0（含 0 秒不限時發言）一律不設 timer，
+    // 已在上頭 clearTimeout，確保 0 秒時不會殘留任何舊 timer。
+    if (phase === 'WAITING' || phase === 'GAME_OVER' || waitMs <= 0 || unlimitedSpeech) return;
     this.timer = setTimeout(() => {
       const cur = this.deps.getState();
       // 舊 timer 回呼：phaseToken 或 phase 已變 → 丟棄，避免重放

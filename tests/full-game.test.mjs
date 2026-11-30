@@ -139,10 +139,10 @@ test('完整對局：開局後視角隔離、狼人/平民差異、投票禁言�
     assert.equal(host.state.canStart, true, `應可開局：${host.state.startBlockReason}`);
 
     host.socket.emit('start_game');
-    // 迴歸調整：本次改版後 engine 會對「無角色可動作」的夜晚階段用極短 timer 跳過，
-    // 5 人配置無守衛時 NIGHT_GUARD 可能一閃即逝（約 30ms），輪詢容易錯過。
-    // 故只要求「離開 WAITING 並進入夜晚四階段之一」，不再寫死必須停在 NIGHT_GUARD；
-    // 後續 waitPhase(..., 'NIGHT_WOLF') 等仍照舊，流程不變。
+    // 迴歸調整：v3 起開局第一夜相位為 NIGHT_JAIL（置於所有夜相位之前），
+    // 且 engine 會對「無角色可動作」的夜晚階段用極短 timer 快轉（約 30ms），
+    // 輪詢容易錯過任一單一相位。故只要求「離開 WAITING 並進入任一夜晚相位」，
+    // 不寫死必須停在 NIGHT_GUARD；後續 waitPhase(..., 'NIGHT_WOLF') 等仍照舊。
     const started = await (async () => {
       for (let i = 0; i < 80; i += 1) {
         const ph = S[0].state?.phase;
@@ -152,8 +152,8 @@ test('完整對局：開局後視角隔離、狼人/平民差異、投票禁言�
       return S[0].state?.phase;
     })();
     assert.ok(
-      ['NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER'].includes(started),
-      `開局後應進入夜晚階段，實際 ${started}`,
+      ['NIGHT_JAIL', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER'].includes(started),
+      `開局後應進入夜晚階段（含 v3 的 NIGHT_JAIL），實際 ${started}`,
     );
     // 無守衛牌型開局後夜晚階段會以 30ms 連續快轉，state_update 密集；
     // 等所有客戶端都收到「已發牌」的狀態再檢查角色，避免 polling 競態讀到舊的 WAITING state。

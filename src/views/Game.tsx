@@ -3,10 +3,12 @@ import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import { ROLE_BY_ID } from '../../shared/constants.js';
 import type { PublicState, ChatMessage, Phase, SkillAck } from '../../shared/types.js';
-import { NIGHT_PHASES, SPEECH_PHASES, VOTE_PHASES, PHASE_LABELS, winnerLabel, formatClock } from '../labels.js';
+import { NIGHT_PHASES, SPEECH_PHASES, VOTE_PHASES, PHASE_LABELS, CHANNEL_LABELS, winnerLabel, formatClock } from '../labels.js';
 import { actionMeta, cls } from '../helpers.js';
+import { playSfx } from '../audio.js';
 import Countdown from '../components/Countdown.js';
 import RoleCard from '../components/RoleCard.js';
+import RoleAvatar from '../components/RoleAvatar.js';
 import GodLog from '../components/GodLog.js';
 import NightPanel from '../components/NightPanel.js';
 
@@ -17,7 +19,7 @@ interface Props {
   onCloseRoom: () => void;
 }
 
-// 對局頁：中央上帝日誌、左側玩家列表與角色卡、右側發言／夜晚／投票／結算面板。
+// 對局頁：上方狀態列 + 中間兩欄（玩家／行動）+ 下方訊息列（上帝公告／發言紀錄分離）。
 export default function Game({ state, toast, onDismissToast, onCloseRoom }: Props) {
   const { self, phase, privateInfo } = state;
   const isDead = self.alive === false;
@@ -25,46 +27,67 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
 
   const meta = actionMeta(state);
 
-  const deadChat = state.messages.filter((m) => m.channel === 'dead_chat');
   const [deadText, setDeadText] = useState('');
   const [speechText, setSpeechText] = useState('');
-  const [sentToken, setSentToken] = useState<number | null>(null);
+  // 「結束發言」一次性鎖（換人後由 phaseToken 重置）；發言本身可連續多則。
+  const [endSentToken, setEndSentToken] = useState<number | null>(null);
   const [votedToken, setVotedToken] = useState<number | null>(null);
   const [shotToken, setShotToken] = useState<number | null>(null);
   const [nightToken, setNightToken] = useState<number | null>(null);
-  // 第二階段主動技能：目標選擇、錯誤訊息、送出鎖。
   const [skillTarget, setSkillTarget] = useState<string | null>(null);
   const [skillError, setSkillError] = useState<string | null>(null);
   const [skillSentToken, setSkillSentToken] = useState<number | null>(null);
+  // 幽靈私聊：喚醒目標、文字、錯誤。
+  const [ghostPick, setGhostPick] = useState('');
+  const [ghostText, setGhostText] = useState('');
+  const [ghostError, setGhostError] = useState<string | null>(null);
 
-  // 換 phaseToken 時清空輸入與各種「已送出」鎖。
+  // 換 phaseToken 時清空輸入與各種「已送出」鎖（發言可多則，故不在此鎖發言）。
   useEffect(() => {
     setSpeechText('');
-    setSentToken(null);
+    setEndSentToken(null);
     setVotedToken(null);
     setShotToken(null);
     setNightToken(null);
     setSkillTarget(null);
     setSkillError(null);
     setSkillSentToken(null);
+    setGhostPick('');
+    setGhostText('');
+    setGhostError(null);
   }, [state.phaseToken]);
+
+  // 情境音效：只依伺服端狀態變化觸發，靜音時 playSfx 直接略過。
+  const sfxRef = useRef({ phase: state.phase, speaker: state.currentSpeakerId, winner: state.winner, msgs: state.messages.length });
+  useEffect(() => {
+    const prev = sfxRef.current;
+    if (phase !== prev.phase) {
+      if (NIGHT_PHASES.includes(phase)) playSfx('night');
+      else if (phase === 'DAWN') playSfx('dawn');
+      else if (VOTE_PHASES.includes(phase)) playSfx('vote');
+    }
+    if (state.currentSpeakerId !== prev.speaker && state.currentSpeakerId === self.playerId) playSfx('yourTurn');
+    if (state.winner !== null && prev.winner === null) playSfx('win');
+    if (state.messages.length > prev.msgs) playSfx('message');
+    sfxRef.current = { phase, speaker: state.currentSpeakerId, winner: state.winner, msgs: state.messages.length };
+  }, [phase, state.currentSpeakerId, state.winner, state.messages.length, self.playerId]);
 
   const nameOf = (pid: string | null): string =>
     pid === null ? '（無）' : state.nicknameByPlayerId[pid] ?? '未知玩家';
 
+  // 發言可連續多則（伺服端僅以 2 秒節流防洗版），不再有一則限制。
   const speak = (e: FormEvent) => {
     e.preventDefault();
     const text = speechText.trim();
-    if (!text || sentToken === state.phaseToken) return;
+    if (!text) return;
     typedSocket.emit('speak', { text, ...meta });
-    setSentToken(state.phaseToken);
     setSpeechText('');
   };
 
   const endSpeech = () => {
-    if (sentToken === state.phaseToken) return;
+    if (endSentToken === state.phaseToken) return;
     typedSocket.emit('end_speech', meta);
-    setSentToken(state.phaseToken);
+    setEndSentToken(state.phaseToken);
   };
 
   const sendDeadChat = (e: FormEvent) => {
@@ -99,7 +122,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
     if (window.confirm('關閉後會刪除本局所有資料，所有人回到登入頁，確定？')) onCloseRoom();
   };
 
-  // 第二階段主動技能：伺服端為唯一權威（privateInfo.canXxx 決定是否顯示），前端只送出與顯示結果。
+  // 第二階段主動技能：伺服端為唯一權威（privateInfo.canXxx 決定是否顯示）。
   const handleSkillAck = (ack: SkillAck | undefined) => {
     if (ack && !ack.ok) setSkillError(ack.error?.message ?? '技能無法使用，請稍後再試');
   };
@@ -129,24 +152,41 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
     typedSocket.emit('white_wolf_explode', { targetId }, handleSkillAck);
   };
 
+  // 幽靈私聊：發起（本局一次）與回話（僅伺服端裁剪給兩人的會話可見）。
+  const deadSeats = state.seats.filter((s) => s.playerId !== null && s.alive === false);
+  const ghostMessages = state.messages.filter((m) => m.channel === 'ghost_chat');
+
+  const startGhostTalk = () => {
+    if (!ghostPick) return;
+    setGhostError(null);
+    typedSocket.emit('ghost_talk', { targetId: ghostPick }, (ack: SkillAck | undefined) => {
+      if (ack && !ack.ok) setGhostError(ack.error?.message ?? '無法發起私聊，請稍後再試');
+    });
+  };
+
+  const sendGhostReply = (e: FormEvent) => {
+    e.preventDefault();
+    const text = ghostText.trim();
+    if (!text) return;
+    typedSocket.emit('ghost_reply', { text });
+    setGhostText('');
+  };
+
   const livingSeats = state.seats.filter((s) => s.playerId !== null);
   const livingOthers = livingSeats.filter((s) => s.playerId !== self.playerId && s.alive !== false);
   const skillLocked = skillSentToken === state.phaseToken;
   const skillAvailable = privateInfo.canDuel || privateInfo.canSilence || privateInfo.canExplode || privateInfo.canActNight;
+  const speakerIsMe = state.currentSpeakerId === self.playerId;
+  const speechActive = SPEECH_PHASES.includes(phase) && speakerIsMe;
+  const endLocked = endSentToken === state.phaseToken;
 
-  // 公開標記（伺服端公開欄位，不含他人角色）。
   const seatLabelOf = (pid: string | null): string => {
     if (pid === null) return '（無）';
     const seat = state.seats.find((s) => s.playerId === pid);
     return `${seat?.index ?? '?'} 號 ${state.nicknameByPlayerId[pid] ?? '未知玩家'}`;
   };
   const revealedIds = Object.keys(state.idiotRevealed).filter((pid) => state.idiotRevealed[pid]);
-  // 持麥者即可發言：DAY_SPEECH 為存活玩家，LAST_WORDS 為出局者（遺言）。
-  const speakerIsMe = state.currentSpeakerId === self.playerId;
-  const speechActive = SPEECH_PHASES.includes(phase) && speakerIsMe;
-  const speechLocked = sentToken === state.phaseToken;
 
-  // 投票對象：DAY_VOTE 用 voteTargets 或存活玩家；EXILE_PK 用 pkCandidates。
   const voteTargets: string[] = (() => {
     if (phase === 'EXILE_PK') return state.pkCandidates.slice();
     if (state.voteTargets && state.voteTargets.length > 0) return state.voteTargets.slice();
@@ -156,6 +196,10 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
   })();
 
   const iAmHunterShooter = state.hunterShooterId === self.playerId;
+  // 發言紀錄：所有玩家發言（上帝公告 system_log 已分離到 GodLog；幽靈私聊另有專屬面板）。
+  const chatMessages = state.messages.filter(
+    (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat',
+  );
 
   return (
     <div className="game-wrap">
@@ -180,34 +224,35 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
         </div>
       )}
 
-      {/* 第二階段公開標記：全體可見，來源為伺服端 PublicState，不含他人角色 */}
-      {(revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.substituteId || state.hasLovers) && (
+      {/* 本局公開資訊：具體角色配置（板子組成，不含誰拿到什麼）+ 中性公開標記 */}
+      {(state.publicRoleConfig.length > 0 || revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.hasLovers) && (
         <div className="public-flags">
+          {state.publicRoleConfig.length > 0 && (
+            <span className="public-flag public-role-config">
+              本局角色：{state.publicRoleConfig.map((r) => `${r.name} ×${r.count}`).join('、')}
+            </span>
+          )}
           {revealedIds.map((pid) => (
             <span className="public-flag" key={`reveal-${pid}`}>{seatLabelOf(pid)} 已翻牌</span>
           ))}
           {state.silencedThisDay && (
-            <span className="public-flag">本輪遭禁言：{seatLabelOf(state.silencedThisDay)}</span>
+            <span className="public-flag">本輪跳過發言：{seatLabelOf(state.silencedThisDay)}</span>
           )}
           {state.crowCurseForVote && (
-            <span className="public-flag">本輪被詛咒（投票 +1 票）：{seatLabelOf(state.crowCurseForVote)}</span>
+            <span className="public-flag">本輪投票加票對象：{seatLabelOf(state.crowCurseForVote)}</span>
           )}
-          {state.substituteId && (
-            <span className="public-flag">替補村民：{seatLabelOf(state.substituteId)}</span>
-          )}
-          {state.hasLovers && <span className="public-flag">本局已有情侶（不公開對象）</span>}
+          {state.hasLovers && <span className="public-flag">本局有特殊連結（不公開對象）</span>}
         </div>
       )}
 
       <div className="game-grid">
-        {/* 左側：玩家列表 + 自己的角色卡 */}
+        {/* 左欄：玩家列表 + 自己的角色卡 */}
         <aside className="game-left">
           <section className="panel player-list-panel">
             <header className="panel-head"><h2>玩家</h2></header>
             <ul className="player-list">
               {state.seats.map((s) => {
                 const isMe = s.playerId === self.playerId;
-                // 被投票／放逐結果來自伺服端的 lastWordsQueue（不自行推導）。
                 const wasVoted = s.playerId !== null && state.lastWordsQueue.includes(s.playerId);
                 return (
                   <li className={cls('player-row', isMe && 'player-me', s.alive === false && 'player-dead')} key={s.index}>
@@ -227,50 +272,17 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
 
           <section className="panel self-role-panel">
             <header className="panel-head"><h2>我的身分</h2></header>
-            <RoleCard role={self.role} />
+            <div className="self-role-body">
+              <RoleAvatar roleId={self.role} size={64} />
+              <RoleCard role={self.role} compact />
+            </div>
             {self.alive === false && <p className="dead-badge">你已出局</p>}
           </section>
-
-          {/* 出局視角：死者頻道 */}
-          {isDead && (
-            <section className="panel dead-chat-panel">
-              <header className="panel-head"><h2>死者頻道</h2></header>
-              <div className="dead-chat-body">
-                {deadChat.length === 0 ? (
-                  <p className="muted">尚無死者頻道訊息。</p>
-                ) : (
-                  deadChat.map((m, i) => (
-                    <p className="dead-chat-row" key={`${m.ts}-${i}`}>
-                      <span className="log-time">{formatClock(m.ts)}</span>
-                      <strong>{m.nickname ?? '?'}</strong>：{m.text}
-                    </p>
-                  ))
-                )}
-              </div>
-              <form className="dead-chat-form" onSubmit={sendDeadChat}>
-                <input
-                  className="text-input"
-                  type="text"
-                  value={deadText}
-                  maxLength={MAX_MESSAGE}
-                  placeholder="對其他出局玩家發言"
-                  onChange={(e) => setDeadText(e.target.value)}
-                />
-                <button type="submit" className="btn btn-small" disabled={deadText.trim().length === 0}>送出</button>
-              </form>
-              {state.revealedRoles && (
-                <p className="muted">遊戲結束後可在中央查看全員身分。</p>
-              )}
-            </section>
-          )}
         </aside>
 
-        {/* 中央：上帝日誌 */}
-        <GodLog state={state} />
-
-        {/* 右側／底部：行動面板 */}
+        {/* 右欄：行動面板 */}
         <aside className="game-right">
-          {/* 發言區 */}
+          {/* 發言區（可連續多則） */}
           {SPEECH_PHASES.includes(phase) && (
             <section className={cls('panel', 'speech-panel', speechActive && 'speech-active')}>
               <header className="panel-head"><h2>發言</h2></header>
@@ -283,20 +295,19 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
                       className="text-input speech-input"
                       value={speechText}
                       maxLength={MAX_MESSAGE}
-                      placeholder="輸入發言內容"
+                      placeholder="輸入發言內容（可連續送出多則）"
                       onChange={(e) => setSpeechText(e.target.value)}
-                      disabled={speechLocked}
                     />
                     <div className="action-row">
-                      <button type="submit" className="btn btn-primary" disabled={speechLocked || speechText.trim().length === 0}>
+                      <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>
                         送出發言
                       </button>
-                      <button type="button" className="btn btn-ghost" disabled={speechLocked} onClick={endSpeech}>
+                      <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>
                         結束發言
                       </button>
                     </div>
                   </form>
-                  {speechLocked && <p className="hint-ok">已送出，等待下一位。</p>}
+                  <p className="mini-desc">同一輪可送出多則，按「結束發言」立即換下一位。</p>
                 </>
               ) : (
                 <>
@@ -318,12 +329,12 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
             </section>
           )}
 
-          {/* 夜晚面板 */}
+          {/* 夜晚面板（含 NIGHT_JAIL 獄卒） */}
           {NIGHT_PHASES.includes(phase) && (
             <NightPanel state={state} onNightAction={nightAction} onCupidLink={cupidLink} />
           )}
 
-          {/* 第二階段：白天主動技能（僅伺服端 privateInfo.canXxx 為 true 時顯示） */}
+          {/* 白天主動技能 */}
           {(privateInfo.canDuel || privateInfo.canSilence || privateInfo.canExplode) && (
             <section className="panel skill-panel">
               <header className="panel-head"><h2>角色技能</h2></header>
@@ -347,47 +358,77 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
               {skillError && <p className="hint-bad">{skillError}</p>}
               <div className="action-row">
                 {privateInfo.canDuel && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={skillLocked || skillTarget === null}
-                    onClick={() => skillTarget && knightDuel(skillTarget)}
-                  >
-                    騎士決鬥
-                  </button>
+                  <button type="button" className="btn btn-primary" disabled={skillLocked || skillTarget === null}
+                    onClick={() => skillTarget && knightDuel(skillTarget)}>騎士決鬥</button>
                 )}
                 {privateInfo.canSilence && (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={skillLocked || skillTarget === null}
-                    onClick={() => skillTarget && elderSilence(skillTarget)}
-                  >
-                    長老禁言
-                  </button>
+                  <button type="button" className="btn btn-primary" disabled={skillLocked || skillTarget === null}
+                    onClick={() => skillTarget && elderSilence(skillTarget)}>長老禁言</button>
                 )}
                 {privateInfo.canExplode && (
                   <>
-                    <button
-                      type="button"
-                      className="btn btn-danger"
-                      disabled={skillLocked || skillTarget === null}
-                      onClick={() => skillTarget && whiteWolfExplode(skillTarget)}
-                    >
-                      白狼王自爆（帶走目標）
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      disabled={skillLocked}
-                      onClick={() => whiteWolfExplode(null)}
-                    >
-                      自爆（不帶人）
-                    </button>
+                    <button type="button" className="btn btn-danger" disabled={skillLocked || skillTarget === null}
+                      onClick={() => skillTarget && whiteWolfExplode(skillTarget)}>白狼王自爆（帶走目標）</button>
+                    <button type="button" className="btn btn-ghost" disabled={skillLocked}
+                      onClick={() => whiteWolfExplode(null)}>自爆（不帶人）</button>
                   </>
                 )}
               </div>
               {skillLocked && !skillError && <p className="hint-ok">技能已送出，等待判定。</p>}
+            </section>
+          )}
+
+          {/* 幽靈私聊（私密會話，只有伺服端裁剪給兩人時才顯示） */}
+          {(privateInfo.ghostAvailable || privateInfo.ghostChatForMe) && (
+            <section className="panel ghost-panel">
+              <header className="panel-head"><h2>私密對話</h2></header>
+              {privateInfo.ghostChatForMe ? (
+                <>
+                  <div className="chat-box">
+                    {ghostMessages.length === 0 ? (
+                      <p className="muted">尚無對話訊息。</p>
+                    ) : (
+                      ghostMessages.map((m, i) => (
+                        <p className="chat-row" key={`${m.ts}-${i}`}>
+                          <span className="log-time">{formatClock(m.ts)}</span>
+                          <strong>{m.nickname ?? '玩家'}</strong>：{m.text}
+                        </p>
+                      ))
+                    )}
+                  </div>
+                  <form className="chat-form" onSubmit={sendGhostReply}>
+                    <input
+                      className="text-input"
+                      type="text"
+                      value={ghostText}
+                      maxLength={MAX_MESSAGE}
+                      placeholder="輸入私聊訊息"
+                      onChange={(e) => setGhostText(e.target.value)}
+                    />
+                    <button type="submit" className="btn btn-small" disabled={ghostText.trim().length === 0}>送出</button>
+                  </form>
+                </>
+              ) : (
+                <>
+                  <p className="mini-desc">本局一次機會：喚醒一名已出局玩家進行兩人私聊。</p>
+                  <div className="action-row">
+                    <select
+                      className="text-input ghost-select"
+                      value={ghostPick}
+                      onChange={(e) => setGhostPick(e.target.value)}
+                    >
+                      <option value="">選擇已出局玩家</option>
+                      {deadSeats.map((s) => (
+                        <option key={s.playerId as string} value={s.playerId as string}>
+                          {s.index} 號 {s.nickname ?? '玩家'}
+                        </option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn btn-small" disabled={!ghostPick} onClick={startGhostTalk}>喚醒</button>
+                  </div>
+                  {ghostError && <p className="hint-bad">{ghostError}</p>}
+                </>
+              )}
             </section>
           )}
 
@@ -405,27 +446,16 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
                 {voteTargets.map((pid) => {
                   const seat = state.seats.find((s) => s.playerId === pid);
                   return (
-                    <button
-                      type="button"
-                      className="btn btn-target"
-                      key={pid}
-                      disabled={votedToken === state.phaseToken}
-                      onClick={() => vote(pid)}
-                    >
+                    <button type="button" className="btn btn-target" key={pid}
+                      disabled={votedToken === state.phaseToken} onClick={() => vote(pid)}>
                       {seat?.index ?? '?'} 號 {nameOf(pid)}
                     </button>
                   );
                 })}
               </div>
               <div className="action-row">
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  disabled={votedToken === state.phaseToken}
-                  onClick={() => vote(null)}
-                >
-                  棄票
-                </button>
+                <button type="button" className="btn btn-ghost" disabled={votedToken === state.phaseToken}
+                  onClick={() => vote(null)}>棄票</button>
               </div>
               {votedToken === state.phaseToken && <p className="hint-ok">已送出投票，等待開票。</p>}
             </section>
@@ -442,25 +472,14 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
                     {livingSeats
                       .filter((s) => s.playerId !== self.playerId && s.alive !== false)
                       .map((s) => (
-                        <button
-                          type="button"
-                          className="btn btn-target"
-                          key={s.index}
-                          disabled={shotToken === state.phaseToken}
-                          onClick={() => hunterShoot(s.playerId)}
-                        >
+                        <button type="button" className="btn btn-target" key={s.index}
+                          disabled={shotToken === state.phaseToken} onClick={() => hunterShoot(s.playerId)}>
                           {s.index} 號 {nameOf(s.playerId)}
                         </button>
                       ))}
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    disabled={shotToken === state.phaseToken}
-                    onClick={() => hunterShoot(null)}
-                  >
-                    不帶人
-                  </button>
+                  <button type="button" className="btn btn-ghost" disabled={shotToken === state.phaseToken}
+                    onClick={() => hunterShoot(null)}>不帶人</button>
                   {shotToken === state.phaseToken && <p className="hint-ok">已送出，等待判定。</p>}
                 </>
               ) : (
@@ -469,7 +488,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
             </section>
           )}
 
-          {/* 非行動階段提示（技能可用時不顯示，避免與技能面板重複） */}
+          {/* 非行動階段提示 */}
           {!SPEECH_PHASES.includes(phase) &&
             !NIGHT_PHASES.includes(phase) &&
             !VOTE_PHASES.includes(phase) &&
@@ -510,13 +529,49 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
               ) : (
                 <p className="muted">尚未公開身分。</p>
               )}
-              <button type="button" className="btn btn-primary btn-block" onClick={backToLobby}>
-                返回大廳
-              </button>
+              <button type="button" className="btn btn-primary btn-block" onClick={backToLobby}>返回大廳</button>
               <p className="muted">按下後回到等待大廳，可重新配置並開下一局。</p>
             </section>
           )}
         </aside>
+
+        {/* 下方訊息列：上帝公告與玩家發言分成兩個面板 */}
+        <div className="game-messages">
+          <GodLog state={state} />
+          <section className="chat-board panel">
+            <header className="panel-head">
+              <h2>發言紀錄</h2>
+              <span className="panel-sub">玩家發言（不含上帝公告）</span>
+            </header>
+            <div className="chat-box">
+              {chatMessages.length === 0 ? (
+                <p className="log-empty">尚無玩家發言。</p>
+              ) : (
+                chatMessages.map((m, i) => (
+                  <div className="log-row" key={`${m.ts}-${m.channel}-${m.senderId ?? 'sys'}-${i}`}>
+                    <span className="log-time">{formatClock(m.ts)}</span>
+                    <span className="log-tag">[{CHANNEL_LABELS[m.channel]}]</span>
+                    <span className="log-nick">{m.nickname ?? '玩家'}</span>
+                    <span className="log-text">{m.text}</span>
+                  </div>
+                ))
+              )}
+            </div>
+            {isDead && (
+              <form className="chat-form" onSubmit={sendDeadChat}>
+                <input
+                  className="text-input"
+                  type="text"
+                  value={deadText}
+                  maxLength={MAX_MESSAGE}
+                  placeholder="對其他出局玩家發言"
+                  onChange={(e) => setDeadText(e.target.value)}
+                />
+                <button type="submit" className="btn btn-small" disabled={deadText.trim().length === 0}>送出</button>
+              </form>
+            )}
+          </section>
+        </div>
       </div>
     </div>
   );

@@ -829,6 +829,13 @@ const LIFECYCLE_NOTE = '已由 tests/room-lifecycle.test.mjs 以多條 spawn ser
 const PHASE2_UNIT_NOTE = '已由 tests/unit.test.mjs 的第二階段純函式測試逐角色驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
 const PHASE2_SOCKET_NOTE = '已由 tests/phase2.test.mjs 以真實 socket 多局整合測試驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
 
+// 第三階段（v3）：21 角色、本局角色配置公開、上帝日誌資訊洩漏掃描、發言多則／0 秒不限時、
+// 開局陣營放寬、獄卒／幽靈／大廳聊天／幽靈私聊視角裁剪。
+// 純函式與原始碼掃描由 tests/phase3-rules.test.mjs、真實 socket 由 tests/phase3.test.mjs
+// 在 `npm test` 實際執行；本單連線腳本一律明確 SKIP，不假裝 PASS。
+const PHASE3_RULES_NOTE = '已由 tests/phase3-rules.test.mjs（純函式 + 讀 server/game.ts 的資訊洩漏掃描）實際驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
+const PHASE3_SOCKET_NOTE = '已由 tests/phase3.test.mjs 以真實 socket 多局整合測試驗證（npm test）；本單連線腳本不重複構造，詳見該測試輸出';
+
 async function testWolfPrivateInfo() {
   skip('狼人可見隊友／刀人而平民不可見', FULL_GAME_NOTE);
 }
@@ -938,6 +945,28 @@ async function testPhase2Skips() {
   skip('真實 socket：丘比特牌型可開局、情侶殉情、不卡局', PHASE2_SOCKET_NOTE);
 }
 
+/**
+ * 第三階段（v3）驗收項目：需指定牌型、多條連線、跨輪流程與原始碼掃描，
+ * 單連線 acceptance 無法乾淨構造，一律明確 SKIP 並指向實際執行的測試，不假裝 PASS。
+ * 密碼依舊只從 TEST_PASSWORD 注入，明文零出現。
+ */
+async function testPhase3Skips() {
+  group('第三階段：21 角色／資訊洩漏／發言／聊天（詳見 phase3-rules.test.mjs / phase3.test.mjs）');
+  skip('角色庫共 21 角色（19 既有 + 獄卒 + 幽靈）皆 implemented', PHASE3_RULES_NOTE);
+  skip('本局角色配置公開 publicRoleConfig：具體角色名+數量、不含 playerId→role', PHASE3_RULES_NOTE);
+  skip('資訊洩漏掃描：server/game.ts 所有 pushSystemLog 不含角色名／技能名／已完成查驗／發起者暱稱', PHASE3_RULES_NOTE);
+  skip('上帝日誌降噪：移除「進入階段」「第 N 輪夜晚開始」「回到等待大廳」流程雜訊', PHASE3_RULES_NOTE);
+  skip('開局陣營放寬：無村民／無神職可開局、全狼不可、0 狼不可', PHASE3_RULES_NOTE);
+  skip('checkWin 新規則：狼全滅好人勝、非狼全滅狼勝、單一分類死亡不判勝負', PHASE3_RULES_NOTE);
+  skip('speechSeconds=0 不限時：isConfigOk 接受、speechUnlimited、engine 不設 timer', PHASE3_RULES_NOTE);
+  skip('獄卒：NIGHT_JAIL 關押、不可連關、被關押者免疫狼刀、女巫毒藥仍可殺', PHASE3_RULES_NOTE);
+  skip('幽靈私聊兩人裁剪、lobby_chat 僅 WAITING、原三頻道隔離維持', PHASE3_RULES_NOTE);
+  skip('真實 socket：同一持麥者發言多則、0 秒不自動換人、end_speech 立即換人', PHASE3_SOCKET_NOTE);
+  skip('真實 socket：大廳聊天全體可見、開局後清空且遊戲中拒收', PHASE3_SOCKET_NOTE);
+  skip('真實 socket：幽靈喚醒死者，ghost_chat 僅兩人可見且一次性', PHASE3_SOCKET_NOTE);
+  skip('真實 socket：獄卒 NIGHT_JAIL 關押、目標私有、被關押者免疫狼刀', PHASE3_SOCKET_NOTE);
+}
+
 // ---------------- 主流程 ----------------
 async function main() {
   console.log('=== wolfgame 第 12 節自動驗收 ===');
@@ -978,6 +1007,8 @@ async function main() {
     await resetRoom(); await testLifecycleSkips();
     // 角色解放版 13 角色：明確 SKIP 並指向 unit.test.mjs / phase2.test.mjs，不假裝 PASS。
     await resetRoom(); await testPhase2Skips();
+    // 第三階段 v3：明確 SKIP 並指向 phase3-rules.test.mjs / phase3.test.mjs，不假裝 PASS。
+    await resetRoom(); await testPhase3Skips();
   } catch (e) {
     fail('驗收流程未拋出例外', String(e && e.stack ? e.stack : e));
   } finally {

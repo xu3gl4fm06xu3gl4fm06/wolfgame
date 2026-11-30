@@ -432,6 +432,57 @@ npm run audit          # npm audit --omit=dev
 
 ---
 
+## 十四、第三階段改版（2026-12，18 項）
+
+完整規則契約在 [`docs/phase3-rules.md`](docs/phase3-rules.md)（唯一依據）。本節摘要與查證誠實標註。
+
+### 14.1 使用者提出的 18 項與處理
+
+| # | 需求 | 處理 |
+| --- | --- | --- |
+| 1 | 開局後公開本局具體角色配置 | `PublicState.publicRoleConfig`：`白狼王 ×1、偵探村民 ×1…`，用具體角色名，不含誰拿到什麼 |
+| 2 | 上帝日誌「XXX 已完成查驗」洩漏身分 | 全面盤點並改寫所有 `pushSystemLog` 字串（契約 2.2 逐條），降噪 |
+| 3 | 傳訊息可多則 | 移除前端 `sentToken` 一輪一則限制；伺服端僅保留 2 秒防洗版節流 |
+| 4 | 發言秒數主持人可設、可不限；結束即換人 | `speechSeconds` 允許 `0`（不限時，不設 timer、`deadline=0`）；`end_speech` 立即換下一位 |
+| 5 | 新增獄卒 | 新相位 `NIGHT_JAIL` 置於所有夜相位前；封技＋免疫狼刀＋不可連關 |
+| 6 | 新增幽靈私聊死者 | `ghost_chat` 第 4 條隔離頻道，僅幽靈與被喚醒死者兩人可見 |
+| 7 | 大廳聊天室 | `lobby_chat` 第 5 條頻道，僅 `WAITING`，開局清空 |
+| 8 | 同類問題一併查 | 已逐條掃描全部角色日誌與前端標註；新增自動洩漏掃描測試 |
+| 9 | 不再強制村民 | `canStartGame`／`checkWin` 改為「至少 1 狼、不可全狼／全非狼」，不要求神職或村民 |
+| 10 | 字大一點、美學 | 全域 `clamp()` 字級放大、配色與卡片重構 |
+| 11 | 上帝日誌與發言分離、降噪 | `GodLog` 只放 `system_log`（已降噪），玩家發言獨立面板 |
+| 12 | 角色立繪（程式碼畫） | `src/components/RoleAvatar.tsx` 純 SVG／CSS 畫 21 角色，不用 AI 圖／圖片檔 |
+| 13 | 版面集中好上手 | 上方狀態列＋中間主區＋下方訊息列；桌機兩欄不長捲 |
+| 14 | 移除「第二階段已開放」 | 全數移除 |
+| 15 | 參考 zzstation 但不加未要求功能 | 見 14.2 與黑名單 |
+| 16 | 情境音效＋全域靜音 | Web Audio 合成 4+ 種情境音、頂部固定靜音開關、大廳與遊戲皆可關、預設靜音 |
+| 17 | 電腦版也少捲動、字夠大 | 響應式 `clamp()`＋`@media (min-width:1024px)` 兩欄 |
+| 18 | 檔案位置不變 | 同 `wolfgame-p2`／手機同目錄／同 GitHub repo |
+
+### 14.2 查證結論與誠實標註（重要）
+
+兩份獨立查證（Wolvesville／Town of Salem 官方 Wiki、中文維基／維基學院、zzstation 靜態資產）交叉核對後：
+
+- **中文「獄卒」查無權威統一規則**；唯一中文來源是 bilibili 二創且全文被 CAPTCHA 擋住，僅存搜尋摘要（部分含「AI 生成僅供參考」）→ **不可直接當標準引用**。骨幹改以兩個官方 Wiki 交叉驗證，並逐條標明設計取捨。
+  - Wolvesville Jailer https://wolvesville.fandom.com/wiki/Jailer ；Town of Salem Jailor https://town-of-salem.fandom.com/wiki/Jailor_(ToS)
+  - 兩者在「處決次數（1 發 vs 3 次）、首夜能否處決、誤殺好人懲罰」**互相矛盾 → 不可混用**；本專案依紅線**不做處決子彈**。
+  - 「不可連續兩晚關同一人」：中文改編／Warden 有，Wolvesville／ToS 無 → 屬**設計取捨**。
+- **中文「幽靈與死者對話」查無標準角色**；最接近的是 Wolvesville Medium https://wolvesville.fandom.com/wiki/Medium 與 ToS Medium https://town-of-salem.fandom.com/wiki/Medium_(ToS) ，且兩者都帶「復活」能力，本專案**依使用者欽定不做復活**。整組幽靈規則屬**客製設計取捨**，不對外宣稱是查到的標準規則；「每局一次」由 Lead 裁決（兩份查證分別建議每夜／每局）。
+- **Bing 中文索引污染、Sogou 夾帶 AI 摘要、Fandom 直接抓 403** → 搜尋引擎摘要一律不當規則依據。
+- **參考站** https://math.zzstation.com/werewolf/?room_id=looby （查證員實抓 `index-CTM7sWAY.css`／`index-C36YloLu.js`／`locale-zh-TW-*.js`，HTTP 200）：
+  - 確實觀察到：`clamp()` 響應式字級、上帝公告 `.announcement-board` 與發言紀錄 `.chat-box` **分離兩面板**、15 個情境 SFX＋`zzAudioSettings {master,bgm,sfx,muted}` 全域靜音、角色用 emoji 而非立繪、單頁分區「← 返回」。
+  - **明確抓不到、不要編**：字級實際目測值以外的視覺、音效「何時播放」的執行結果、任何立繪圖片（該站沒有）。查證員僅到「程式裡有載入／有這些 DOM 與 CSS」，**未目測執行**。
+  - 該站另有多房間／排行榜／帳號／多語系／深色模式／警長／全螢幕／跨站導覽等營利站功能 → 全部列入**黑名單不做**。
+- 依據維基百科狼人殺條目 https://zh.wikipedia.org/wiki/狼人殺 ：板子（局式）本就多樣、村民非必要 → 支持第 9 項「不要逼用戶一定要有村民」。
+
+### 14.3 紅線與完成定義
+
+- 單房間、10 座位、無語音／DB／帳號／多房；伺服器唯一權威；`projectStateFor` 唯一裁剪；三原頻道＋兩新頻道皆伺服端實體隔離；`seats` 不含 role；`revealedRoles` 僅 GAME_OVER。
+- 不 revert 既有功能（登入狀態機、關房／踢人／離開、閒置清空、座位 TTL、session epoch、**安全 ack 防崩潰**、17 項 bug）；不引入新依賴；無密碼明文；全繁中；Free $0 不綁卡不付費不刪資料。
+- 完成定義：`typecheck`／`build`／`npm test`／`acceptance`／`audit` 全綠、資訊洩漏掃描零命中、既有 82 項不回歸、README／說明書／交付副本／zip／GitHub 同步；**Render 手動部署與手機實測留到使用者交機後**。
+
+---
+
 ## 附錄：檔案對照
 
 | 檔案 | 用途 |
@@ -448,6 +499,9 @@ npm run audit          # npm audit --omit=dev
 | `tests/phase2-rules.test.mjs` | 第二階段 13 角色純函式結算／視角裁剪／重置測試 |
 | `tests/phase2.test.mjs` | 第二階段真實 socket 代表局整合測試 |
 | `tests/ack-regression.test.mjs` | 畸形 socket 事件不得讓伺服端崩潰的回歸測試（13.6） |
-| `docs/phase2-rules.md` | 第二階段 13 角色精確規則契約（唯一依據） |
+| `tests/phase3-rules.test.mjs` | 第三階段純函式規則／視角裁剪／資訊洩漏掃描測試 |
+| `tests/phase3.test.mjs` | 第三階段真實 socket 整合測試（發言多則／大廳聊天／幽靈私聊／獄卒局） |
+| `docs/phase2-rules.md` | 第二階段 13 角色精確規則契約 |
+| `docs/phase3-rules.md` | 第三階段 18 項改版精確規則契約（唯一依據，含查證誠實標註） |
 | `/sdcard/Download/DSH-Go/狼人殺專案/wolfgame-p2_作品說明書.txt` | 給非工程師使用者的白話說明書（本版，手機儲存，不在 repo 內） |
 | `README.md` | 本文件（工程師／維運用完整部署文件） |

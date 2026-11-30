@@ -211,7 +211,7 @@ export function createConnLimiter(getTotalConnections: () => number): {
 // ---------- 14.4 輸入長度／型別白名單 ----------
 
 const PHASES: Phase[] = [
-  'WAITING', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER', 'DAWN',
+  'WAITING', 'NIGHT_JAIL', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER', 'DAWN',
   'SHERIFF_ELECTION', 'DAY_SPEECH', 'DAY_VOTE', 'EXILE_PK', 'LAST_WORDS',
   'HUNTER_SHOOT', 'CHECK_WIN', 'GAME_OVER',
 ];
@@ -239,7 +239,10 @@ function isConfigOk(c: unknown): boolean {
   if (typeof c.sheriffEnabled !== 'boolean') return false;
   if (c.guardWitchConflict !== 'die' && c.guardWitchConflict !== 'live') return false;
   if (typeof c.advanceWhenAllReady !== 'boolean') return false;
-  for (const k of ['speechSeconds', 'voteSeconds', 'nightSeconds', 'lastWordsSeconds']) {
+  // v3：speechSeconds 允許 0（不限時，DAY_SPEECH 不設 timer）；其餘秒數維持 1..3600，避免卡局。
+  const speech = c.speechSeconds;
+  if (typeof speech !== 'number' || !Number.isFinite(speech) || speech < 0 || speech > 3600) return false;
+  for (const k of ['voteSeconds', 'nightSeconds', 'lastWordsSeconds']) {
     const n = c[k];
     if (typeof n !== 'number' || !Number.isFinite(n) || n < 1 || n > 3600) return false;
   }
@@ -300,6 +303,23 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
       return { ok: true, value: d };
     }
     case 'chat_dead': {
+      if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
+      return { ok: true, value: d };
+    }
+    // ---- 第三階段（v3）：大廳聊天／幽靈私聊／幽靈發起 ----
+    // 白名單務必齊全，漏了會被「未知事件」靜默丟棄（既有的 stand/reset_game 踩過）。
+    case 'chat_lobby': {
+      if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
+      return { ok: true, value: d };
+    }
+    case 'ghost_talk': {
+      // 指定一名已出局玩家的 playerId（角色／階段／目標存活性由 index.ts 的 skillHandler 驗證）。
+      if (!isIdStr(d.targetId)) {
+        return { ok: false, reason: 'targetId 必須為 1..64 字元的非空字串' };
+      }
+      return { ok: true, value: d };
+    }
+    case 'ghost_reply': {
       if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
       return { ok: true, value: d };
     }

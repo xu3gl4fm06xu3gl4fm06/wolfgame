@@ -32,14 +32,23 @@ export function createBroadcaster(
       io.to(socketId).emit('state_update', projectStateFor(getState(), playerId));
     },
     /**
-     * 訊息廣播：public_speech / system_log 全體可見，dead_chat 僅出局者可見。
-     * 依視角裁剪後才送出，不直接把同一份訊息丟給所有人。
+     * 訊息廣播：依視角裁剪後才送出，不直接把同一份訊息丟給所有人。
+     * - public_speech / system_log：全體可見。
+     * - dead_chat：僅已出局者（alive === false）。
+     * - lobby_chat：全體可見（訊息只會在 WAITING 產生；projectStateFor 雙重把關）。
+     * - ghost_chat：僅該訊息 ghostViewers 指定的兩名 playerId 可見，其餘一律 continue
+     *   （嚴格兩人隔離，不複用 dead_chat 訊息流；見 phase3-rules.md 第 6 節）。
      */
     broadcastMessage(msg) {
       const state = getState();
       for (const [playerId, socketId] of getSocketIds()) {
         const seat = findSeatByPlayerId(state, playerId);
         if (msg.channel === 'dead_chat' && seat?.alive !== false) continue;
+        if (msg.channel === 'ghost_chat') {
+          const viewers = msg.ghostViewers;
+          // 沒有 ghostViewers 或不是這兩人 → 不投遞（雙重裁剪：projectStateFor 亦過濾）。
+          if (!viewers || (viewers[0] !== playerId && viewers[1] !== playerId)) continue;
+        }
         io.to(socketId).emit('message', msg);
       }
     },

@@ -21,15 +21,22 @@ export type RoleId =
   | 'vote_villager'
   | 'detective_villager'
   | 'substitute_villager'
-  | 'cupid';
+  | 'cupid'
+  // 第三階段新增
+  | 'jailer'
+  | 'ghost';
 
 export type Camp = 'wolf' | 'god' | 'villager' | 'third';
 export type CheckResult = 'wolf' | 'good'; // 預言家查驗只區分「狼／非狼好人」
 export type WinCondition = 'slaughter_side' | 'slaughter_all';
 export type GuardWitchConflict = 'die' | 'live';
 
+/** v3：新增兩條伺服端實體隔離頻道。 */
+export type Channel = 'public_speech' | 'dead_chat' | 'system_log' | 'lobby_chat' | 'ghost_chat';
+
 export type Phase =
   | 'WAITING'
+  | 'NIGHT_JAIL' // v3：獄卒關押，置於所有夜相位之前
   | 'NIGHT_GUARD'
   | 'NIGHT_WOLF'
   | 'NIGHT_WITCH'
@@ -43,8 +50,6 @@ export type Phase =
   | 'HUNTER_SHOOT'
   | 'CHECK_WIN'
   | 'GAME_OVER';
-
-export type Channel = 'public_speech' | 'dead_chat' | 'system_log';
 
 /** 伺服端回給客戶端的錯誤碼（第 7 節）。 */
 export type ErrorCode =
@@ -74,7 +79,11 @@ export type ErrorCode =
   | 'NOT_YOUR_ROLE'
   | 'ALREADY_USED'
   | 'SILENCED'
-  | 'INVALID_LOVERS';
+  | 'INVALID_LOVERS'
+  // 第三階段
+  | 'LOBBY_CHAT_CLOSED'
+  | 'GHOST_CHAT_NOT_ALLOWED'
+  | 'JAILED';
 
 export interface RoleDef {
   id: RoleId;
@@ -94,7 +103,7 @@ export interface GameConfig {
   roles: RoleCount[];
   winCondition: WinCondition;
   sheriffEnabled: boolean; // Phase 1 強制 false
-  speechSeconds: number;
+  speechSeconds: number; // v3：0 = 不限秒數（1～3600 為有限秒）
   voteSeconds: number;
   nightSeconds: number;
   guardWitchConflict: GuardWitchConflict;
@@ -119,6 +128,8 @@ export interface ChatMessage {
   nickname: string | null;
   text: string;
   ts: number;
+  /** v3：ghost_chat 專用，僅這兩名 playerId 可見；其餘頻道為 undefined。 */
+  ghostViewers?: [string, string];
 }
 
 export interface NightActions {
@@ -136,6 +147,9 @@ export interface NightActions {
   crowTarget: string | null; // 烏鴉當夜詛咒對象 → 天亮後轉為本輪投票加票對象
   beautyCharmTarget: string | null; // 狼美人當夜魅惑對象（跨輪保留直到狼美人出局）
   detectiveResults: Record<string, { targetId: string; camp: CheckResult }>; // 偵探村民查驗（私有）
+  // ---- 第三階段：獄卒 ----
+  jailTarget: string | null; // 當夜被關押者（僅獄卒可見）
+  lastJailTarget: string | null; // 上一夜關押對象（不可連關）
 }
 
 /** 死亡原因（第二階段擴充）。 */
@@ -181,6 +195,15 @@ export interface RoomState {
   whiteWolfExploded: boolean;
   /** 主持人指定的替補村民 playerId（公開標記，等待大廳可設）。 */
   substituteId: string | null;
+  // ---- 第三階段狀態 ----
+  /** 本局公開的角色配置（具體角色名＋數量，不含誰拿到什麼）。START_GAME 產生。 */
+  publicRoleConfig: { roleId: RoleId; name: string; count: number }[];
+  /** 幽靈是否已用過本局唯一的對話機會。playerId → boolean。 */
+  ghostUsed: Record<string, boolean>;
+  /** 幽靈已建立的私聊：[幽靈 playerId, 被喚醒死者 playerId] | null。 */
+  ghostPair: [string, string] | null;
+  /** 幽靈私聊是否已啟用（供前端顯示輸入框）。 */
+  ghostChatOpen: boolean;
   votes: Record<string, string | null>; // playerId -> targetPlayerId（null 為棄票）
   pkCandidates: string[]; // 平票 PK 候選人
   messages: ChatMessage[]; // 全頻道訊息（含 channel 標記），由 projectStateFor 依視角裁剪
@@ -248,6 +271,17 @@ export interface PublicPrivateInfo {
   canDuel: boolean;
   /** 自己是長老且尚未禁言、目前處於可禁言階段。 */
   canSilence: boolean;
+  // ---- 第三階段私有資訊 ----
+  /** 獄卒：當夜關押對象；僅獄卒可見。 */
+  jailTarget: string | null;
+  /** 獄卒：上一夜關押對象（不可連關）；僅獄卒可見。 */
+  jailLastTarget: string | null;
+  /** 幽靈本人：是否還能發起本局唯一的私聊。 */
+  ghostAvailable: boolean;
+  /** 自己是否為「被喚醒的死者」或「幽靈本人」，可看／可送 ghost_chat。 */
+  ghostChatForMe: boolean;
+  /** 被喚醒的死者：幽靈的 playerId（僅該死者與幽靈可見）。 */
+  ghostPartnerId: string | null;
 }
 
 export interface PublicState {
@@ -288,6 +322,11 @@ export interface PublicState {
   substituteId: string | null;
   /** 本局是否有情侶（公開，但不透露是誰）。 */
   hasLovers: boolean;
+  // ---- 第三階段公開資訊（全體可見，不含誰拿到什麼）----
+  /** 本局具體角色配置：白狼王 ×1、偵探村民 ×1…（僅板子組成）。 */
+  publicRoleConfig: { roleId: RoleId; name: string; count: number }[];
+  /** 發言秒數是否為「不限時」（前端顯示用）。 */
+  speechUnlimited: boolean;
 }
 
 // ---------- Socket.IO 事件協定（第 8 節） ----------
@@ -302,6 +341,11 @@ export interface JoinPayload {
   nickname?: string;
   password?: string; // 僅在尚未取得 cookie 時使用；伺服端絕不回傳
 }
+
+/** v3：大廳聊天（WAITING）／幽靈私聊／幽靈發起。 */
+export interface ChatLobbyPayload { text: string; }
+export interface GhostChatPayload { text: string; }
+export interface GhostTalkPayload { targetId: string; }
 
 export interface SitPayload { seatIndex: number; }
 export interface ReadyPayload { ready: boolean; }
@@ -386,6 +430,10 @@ export interface ClientToServerEvents {
   white_wolf_explode: (p: WhiteWolfExplodePayload, ack?: (r: SkillAck) => void) => void;
   cupid_link: (p: CupidLinkPayload, ack?: (r: SkillAck) => void) => void;
   designate_substitute: (p: DesignateSubstitutePayload, ack?: (r: SkillAck) => void) => void;
+  // ---- 第三階段 ----
+  chat_lobby: (p: ChatLobbyPayload) => void;
+  ghost_talk: (p: GhostTalkPayload, ack?: (r: SkillAck) => void) => void;
+  ghost_reply: (p: GhostChatPayload) => void;
 }
 
 export interface LoginRequest { password: string; nickname: string; }

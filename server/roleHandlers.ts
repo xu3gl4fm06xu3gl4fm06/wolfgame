@@ -189,6 +189,31 @@ const substitute_villager: RoleHandler = (state, actorId) => {
   markSubmitted(state, actorId);
 };
 
+// ---------------------------------------------------------------------------
+// 第三階段 2 個角色（規則見 docs/phase3-rules.md 第 5、6 節）
+// ---------------------------------------------------------------------------
+
+/**
+ * 獄卒：NIGHT_JAIL 關押一名存活的其他玩家（可空），不可連續兩晚關同一人。
+ * 被關押者當夜技能被靜默忽略、免疫狼刀（由 game.ts / index.ts 讀 jailTarget 判定）。
+ * 關押對象僅獄卒本人可見（privateInfo.jailTarget 裁剪）。
+ */
+const jailer: RoleHandler = (state, actorId, targetId) => {
+  const na = state.nightActions;
+  const chosen = validLivingTarget(state, targetId, actorId);
+  if (chosen && chosen === na.lastJailTarget) {
+    // 不可連關：視為空關，不報錯（規則第 5 節設計取捨，避免無限關押停滯）。
+    na.jailTarget = null;
+    return;
+  }
+  na.jailTarget = chosen;
+};
+
+/** 幽靈：無夜間行動；一次性私聊由 index.ts 的 ghost_talk / game.ts 結算。 */
+const ghost: RoleHandler = (state, actorId) => {
+  markSubmitted(state, actorId);
+};
+
 export const ROLE_HANDLERS: Partial<Record<RoleId, RoleHandler>> = {
   // 第一階段
   guard,
@@ -211,6 +236,9 @@ export const ROLE_HANDLERS: Partial<Record<RoleId, RoleHandler>> = {
   elder,
   vote_villager,
   substitute_villager,
+  // 第三階段
+  jailer,
+  ghost,
 };
 
 /**
@@ -218,12 +246,16 @@ export const ROLE_HANDLERS: Partial<Record<RoleId, RoleHandler>> = {
  * 為相容 index.ts 的兩參數呼叫，state 為可選第三參數；cupid 的「僅第 1 夜」判定需要 state。
  * 一次性技能角色（cupid、detective_villager）用過後仍算行動者，完成與否交給
  * state.nightSubmitted（見 nightActors 註解），避免送出 cupid_link／查驗後 actors 變空而卡 30 秒。
- * NIGHT_GUARD：guard、crow、cupid；NIGHT_WOLF：所有 camp==='wolf'；
- * NIGHT_WITCH：witch；NIGHT_SEER：seer、detective_villager。
+ * NIGHT_JAIL：jailer（僅獄卒）；NIGHT_GUARD：guard、crow、cupid；
+ * NIGHT_WOLF：所有 camp==='wolf'；NIGHT_WITCH：witch；
+ * NIGHT_SEER：seer、detective_villager。
  */
 export function roleCanAct(phase: RoomState['phase'], role: RoleId | null, state?: RoomState): boolean {
   if (!role) return false;
   switch (phase) {
+    case 'NIGHT_JAIL':
+      // v3：獄卒專屬相位，無獄卒的局由 nightActors 空集合讓 engine 30ms 自動跳過。
+      return role === 'jailer';
     case 'NIGHT_GUARD':
       if (role === 'cupid') {
         // 丘比特僅第 1 夜算行動者。刻意不用 lovers/nightSubmitted 判定：
@@ -251,6 +283,9 @@ export function roleCanAct(phase: RoomState['phase'], role: RoleId | null, state
  * 完成與否交給 state.nightSubmitted[pid]（allActionsSubmitted 已用 every 判定）。
  * 若在此用 lovers/detectiveUsed 把他們排除，送出 cupid_link / 查驗後 actors 可能變空，
  * 導致 allActionsSubmitted 回 false、要等滿 nightSeconds 才逾時。
+ * v3 獄卒：被關押者（nightActions.jailTarget）**刻意不排除**，仍算行動者；
+ * entry 層會把他的 night_action 靜默忽略但照樣設 nightSubmitted=true，
+ * 讓 allActionsSubmitted 正確等到他提交。若在此排除，反而會讓 engine 誤判空相位提前跳過。
  * 這條路徑必須把所有活著、phase 相符的角色都算進來，絕不能漏。
  */
 export function nightActors(state: RoomState): string[] {

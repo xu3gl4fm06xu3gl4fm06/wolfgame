@@ -274,8 +274,14 @@ test('phase2 局 2：烏鴉詛咒、投票村民 2 票權、白痴被放逐翻�
     const idiotPid = idiotSt.state.self.playerId;
 
     // 第一夜 NIGHT_GUARD：烏鴉詛咒「白痴」。
-    const reachedGuard = await waitFor(() => crowSt.state?.phase === 'NIGHT_GUARD', 5000);
-    assert.equal(reachedGuard, true, '開局應進入 NIGHT_GUARD（烏鴉為該階段行動者）');
+    // v3 起開局首相位為 NIGHT_JAIL（無獄卒局 30ms 快轉），故以伺服端給的
+    // privateInfo.canActNight 判定烏鴉真正可行動的時機，不寫死單一相位。
+    const reachedCrowTurn = await waitFor(
+      () => crowSt.state?.privateInfo?.canActNight === true
+        && ['NIGHT_JAIL', 'NIGHT_GUARD'].includes(crowSt.state?.phase),
+      5000,
+    );
+    assert.equal(reachedCrowTurn, true, '烏鴉應輪到 NIGHT_GUARD 行動');
     crowSt.socket.emit('night_action', { targetId: idiotPid, ...meta(crowSt) });
 
     // 狼提交空刀（平安夜，避免死者干擾投票），其它夜晚階段靠 drive 快轉。
@@ -341,8 +347,15 @@ test('phase2 局 3：丘比特牌型可開局、情侶連結、一方出局另�
     const partnerPid = other.state.self.playerId;
 
     // 第一夜 NIGHT_GUARD：丘比特用新事件連結情侶（含自己，規則允許）。
-    const reachedGuard = await waitFor(() => cupidSt.state?.phase === 'NIGHT_GUARD', 5000);
-    assert.equal(reachedGuard, true, '開局應進 NIGHT_GUARD（丘比特為第 1 夜行動者）');
+    // v3 起開局首相位為 NIGHT_JAIL（無獄卒局 30ms 快轉）；cupid_link 伺服端僅接受
+    // phase==='NIGHT_GUARD' && round===1，故以 canActNight（丘比特在 NIGHT_GUARD 才為 true）
+    // 精準等到可發起時機，避免寫死相位被 30ms 快轉視窗影響。
+    const reachedCupidTurn = await waitFor(
+      () => cupidSt.state?.phase === 'NIGHT_GUARD'
+        && cupidSt.state?.privateInfo?.canActNight === true,
+      5000,
+    );
+    assert.equal(reachedCupidTurn, true, '丘比特應輪到第 1 夜 NIGHT_GUARD 行動');
     const ack = await emitAck(cupidSt, 'cupid_link', { firstId: cupidPid, secondId: partnerPid });
     assert.equal(ack?.ok, true, `cupid_link 應成功：${JSON.stringify(ack)}`);
 

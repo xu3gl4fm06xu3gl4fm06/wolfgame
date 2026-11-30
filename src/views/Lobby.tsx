@@ -1,9 +1,11 @@
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { typedSocket } from '../socket.js';
+import { MAX_MESSAGE } from '../../shared/constants.js';
 import type { GameConfig, PublicSeat, PublicState, SkillAck } from '../../shared/types.js';
 import SeatCard from '../components/SeatCard.js';
 import ConfigPanel from '../components/ConfigPanel.js';
 import { seatCount, totalOf } from '../helpers.js';
+import { formatClock } from '../labels.js';
 
 interface Props {
   state: PublicState;
@@ -32,6 +34,17 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
   // 主持人指定替補村民（僅 WAITING）。
   const [substitutePick, setSubstitutePick] = useState('');
   const [substituteError, setSubstituteError] = useState<string | null>(null);
+  // 大廳聊天室（僅 WAITING 產生／接受）。
+  const [lobbyText, setLobbyText] = useState('');
+  const lobbyMessages = state.messages.filter((m) => m.channel === 'lobby_chat');
+
+  const sendLobbyChat = (e: FormEvent) => {
+    e.preventDefault();
+    const text = lobbyText.trim();
+    if (!text || frozen) return;
+    typedSocket.emit('chat_lobby', { text });
+    setLobbyText('');
+  };
 
   const seatedPlayers = seats.filter((s) => s.playerId !== null);
 
@@ -208,16 +221,44 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
               <p className="start-hint">等待主持人配置並開局</p>
             )}
           </div>
+
+          {/* 大廳聊天室：WAITING 階段全體可見可發言，開局後不再接受新訊息 */}
+          <section className="panel lobby-chat-panel">
+            <header className="panel-head"><h2>大廳聊天</h2></header>
+            <div className="chat-box">
+              {lobbyMessages.length === 0 ? (
+                <p className="muted">尚無聊天訊息，等待大家進房。</p>
+              ) : (
+                lobbyMessages.map((m, i) => (
+                  <p className="chat-row" key={`${m.ts}-${i}`}>
+                    <span className="log-time">{formatClock(m.ts)}</span>
+                    <strong>{m.nickname ?? '玩家'}</strong>：{m.text}
+                  </p>
+                ))
+              )}
+            </div>
+            <form className="chat-form" onSubmit={sendLobbyChat}>
+              <input
+                className="text-input"
+                type="text"
+                value={lobbyText}
+                maxLength={MAX_MESSAGE}
+                placeholder={frozen ? '已開局，大廳聊天已關閉' : '輸入聊天訊息'}
+                onChange={(e) => setLobbyText(e.target.value)}
+                disabled={frozen}
+              />
+              <button type="submit" className="btn btn-small" disabled={frozen || lobbyText.trim().length === 0}>送出</button>
+            </form>
+          </section>
         </section>
 
-        {iAmHost && (
-          <ConfigPanel
-            configDraft={state.configDraft}
-            seatedCount={seated}
-            frozen={frozen}
-            onChange={changeConfig}
-          />
-        )}
+        <ConfigPanel
+          configDraft={state.configDraft}
+          seatedCount={seated}
+          frozen={frozen}
+          onChange={changeConfig}
+          readOnly={!iAmHost}
+        />
       </div>
     </div>
   );

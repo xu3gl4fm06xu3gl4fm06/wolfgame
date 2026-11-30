@@ -1,17 +1,10 @@
 import { useMemo, useState } from 'react';
 import { ROLE_DEFS, PRESET_QUICK_4, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG } from '../../shared/constants.js';
-import type { GameConfig, RoleCount, RoleId } from '../../shared/types.js';
+import type { GameConfig, RoleCount } from '../../shared/types.js';
 import { CAMP_LABELS } from '../labels.js';
 import { cls, countOf, setRoleCount, totalOf, withRoles, wolfGoodRatio } from '../helpers.js';
 
 const STORAGE_KEY = 'wolfgame.customPresets.v1';
-
-// 第二階段已解鎖的 13 個角色（僅供角色庫標註，權限仍以 ROLE_DEFS.implemented 為準）。
-const PHASE2_ROLE_IDS = new Set<RoleId>([
-  'idiot', 'knight', 'bear', 'elder', 'crow',
-  'white_wolf_king', 'wolf_beauty', 'wolf_king', 'hidden_wolf',
-  'vote_villager', 'detective_villager', 'substitute_villager', 'cupid',
-]);
 
 interface SavedPreset {
   name: string;
@@ -24,6 +17,8 @@ interface Props {
   seatedCount: number;
   frozen: boolean;
   onChange: (config: GameConfig) => void;
+  // 非主持人以唯讀模式查看本局角色配置（公開板子組成，不含誰拿到什麼）。
+  readOnly?: boolean;
 }
 
 function loadSaved(): SavedPreset[] {
@@ -52,28 +47,36 @@ function persist(items: SavedPreset[]): void {
   }
 }
 
-// 主持人專用角色配置面板：開局後（phase !== WAITING）凍結。
-export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange }: Props) {
+// 角色配置面板：主持人可編輯；非主持人唯讀。開局後（phase !== WAITING）凍結。
+export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange, readOnly = false }: Props) {
   const roles = configDraft.roles;
   const total = useMemo(() => totalOf(roles), [roles]);
   const diff = total - seatedCount;
   const ratio = useMemo(() => wolfGoodRatio(roles), [roles]);
   const [saved, setSaved] = useState<SavedPreset[]>(() => loadSaved());
+  const disabled = frozen || readOnly;
 
   const emit = (next: RoleCount[]) => onChange(withRoles(next, configDraft));
 
   const adjust = (id: RoleCount['roleId'], delta: number) => {
-    if (frozen) return;
+    if (disabled) return;
     emit(setRoleCount(roles, id, countOf(roles, id) + delta));
   };
 
   const applyPreset = (preset: RoleCount[]) => {
-    if (frozen) return;
+    if (disabled) return;
     emit(preset.map((r) => ({ roleId: r.roleId, count: r.count })));
   };
 
+  const changeSpeechSeconds = (raw: string) => {
+    if (disabled) return;
+    const n = Number(raw);
+    const v = Number.isFinite(n) ? Math.min(3600, Math.max(0, Math.trunc(n))) : 0;
+    onChange({ ...configDraft, speechSeconds: v });
+  };
+
   const savePreset = () => {
-    if (frozen) return;
+    if (disabled) return;
     const next: SavedPreset = {
       name: `自訂 ${total} 人`,
       roles: roles.map((r) => ({ roleId: r.roleId, count: r.count })),
@@ -95,24 +98,40 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
   return (
     <section className={cls('config-panel', 'panel', frozen && 'config-frozen')}>
       <header className="panel-head">
-        <h2>角色配置</h2>
+        <h2>本局角色配置</h2>
         {frozen && <span className="panel-sub">已開局・配置凍結</span>}
+        {readOnly && <span className="panel-sub">唯讀</span>}
       </header>
 
+      <div className="config-speech">
+        <label className="field-label" htmlFor="speech-seconds">發言秒數（0 = 不限時）</label>
+        <input
+          id="speech-seconds"
+          className="text-input speech-seconds-input"
+          type="number"
+          min={0}
+          max={3600}
+          value={configDraft.speechSeconds}
+          onChange={(e) => changeSpeechSeconds(e.target.value)}
+          disabled={disabled}
+        />
+        <p className="mini-desc">0 代表不限秒數，由發言者按「結束發言」立即換人。</p>
+      </div>
+
       <div className="config-presets">
-        <button type="button" className="btn btn-small" disabled={frozen} onClick={() => applyPreset(PRESET_QUICK_4)}>
+        <button type="button" className="btn btn-small" disabled={disabled} onClick={() => applyPreset(PRESET_QUICK_4)}>
           載入快速 4 人（1狼1預言家2民）
         </button>
-        <button type="button" className="btn btn-small" disabled={frozen} onClick={() => applyPreset(PRESET_STANDARD_9)}>
+        <button type="button" className="btn btn-small" disabled={disabled} onClick={() => applyPreset(PRESET_STANDARD_9)}>
           載入標準 9 人（3狼3神3民）
         </button>
-        <button type="button" className="btn btn-small" disabled={frozen} onClick={() => applyPreset(PRESET_FUN_9)}>
+        <button type="button" className="btn btn-small" disabled={disabled} onClick={() => applyPreset(PRESET_FUN_9)}>
           載入歡樂 9 人（3狼4神2民・雙預言家）
         </button>
-        <button type="button" className="btn btn-small" disabled={frozen} onClick={() => emit(DEFAULT_CONFIG.roles)}>
+        <button type="button" className="btn btn-small" disabled={disabled} onClick={() => emit(DEFAULT_CONFIG.roles)}>
           還原預設
         </button>
-        <button type="button" className="btn btn-small btn-ghost" disabled={frozen} onClick={savePreset}>
+        <button type="button" className="btn btn-small btn-ghost" disabled={disabled} onClick={savePreset}>
           儲存為預設
         </button>
       </div>
@@ -122,7 +141,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           <span className="mini-label">我的預設</span>
           {saved.map((p) => (
             <span className="saved-chip" key={p.ts}>
-              <button type="button" className="link-btn" disabled={frozen} onClick={() => applyPreset(p.roles)}>
+              <button type="button" className="link-btn" disabled={disabled} onClick={() => applyPreset(p.roles)}>
                 {p.name}
               </button>
               <button type="button" className="link-btn link-danger" aria-label="刪除此預設" onClick={() => removeSaved(p.ts)}>
@@ -145,16 +164,12 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                   <div className="role-lib-head">
                     <span className="role-lib-name">{def.name}</span>
                     <span className={cls('camp-badge', `camp-${def.camp}`)}>{CAMP_LABELS[def.camp]}</span>
-                    {phase2 && <span className="phase2-tag">第二階段</span>}
-                    {!phase2 && PHASE2_ROLE_IDS.has(def.id) && (
-                      <span className="phase2-unlocked-tag">第二階段已解鎖</span>
-                    )}
                   </div>
                   <p className="role-lib-desc">{def.desc}</p>
                   <button
                     type="button"
                     className="btn btn-tiny"
-                    disabled={frozen || phase2 || added}
+                    disabled={disabled || phase2 || added}
                     onClick={() => emit(setRoleCount(roles, def.id, 1))}
                   >
                     {phase2 ? '尚未開放' : added ? '已加入' : '加入'}
@@ -172,27 +187,26 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
             {roles.map((r) => {
               const def = ROLE_DEFS.find((d) => d.id === r.roleId);
               const camp = def?.camp;
-              // 神職與第三方最多 2 張；狼系／平民系維持 10 張，不改壞既有。
               const max = camp === 'god' || camp === 'third' ? 2 : 10;
               return (
                 <li className="selected-item" key={r.roleId}>
                   <span className="selected-name">{def?.name ?? r.roleId}</span>
                   <div className="stepper">
-                    <button type="button" className="btn btn-tiny" disabled={frozen} onClick={() => adjust(r.roleId, -1)} aria-label="減少">
+                    <button type="button" className="btn btn-tiny" disabled={disabled} onClick={() => adjust(r.roleId, -1)} aria-label="減少">
                       −
                     </button>
                     <span className="stepper-value">{r.count}</span>
                     <button
                       type="button"
                       className="btn btn-tiny"
-                      disabled={frozen || r.count >= max}
+                      disabled={disabled || r.count >= max}
                       onClick={() => adjust(r.roleId, 1)}
                       aria-label="增加"
                     >
                       ＋
                     </button>
                   </div>
-                  <button type="button" className="btn btn-tiny btn-ghost" disabled={frozen} onClick={() => emit(setRoleCount(roles, r.roleId, 0))}>
+                  <button type="button" className="btn btn-tiny btn-ghost" disabled={disabled} onClick={() => emit(setRoleCount(roles, r.roleId, 0))}>
                     移除
                   </button>
                 </li>

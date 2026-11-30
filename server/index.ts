@@ -24,7 +24,7 @@ import {
   nicknameOf, pushMessage, canStartGame, cloneConfig, releaseSeat, assignHostIfNeeded,
 } from './state.js';
 import { createBroadcaster } from './broadcast.js';
-import { withGuard, assertSpeakAllowed, assertDeadChatAllowed } from './middleware.js';
+import { withGuard, assertSpeakAllowed, assertDeadChatAllowed, assertLobbyChatAllowed, assertGhostChatAllowed } from './middleware.js';
 import { GodEngine } from './engine.js';
 import { roleCanAct } from './roleHandlers.js';
 
@@ -589,6 +589,13 @@ io.on('connection', (socket) => {
 
   on('night_action', g('night_action', ({ playerId }, data) => {
     const state = getState();
+    // v3 獄卒：被關押者當夜所有夜間技能一律靜默忽略（不回錯誤、不執行 handler，
+    // 避免洩漏被關押狀態）。仍標記已提交並觸發 onActionComplete，讓夜晚流程不被卡住。
+    if (state.nightActions.jailTarget === playerId) {
+      state.nightSubmitted[playerId] = true;
+      engine.onActionComplete();
+      return;
+    }
     const role = findSeatByPlayerId(state, playerId)?.role;
     if (!role || !roleCanAct(state.phase, role)) {
       socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是你的夜間行動階段' }); return;
@@ -804,6 +811,81 @@ io.on('connection', (socket) => {
       engine.apply({ type: 'DESIGNATE_SUBSTITUTE', playerId: data.playerId });
     });
   });
+
+  // ---- v3：大廳聊天室（WAITING）----
+  // chat_lobby 協定無 ack，沿用既有 `on + g` 組合：on 提供 try/catch，
+  // g（withGuard）負責 validatePayload 白名單與 NO_SESSION 檢查。
+  on('chat_lobby', g('chat_lobby', ({ playerId }, data) => {
+    const state = getState();
+    const allowed = assertLobbyChatAllowed(state, playerId);
+    if (!allowed.ok) {
+      socket.emit('error', { code: allowed.code!, message: allowed.message! });
+      return;
+    }
+    const now = Date.now();
+    // 大廳聊天僅在 WAITING、遊戲發言僅在白天階段，兩者不會同時發生，
+    // 故共用同一個節流旗標不會互相干擾。
+    if (socket.data.lastSpeakAt && now - socket.data.lastSpeakAt < SPEECH_THROTTLE_MS) return;
+    socket.data.lastSpeakAt = now;
+    const msg: ChatMessage = {
+      channel: 'lobby_chat', senderId: playerId, nickname: nicknameOf(state, playerId),
+      text: data.text, ts: now,
+    };
+    pushMessage(state, msg);
+    broadcaster.broadcast();
+    broadcaster.broadcastMessage(msg);
+  }));
+
+  // ---- v3：幽靈私聊 ----
+  // ghost_talk 有 ack，故用 on + splitArgs + skillHandler（不走 g，因 g 拿不到 ack）；
+  // skillHandler 會自行跑 validatePayload 白名單，並統一回 SkillAck。
+  on('ghost_talk', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
+    skillHandler('ghost_talk', payload, ack, ({ state, playerId, data }) => {
+      const roleErr = selfSeatAlive(state, playerId, 'ghost');
+      if (roleErr) return roleErr;
+      // 規則 6：白天非結算階段才可發起
+      if (state.phase !== 'DAY_SPEECH' && state.phase !== 'LAST_WORDS' && state.phase !== 'DAY_VOTE') {
+        return { code: 'PHASE_NOT_ALLOWED', message: '僅白天階段可發起幽靈對話' };
+      }
+      if (state.ghostUsed[playerId]) return { code: 'ALREADY_USED', message: '幽靈對話每局僅能使用一次' };
+      if (state.ghostPair !== null) return { code: 'ALREADY_USED', message: '本局幽靈對話已建立' };
+      const targetId: string = data.targetId;
+      if (targetId === playerId) return { code: 'INVALID_TARGET', message: '不可指定自己' };
+      const target = findSeatByPlayerId(state, targetId);
+      if (!target || target.alive !== false) {
+        return { code: 'INVALID_TARGET', message: '請選擇一名已出局的玩家' };
+      }
+      return null;
+    }, ({ state, playerId, data }) => {
+      const targetId: string = data.targetId;
+      state.ghostUsed[playerId] = true;
+      const pair: [string, string] = [playerId, targetId];
+      state.ghostPair = pair;
+      state.ghostChatOpen = true;
+      // 刻意不 push 任何 system_log，避免洩漏幽靈與通靈對象。
+      broadcaster.broadcast();
+    });
+  });
+
+  // ghost_reply 協定無 ack，沿用 on + g（validatePayload + NO_SESSION）。
+  on('ghost_reply', g('ghost_reply', ({ playerId }, data) => {
+    const state = getState();
+    const allowed = assertGhostChatAllowed(state, playerId);
+    if (!allowed.ok) {
+      socket.emit('error', { code: allowed.code!, message: allowed.message! });
+      return;
+    }
+    const pair = state.ghostPair;
+    if (!pair) return; // helper 已擋，此為防禦性檢查
+    const msg: ChatMessage = {
+      channel: 'ghost_chat', senderId: playerId, nickname: nicknameOf(state, playerId),
+      text: data.text, ts: Date.now(), ghostViewers: pair,
+    };
+    pushMessage(state, msg);
+    broadcaster.broadcast();
+    broadcaster.broadcastMessage(msg);
+  }));
 
   on('heartbeat', () => {
     const state = getState();

@@ -1,11 +1,13 @@
 import type { Phase, Camp, Channel } from '../shared/types.js';
 
+// 夜晚相位標題一律中性，不點名角色（避免從標題推斷本局有哪些角色）。
 export const PHASE_LABELS: Record<Phase, string> = {
   WAITING: '等待大廳',
-  NIGHT_GUARD: '夜晚・守衛',
-  NIGHT_WOLF: '夜晚・狼人',
-  NIGHT_WITCH: '夜晚・女巫',
-  NIGHT_SEER: '夜晚・預言家',
+  NIGHT_JAIL: '夜晚・準備',
+  NIGHT_GUARD: '夜晚・第 1 步',
+  NIGHT_WOLF: '夜晚・第 2 步',
+  NIGHT_WITCH: '夜晚・第 3 步',
+  NIGHT_SEER: '夜晚・第 4 步',
   DAWN: '天亮',
   SHERIFF_ELECTION: '警長競選',
   DAY_SPEECH: '白天・輪麥發言',
@@ -28,9 +30,12 @@ export const CHANNEL_LABELS: Record<Channel, string> = {
   system_log: '上帝',
   public_speech: '發言',
   dead_chat: '死者頻道',
+  lobby_chat: '大廳聊天',
+  ghost_chat: '私聊',
 };
 
 export const NIGHT_PHASES: Phase[] = [
+  'NIGHT_JAIL',
   'NIGHT_GUARD',
   'NIGHT_WOLF',
   'NIGHT_WITCH',

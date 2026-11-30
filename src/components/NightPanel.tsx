@@ -13,6 +13,7 @@ interface Props {
 
 // 一個夜晚階段可能有多個角色可行動；權限完全由伺服端 privateInfo.canActNight 決定。
 const NIGHT_ROLES: Partial<Record<PublicState['phase'], RoleId[]>> = {
+  NIGHT_JAIL: ['jailer'],
   NIGHT_GUARD: ['guard', 'crow', 'cupid'],
   NIGHT_WOLF: ['werewolf', 'hidden_wolf', 'white_wolf_king', 'wolf_king', 'wolf_beauty'],
   NIGHT_WITCH: ['witch'],
@@ -67,7 +68,7 @@ export default function NightPanel({ state, onNightAction, onCupidLink }: Props)
       className={cls('btn', 'btn-target', selected === pid && 'btn-target-active')}
       disabled={!isMyAction || tokenLocked || extraDisabled}
       onClick={() => {
-        if (phase === 'NIGHT_WOLF' || phase === 'NIGHT_GUARD' || phase === 'NIGHT_SEER') {
+        if (phase === 'NIGHT_WOLF' || phase === 'NIGHT_GUARD' || phase === 'NIGHT_SEER' || phase === 'NIGHT_JAIL') {
           setSelected(pid);
         } else {
           pick(pid, 'poison');
@@ -112,6 +113,33 @@ export default function NightPanel({ state, onNightAction, onCupidLink }: Props)
       </header>
 
       {tokenLocked && <p className="hint-ok action-locked">本夜行動已送出，等待其他玩家或天亮。</p>}
+
+      {/* 獄卒（NIGHT_JAIL）：選今晚要關押的存活玩家，不可連續兩晚關同一人 */}
+      {phase === 'NIGHT_JAIL' && myRole === 'jailer' && (
+        <>
+          <p className="mini-desc">選擇今晚要關押的玩家；被關押者當夜無法使用技能，且免疫狼刀。</p>
+          <div className="target-grid">
+            {living.map((s) =>
+              targetButton(
+                s.playerId as string,
+                s.playerId === privateInfo.jailLastTarget,
+                s.playerId === privateInfo.jailLastTarget
+                  ? `${s.index} 號 ${nameOf(s.playerId)}（上夜已關）`
+                  : undefined,
+              ),
+            )}
+          </div>
+          <div className="night-actions">
+            <button type="button" className="btn btn-primary" disabled={confirmDisabled} onClick={() => pick(selected)}>
+              確認關押
+            </button>
+            <button type="button" className="btn btn-ghost" disabled={!isMyAction || tokenLocked} onClick={() => pick(null)}>
+              不關押
+            </button>
+          </div>
+          <p className="private-info">當夜關押對象：{privateInfo.jailTarget ? nameOf(privateInfo.jailTarget) : '尚未選擇'}</p>
+        </>
+      )}
 
       {/* 守衛 */}
       {phase === 'NIGHT_GUARD' && myRole === 'guard' && (

@@ -53,7 +53,16 @@ test('13 個第二階段角色皆 implemented:true，且都有 ROLE_HANDLERS', (
     assert.equal(d.implemented, true, `${d.name} 應已解鎖`);
     assert.ok(ROLE_HANDLERS[d.id], `${d.name} 應有 handler`);
   }
-  assert.equal(Object.keys(ROLE_HANDLERS).length, 19, '6 既有 + 13 新 = 19 個 handler');
+  // v3 第 5、6 節新增 jailer / ghost，故改為動態判斷「所有 implemented 角色都有 handler」，
+  // 並明確斷言 21 個（6 既有 + 13 第二階段 + 2 v3）。
+  assert.ok(ROLE_HANDLERS.jailer, '獄卒應有 handler');
+  assert.ok(ROLE_HANDLERS.ghost, '幽靈應有 handler');
+  const implemented = ROLE_DEFS.filter((d) => d.implemented);
+  assert.equal(implemented.length, 21, '6 + 13 + 2 = 21 個角色');
+  for (const d of implemented) {
+    assert.ok(ROLE_HANDLERS[d.id], `${d.name}（${d.id}）應有 handler`);
+  }
+  assert.equal(Object.keys(ROLE_HANDLERS).length, 21, '21 個角色皆須有 handler');
 });
 
 // ---------------------------------------------------------------------------
@@ -173,7 +182,8 @@ test('white_wolf_king：自爆帶走目標、狼未全滅時立即入夜、無�
   assert.equal(s.seats[2].alive, false);
   assert.equal(s.whiteWolfExploded, true);
   assert.equal(s.lastWordsQueue.length, 0, '自爆無遺言');
-  assert.equal(s.phase, 'NIGHT_GUARD', '立即入夜');
+  // v3 第 5 節：NIGHT_JAIL 置於所有夜相位之前，startNewRound 的第一夜相位為 NIGHT_JAIL。
+  assert.equal(s.phase, 'NIGHT_JAIL', '立即入夜（v3 起第一相位為 NIGHT_JAIL）');
   assert.equal(s.round, 2, '直接進下一輪');
 
   // 狼全滅情境：自爆後應直接 GAME_OVER（好人勝），這是正確行為。

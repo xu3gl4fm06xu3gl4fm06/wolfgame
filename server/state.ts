@@ -41,6 +41,9 @@ export function emptyNightActions(): NightActions {
     crowTarget: null,
     beautyCharmTarget: null,
     detectiveResults: {},
+    // 第三階段：獄卒關押（當夜目標 + 上一夜目標，不可連關）
+    jailTarget: null,
+    lastJailTarget: null,
   };
 }
 
@@ -79,6 +82,11 @@ export function createInitialState(): RoomState {
     detectiveUsed: {},
     whiteWolfExploded: false,
     substituteId: null,
+    // 第三階段：本局公開角色配置、幽靈私聊狀態。
+    publicRoleConfig: [],
+    ghostUsed: {},
+    ghostPair: null,
+    ghostChatOpen: false,
     votes: {},
     pkCandidates: [],
     messages: [],
@@ -155,6 +163,20 @@ export function roleOf(s: RoomState, pid: string): RoleId | null {
   return findSeatByPlayerId(s, pid)?.role ?? null;
 }
 
+/**
+ * 當夜被關押者（v3 獄卒）。供 game.ts 結算「免疫狼刀」、
+ * 以及 index.ts 的 night_action handler「被關押者夜間行動靜默忽略」使用。
+ * 空關押（null）時回傳 null。
+ */
+export function getJailedTarget(s: RoomState): string | null {
+  return s.nightActions.jailTarget;
+}
+
+/** 該玩家是否為當夜被關押者（v3 第 5 節）。 */
+export function isJailed(s: RoomState, playerId: string): boolean {
+  return s.nightActions.jailTarget !== null && s.nightActions.jailTarget === playerId;
+}
+
 // ---------------------------------------------------------------------------
 // 訊息／上帝台詞
 // ---------------------------------------------------------------------------
@@ -168,7 +190,8 @@ export function pushSystemLog(s: RoomState, text: string): void {
     text,
     ts,
   });
-  s.history.push({ ts, phase: s.phase, text });
+  // v3 規則 2.3：history 不再累積流程文字，恆為空陣列（欄位保留以向後相容）。
+  // 上帝日誌只放在 messages 的 system_log；前端依 state.phase 自行顯示階段標題。
 }
 
 export function pushMessage(s: RoomState, m: ChatMessage): void {
@@ -213,26 +236,18 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
     return { ok: false, reason: '警長競選尚未開放，請關閉後再開局' };
   }
 
-  // 陣營驗證：屠邊須狼／神／民各至少 1；屠城須至少 1 狼與 1 好人。
+  // 開局陣營規則（v3 第 8 節）：至少 1 狼、且不可全部都是狼。
+  // 不再強制一定要有村民／神職；third（丘比特）也算非狼好人。
   // 必須在「未準備」檢查之前，讓牌型錯誤明確回報，而不是被準備狀態掩蓋。
   let wolves = 0;
-  let gods = 0;
-  let villagers = 0;
-  let good = 0;
   for (const rc of cfg.roles) {
-    const camp = campOf(rc.roleId);
-    if (camp === 'wolf') wolves += rc.count;
-    else if (camp === 'god') { gods += rc.count; good += rc.count; }
-    else if (camp === 'villager') { villagers += rc.count; good += rc.count; }
-    // 第三方（丘比特）歸入好人陣營計勝負，但不替代屠邊所需的「神」或「民」。
-    else if (camp === 'third') good += rc.count;
+    if (campOf(rc.roleId) === 'wolf') wolves += rc.count;
   }
-  if (cfg.winCondition === 'slaughter_side') {
-    if (wolves < 1 || gods < 1 || villagers < 1) {
-      return { ok: false, reason: `屠邊牌型至少需 1 狼、1 神、1 民（目前 狼 ${wolves}／神 ${gods}／民 ${villagers}）` };
-    }
-  } else if (wolves < 1 || good < 1) {
-    return { ok: false, reason: `屠城牌型至少需 1 狼、1 好人（目前 狼 ${wolves}／好人 ${good}）` };
+  if (wolves < 1) {
+    return { ok: false, reason: '至少需要 1 名狼人角色' };
+  }
+  if (wolves >= total) {
+    return { ok: false, reason: '不可全部都是狼人，至少需要 1 名非狼角色' };
   }
 
   const notReady = players.filter((p) => !p.ready);
@@ -256,6 +271,9 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
 function canActNight(s: RoomState, role: RoleId | null, alive: boolean | null): boolean {
   if (role === null || alive !== true) return false;
   switch (s.phase) {
+    case 'NIGHT_JAIL':
+      // v3：獄卒專屬相位。
+      return role === 'jailer';
     case 'NIGHT_GUARD':
       if (role === 'cupid') return s.round === 1;
       return role === 'guard' || role === 'crow';
@@ -287,11 +305,21 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
   const isKnight = selfRole === 'knight';
   const isElder = selfRole === 'elder';
   const isWhiteWolfKing = selfRole === 'white_wolf_king';
+  const isJailer = selfRole === 'jailer';
+  const isGhost = selfRole === 'ghost';
   const detectiveAvailable = isDetective && !s.detectiveUsed[playerId];
   const knightAvailable = isKnight && !s.knightDuelUsed[playerId];
   const elderAvailable = isElder && !s.elderSilenceUsed[playerId];
   const isDaySpeech = s.phase === 'DAY_SPEECH';
   const canExplodePhase = s.phase === 'DAY_SPEECH' || s.phase === 'DAY_VOTE';
+  // 幽靈私聊：只有幽靈本人與被喚醒的死者看得到／可送。
+  // 以 ghostPair 成員判定，不依賴 ghostChatOpen 開關（會話建立後可持續到 GAME_OVER，
+  // 舊訊息不應因開關狀態被隱藏）；發送權限另由 middleware.assertGhostChatAllowed 把關。
+  const ghostPair = s.ghostPair;
+  const isGhostViewer = ghostPair !== null && (ghostPair[0] === playerId || ghostPair[1] === playerId);
+  const ghostPartnerId: string | null = ghostPair === null
+    ? null
+    : ghostPair[0] === playerId ? ghostPair[1] : ghostPair[1] === playerId ? ghostPair[0] : null;
 
   // seats：只輸出 PublicSeat，絕對不含 role。
   const seats: PublicSeat[] = s.seats.map((st) => ({
@@ -362,19 +390,43 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     canDuel: isKnight && knightAvailable && isDaySpeech,
     // 長老禁言：僅本人、未用過、且處於白天發言階段。
     canSilence: isElder && elderAvailable && isDaySpeech,
+    // 第三階段：獄卒當夜／上一夜關押對象（僅獄卒本人可見）。
+    jailTarget: isJailer ? s.nightActions.jailTarget : null,
+    jailLastTarget: isJailer ? s.nightActions.lastJailTarget : null,
+    // 幽靈本人：是否還能發起本局唯一的私聊。
+    ghostAvailable: isGhost && !s.ghostUsed[playerId],
+    // 幽靈本人或被喚醒的死者才可看／可送 ghost_chat。
+    ghostChatForMe: isGhostViewer,
+    // 對話對象 pid（幽靈↔死者互相可見）；其餘 null。
+    ghostPartnerId,
   };
 
   // revealedRoles：僅 GAME_OVER 非 null。
   const revealedRoles: Record<string, RoleId> | null =
     s.phase === 'GAME_OVER' ? (s.revealedRoles ?? {}) : null;
 
-  // dead_chat 僅 alive === false 的玩家可見；其餘兩個頻道全體可見。
-  const messages: ChatMessage[] = s.messages.filter(
-    (m) =>
-      m.channel === 'system_log' ||
-      m.channel === 'public_speech' ||
-      (m.channel === 'dead_chat' && selfAlive === false),
-  );
+  // 訊息視角裁剪（唯一防資訊洩漏防線）：
+  // - system_log / public_speech：全體可見（system_log 內容本身不含角色，由 game.ts 把關）。
+  // - dead_chat：僅已出局者（alive === false）。
+  // - lobby_chat：僅 WAITING 階段全體可見；開局後訊息由 game.ts 清空，這裡仍雙重把關。
+  // - ghost_chat：僅該訊息 ghostViewers 指定的兩名 playerId 可見，其餘一律看不到。
+  const messages: ChatMessage[] = s.messages.filter((m) => {
+    switch (m.channel) {
+      case 'system_log':
+      case 'public_speech':
+        return true;
+      case 'dead_chat':
+        return selfAlive === false;
+      case 'lobby_chat':
+        return s.phase === 'WAITING';
+      case 'ghost_chat':
+        return m.ghostViewers !== undefined
+          && isGhostViewer
+          && (m.ghostViewers[0] === playerId || m.ghostViewers[1] === playerId);
+      default:
+        return false;
+    }
+  });
 
   const livingIds = livingPlayers(s).map((st) => st.playerId as string);
   const voteTargets: string[] | null =
@@ -426,6 +478,9 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     crowCurseForVote: s.crowCurseForVote,
     substituteId: s.substituteId,
     hasLovers: s.lovers !== null,
+    // 第三階段公開資訊（全體可見，不含誰拿到什麼）。
+    publicRoleConfig: s.publicRoleConfig.map((r) => ({ ...r })),
+    speechUnlimited: (s.config?.speechSeconds ?? s.configDraft.speechSeconds) === 0,
   };
 }
 
@@ -433,7 +488,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
 // 狀態機輔助（由 Lead 於整合階段補齊，供 game.ts 使用）
 // ---------------------------------------------------------------------------
 
-/** 進入下一輪夜晚：清空當夜行動，保留不可連守紀錄、女巫用藥標記與狼美人魅惑目標。 */
+/** 進入下一輪夜晚：清空當夜行動，保留不可連守／不可連關紀錄、女巫用藥標記與狼美人魅惑目標。 */
 export function clearNightForNewRound(s: RoomState): void {
   const prev = s.nightActions;
   s.nightActions = {
@@ -451,6 +506,9 @@ export function clearNightForNewRound(s: RoomState): void {
     crowTarget: null,
     beautyCharmTarget: prev.beautyCharmTarget,
     detectiveResults: {},
+    // 第三階段：獄卒關押當夜清空，但上一夜目標跨輪保留（不可連續兩晚關同一人）。
+    jailTarget: null,
+    lastJailTarget: prev.jailTarget ?? prev.lastJailTarget,
   };
   s.nightSubmitted = {};
   // 注意：seerHistory 為跨輪累積，這裡不清（僅開新局／RESET_GAME 清空）。

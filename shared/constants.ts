@@ -37,7 +37,7 @@ export const IDLE_RESET_MS = envMs('IDLE_RESET_MS', 20 * 60 * 1000);
 /** WAITING 階段玩家斷線後保留座位供重新整理的時間。 */
 export const WAITING_SEAT_TTL_MS = envMs('WAITING_SEAT_TTL_MS', 2 * 60 * 1000);
 
-// 角色註冊表。第二階段 13 個角色已全數解鎖（規則見 docs/phase2-rules.md）。
+// 角色註冊表。全部角色已解鎖（第二階段規則見 docs/phase2-rules.md、第三階段見 docs/phase3-rules.md）。
 // 注意：nightOrder 僅為註冊展示用；實際夜間行動歸屬由 server/roleHandlers.ts 的 roleCanAct 判定。
 export const ROLE_DEFS: RoleDef[] = [
   { id: 'guard', name: '守衛', camp: 'god', nightOrder: 1, desc: '每晚守護一人，該玩家當夜免疫狼刀；不可連續兩晚守同一人。', implemented: true },
@@ -60,6 +60,9 @@ export const ROLE_DEFS: RoleDef[] = [
   { id: 'detective_villager', name: '偵探村民', camp: 'villager', nightOrder: null, desc: '每局一次查驗機會，可在夜晚查驗一名玩家陣營，結果僅自己可見。', implemented: true },
   { id: 'substitute_villager', name: '替補村民', camp: 'villager', nightOrder: null, desc: '平民陣營、無夜間行動；主持人可於等待大廳指定其為替補並公開標記。', implemented: true },
   { id: 'cupid', name: '丘比特', camp: 'third', nightOrder: 1, desc: '第一夜可連結兩人為情侶；一方死亡另一方殉情。歸入好人陣營計勝負。', implemented: true },
+  // ---- 第三階段（v3，規則見 docs/phase3-rules.md）----
+  { id: 'jailer', name: '獄卒', camp: 'god', nightOrder: 0, desc: '每晚可關押一名存活玩家；被關押者當夜無法使用技能且免疫狼刀，不可連續兩晚關同一人。', implemented: true },
+  { id: 'ghost', name: '幽靈', camp: 'god', nightOrder: null, desc: '每局一次可喚醒一名已出局玩家進行兩人私聊；只有幽靈與該死者看得到。', implemented: true },
 ];
 
 export const ROLE_BY_ID: Record<RoleId, RoleDef> = Object.fromEntries(
@@ -78,8 +81,8 @@ export const DEFAULT_CONFIG: GameConfig = {
     { roleId: 'villager', count: 2 },
   ],
   winCondition: 'slaughter_side',
-  sheriffEnabled: false, // Phase 1 強制 false
-  speechSeconds: 60,
+  sheriffEnabled: false, // 強制 false
+  speechSeconds: 0, // v3 預設不限時；主持人可改 1～3600
   voteSeconds: 45,
   nightSeconds: 30,
   guardWitchConflict: 'die',

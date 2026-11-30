@@ -134,18 +134,21 @@ function startedState(roles) {
   return s;
 }
 
-test('checkWin：屠邊（狼全滅好人勝／神全滅或民全滅狼勝）', () => {
+test('checkWin：狼全滅好人勝／非狼全滅狼勝（v3 第 8 節新規則）', () => {
   const s = startedState(['werewolf', 'seer', 'witch', 'hunter', 'villager', 'villager']);
   s.config.winCondition = 'slaughter_side';
   assert.equal(checkWin(s), null);
-  // 狼全滅
+  // 狼全滅 → 好人勝
   s.seats[0].alive = false;
   assert.equal(checkWin(s), 'good');
-  // 民全滅（狼仍在）
+  // v3 新規則：單一分類（民）全滅但仍有其他非狼存活 → 不判狼勝。
   const s2 = startedState(['werewolf', 'seer', 'witch', 'hunter', 'villager']);
   s2.config.winCondition = 'slaughter_side';
   s2.seats[4].alive = false;
-  assert.equal(checkWin(s2), 'wolf');
+  assert.equal(checkWin(s2), null, '只死 1 位村民、仍有神職存活時不應判狼勝');
+  // 所有非狼玩家皆出局 → 狼勝
+  for (let i = 1; i < 5; i += 1) s2.seats[i].alive = false;
+  assert.equal(checkWin(s2), 'wolf', '非狼全滅才判狼勝');
 });
 
 test('checkWin：屠城（好人全滅狼勝）', () => {
@@ -297,7 +300,8 @@ test('GAME_OVER 後 RESET_GAME 回到等待大廳，可重新開局', () => {
   for (const seat of s.seats) if (seat.playerId) seat.ready = true;
   assert.equal(canStartGame(s).ok, true);
   transition(s, { type: 'START_GAME' });
-  assert.equal(s.phase, 'NIGHT_GUARD');
+  // v3 第 5 節：開局第一夜相位為 NIGHT_JAIL（無獄卒局由 engine 30ms 快轉）。
+  assert.equal(s.phase, 'NIGHT_JAIL');
 });
 
 // ---------- 本次改版新增：session epoch / revokedSessions / 開局人數 / 陣營 / seerHistory / nightSubmitted ----------
@@ -354,7 +358,7 @@ test('MIN_PLAYERS=4：3 人不可開、4 人可開（快速 4 人板子）', () 
   assert.equal(r4.ok, true, `4 人快速板子應可開局：${r4.reason}`);
 });
 
-test('canStartGame 陣營驗證：0 狼／0 神／0 民皆被擋且理由明確', () => {
+test('canStartGame 陣營驗證（v3 第 8 節）：0 狼／全狼被擋；無村民／無神職可開局', () => {
   function stateWithRoles(roles) {
     const s = createInitialState();
     s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: roles.map((r) => ({ ...r })) });
@@ -365,24 +369,28 @@ test('canStartGame 陣營驗證：0 狼／0 神／0 民皆被擋且理由明確'
     }
     return s;
   }
-  const cases = [
-    { name: '0 狼', roles: [
-      { roleId: 'seer', count: 1 }, { roleId: 'witch', count: 1 },
-      { roleId: 'hunter', count: 1 }, { roleId: 'villager', count: 1 },
-    ] },
-    { name: '0 神', roles: [
-      { roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 3 },
-    ] },
-    { name: '0 民', roles: [
-      { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
-      { roleId: 'witch', count: 1 }, { roleId: 'hunter', count: 1 },
-    ] },
-  ];
-  for (const c of cases) {
-    const r = canStartGame(stateWithRoles(c.roles));
-    assert.equal(r.ok, false, `${c.name} 應被陣營驗證擋下`);
-    assert.ok(r.reason && /狼|神|民/.test(r.reason), `${c.name} 的理由應明確提到陣營：${r.reason}`);
-  }
+  // 0 狼：被擋，理由明確提到狼
+  const noWolf = canStartGame(stateWithRoles([
+    { roleId: 'seer', count: 1 }, { roleId: 'witch', count: 1 },
+    { roleId: 'hunter', count: 1 }, { roleId: 'villager', count: 1 },
+  ]));
+  assert.equal(noWolf.ok, false, '0 狼應被擋');
+  assert.ok(noWolf.reason && /狼/.test(noWolf.reason), `理由應提到狼：${noWolf.reason}`);
+  // 全狼：被擋
+  const allWolf = canStartGame(stateWithRoles([
+    { roleId: 'werewolf', count: 2 }, { roleId: 'hidden_wolf', count: 1 },
+    { roleId: 'wolf_king', count: 1 },
+  ]));
+  assert.equal(allWolf.ok, false, '全狼牌型應被擋');
+  assert.ok(allWolf.reason && /狼/.test(allWolf.reason), `理由應提到狼：${allWolf.reason}`);
+  // 0 神（狼 + 3 民）與 0 民（狼 + 3 神）在新規則下都可開局
+  assert.equal(canStartGame(stateWithRoles([
+    { roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 3 },
+  ])).ok, true, '無神職但有非狼可開局');
+  assert.equal(canStartGame(stateWithRoles([
+    { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
+    { roleId: 'witch', count: 1 }, { roleId: 'hunter', count: 1 },
+  ])).ok, true, '無村民但有非狼可開局');
 });
 
 test('seerHistory：START_GAME 清空、兩次查驗逐晚累積、RESET_GAME 清空', () => {
@@ -600,7 +608,8 @@ test('P2-8 wolf_beauty：狼美人出局 → 被魅惑者殉情（alive=false）
 });
 
 // 9. white_wolf_king 白狼王：自爆帶走目標、立即入夜、無遺言、不開槍。
-test('P2-9 white_wolf_king：WHITE_WOLF_EXPLODE 自己與目標死、直接進下一輪 NIGHT_GUARD', () => {
+// v3 第 5 節：NIGHT_JAIL 置於所有夜相位之前，故「立即入夜／下一輪」的第一相位為 NIGHT_JAIL。
+test('P2-9 white_wolf_king：WHITE_WOLF_EXPLODE 自己與目標死、直接進下一輪 NIGHT_JAIL', () => {
   const s = phase2State([
     'white_wolf_king', 'werewolf', 'seer', 'villager', 'villager',
   ], 'DAY_SPEECH');
@@ -609,7 +618,8 @@ test('P2-9 white_wolf_king：WHITE_WOLF_EXPLODE 自己與目標死、直接進�
   assert.equal(s.whiteWolfExploded, true);
   assert.equal(s.seats[0].alive, false, '白狼王自爆死亡');
   assert.equal(s.seats[3].alive, false, '指定目標一併出局');
-  assert.equal(s.phase, 'NIGHT_GUARD', '立即入夜（不進遺言／開槍／勝負展示）');
+  // v3 第 5 節：NIGHT_JAIL 置於所有夜相位之前，startNewRound 的第一相位為 NIGHT_JAIL。
+  assert.equal(s.phase, 'NIGHT_JAIL', '立即入夜（不進遺言／開槍／勝負展示，v3 首相位為 NIGHT_JAIL）');
   assert.equal(s.round, 2, '應直接進入第 2 輪');
   assert.deepEqual(s.lastWordsQueue, [], '自爆無遺言');
   assert.equal(s.hunterPending, null, '自爆不開槍');
@@ -673,7 +683,7 @@ test('P2-13 cupid：CUPID_LINK 設 lovers、一方死亡另一方殉情、third 
   thirdAlive.seats[3].alive = false;
   assert.equal(checkWin(thirdAlive), null, 'third 應計入好人存活數，不得判狼勝');
 
-  // canStartGame：含丘比特（third）仍要求屠邊狼/神/民各 ≥1
+  // canStartGame：v3 新規則只要求「至少 1 狼、不可全狼」，third 也算非狼好人。
   function draft(roles) {
     const d = createInitialState();
     d.configDraft = cloneConfig({ ...DEFAULT_CONFIG, winCondition: 'slaughter_side', roles });
@@ -691,7 +701,10 @@ test('P2-13 cupid：CUPID_LINK 設 lovers、一方死亡另一方殉情、third 
   assert.equal(canStartGame(draft([
     { roleId: 'cupid', count: 1 }, { roleId: 'werewolf', count: 1 },
     { roleId: 'villager', count: 2 },
-  ])).ok, false, '缺神職（third 不替代神）仍應被擋');
+  ])).ok, true, 'v3 起不再強制神職，缺神仍可開局');
+  assert.equal(canStartGame(draft([
+    { roleId: 'werewolf', count: 4 },
+  ])).ok, false, '全狼仍應被擋');
 });
 
 // 14. 視角裁剪：四種私有資訊僅對應角色可見；seats 不含他人 role；revealedRoles 僅 GAME_OVER。
@@ -812,4 +825,63 @@ test('P2-16 nightActors：各夜晚階段角色集合正確，cupid 僅第 1 夜
   assert.equal(roleCanAct('NIGHT_WOLF', 'hidden_wolf'), true);
   assert.equal(roleCanAct('NIGHT_GUARD', 'hidden_wolf'), false);
   assert.equal(roleCanAct('NIGHT_GUARD', 'crow'), true);
+});
+
+// ---------- 第三階段（v3）補充：角色註冊 / 開局規則 / 0 秒 / 公開配置 ----------
+// 完整 P3 規則與資訊洩漏掃描另見 tests/phase3-rules.test.mjs、tests/phase3.test.mjs。
+
+test('P3-U1 v3 角色註冊：21 角色（含獄卒、幽靈）皆 implemented 且有 handler', () => {
+  assert.equal(ROLE_BY_ID.jailer?.name, '獄卒');
+  assert.equal(ROLE_BY_ID.ghost?.name, '幽靈');
+  assert.equal(ROLE_BY_ID.jailer?.implemented, true);
+  assert.equal(ROLE_BY_ID.ghost?.implemented, true);
+  assert.equal(typeof ROLE_HANDLERS.jailer, 'function');
+  assert.equal(typeof ROLE_HANDLERS.ghost, 'function');
+  assert.equal(IMPLEMENTED_ROLE_IDS.length, 21, '6 既有 + 13 第二階段 + 2 v3 = 21');
+});
+
+test('P3-U2 canStartGame（v3 第 8 節）：無村民可開局、全狼不可', () => {
+  function draft(roles) {
+    const d = createInitialState();
+    d.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles });
+    for (let i = 0; i < 4; i += 1) {
+      d.seats[i].playerId = `p${i + 1}`;
+      d.seats[i].nickname = `玩家${i + 1}`;
+      d.seats[i].ready = true;
+    }
+    return d;
+  }
+  // 1 狼 + 3 神（0 村民）可開局
+  assert.equal(canStartGame(draft([
+    { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
+    { roleId: 'jailer', count: 1 }, { roleId: 'ghost', count: 1 },
+  ])).ok, true, '不再強制村民／神職分類');
+  // 全狼不可
+  assert.equal(canStartGame(draft([
+    { roleId: 'werewolf', count: 2 }, { roleId: 'wolf_king', count: 1 },
+    { roleId: 'hidden_wolf', count: 1 },
+  ])).ok, false, '全狼牌型仍被擋');
+});
+
+test('P3-U3 checkWin（v3 第 8 節）：非狼全滅才判狼勝，單一分類死亡不判', () => {
+  const s = startedState(['werewolf', 'seer', 'jailer', 'ghost']);
+  s.config.winCondition = 'slaughter_side';
+  assert.equal(checkWin(s), null);
+  s.seats[1].alive = false;
+  assert.equal(checkWin(s), null, '只死 1 位神職不應判狼勝');
+  s.seats[2].alive = false; s.seats[3].alive = false;
+  assert.equal(checkWin(s), 'wolf', '所有非狼出局才判狼勝');
+});
+
+test('P3-U4 speechSeconds=0：validatePayload 接受、PublicState.speechUnlimited 為 true', () => {
+  const cfg = { ...structuredClone(DEFAULT_CONFIG), speechSeconds: 0 };
+  assert.equal(validatePayload('set_config', { config: cfg }).ok, true, 'isConfigOk 須接受 0');
+  assert.equal(validatePayload('set_config', { config: { ...cfg, speechSeconds: -1 } }).ok, false);
+  assert.equal(validatePayload('set_config', { config: { ...cfg, voteSeconds: 0 } }).ok, false, '其它秒數仍須 ≥1');
+  const s = startedState(['werewolf', 'seer', 'villager', 'villager']);
+  // .mjs 為純 JS，不可用 TS 的 non-null assertion（!）；startedState 已保證 config 非 null。
+  s.config.speechSeconds = 0;
+  assert.equal(projectStateFor(s, 'p1').speechUnlimited, true);
+  s.config.speechSeconds = 2;
+  assert.equal(projectStateFor(s, 'p1').speechUnlimited, false);
 });

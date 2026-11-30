@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket, typedSocket } from './socket.js';
+import { useMuted, setMuted, playSfx } from './audio.js';
 import type {
   ChatMessage,
   PublicState,
@@ -229,6 +230,7 @@ export default function App() {
     const onMessage = (m: ChatMessage) => {
       // 只當即時通知；聊天列表以 state_update.messages 為唯一真值來源，不 append。
       showToast(m);
+      playSfx('message');
     };
 
     const onPhaseChanged = () => {
@@ -311,9 +313,26 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [connected, state?.phase]);
 
+  const [muted] = useMuted();
+
   const renderToast = toast && (
     <div className="toast" role="status" onClick={() => setToast(null)}>
       [{toast.nickname ?? '上帝'}] {toast.text}
+    </div>
+  );
+
+  // 頂部固定列：全域靜音開關，大廳／遊戲皆可一鍵關閉，預設靜音。
+  const audioBar = (
+    <div className="global-audio-bar">
+      <span className="global-audio-label">音效</span>
+      <button
+        type="button"
+        className={muted ? 'btn btn-small btn-ghost' : 'btn btn-small btn-primary'}
+        aria-pressed={!muted}
+        onClick={() => setMuted(!muted)}
+      >
+        {muted ? '🔇 已靜音（點擊開啟）' : '🔊 音效開啟（點擊靜音）'}
+      </button>
     </div>
   );
 
@@ -322,6 +341,7 @@ export default function App() {
     const busy = authPhase !== 'idle';
     return (
       <div className="app-root">
+        {audioBar}
         {busy ? (
           <div className="conn-banner">登入中…</div>
         ) : !connected ? (
@@ -341,6 +361,7 @@ export default function App() {
   if (!state) {
     return (
       <div className="app-root">
+        {audioBar}
         <div className="loading-view">載入遊戲狀態…</div>
         {errorMsg && <div className="conn-banner">{errorMsg}</div>}
       </div>
@@ -349,6 +370,7 @@ export default function App() {
 
   return (
     <div className="app-root">
+      {audioBar}
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
       {view === 'lobby' ? (
         <Lobby

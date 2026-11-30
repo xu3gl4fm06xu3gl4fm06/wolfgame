@@ -6,13 +6,19 @@ interface Props {
 }
 
 // 每秒刷新剩餘秒數；deadline 為伺服端給的絕對時間戳（ms）。
+// deadline === 0（發言秒數設為不限時）顯示「不限時」，不倒數。
 export default function Countdown({ deadline, suffix }: Props) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
+    if (deadline === 0) return;
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [deadline]);
+
+  if (deadline === 0) {
+    return <span className="countdown" aria-live="off">不限時{suffix ?? ''}</span>;
+  }
 
   const left = Math.max(0, Math.ceil((deadline - now) / 1000));
   return (

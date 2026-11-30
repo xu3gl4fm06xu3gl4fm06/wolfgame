@@ -26,7 +26,8 @@ html, body, #root { min-height: 100%; margin: 0; }
 body {
   background: var(--bg);
   color: var(--text);
-  font-size: 15px;
+  /* 全域字級放大：桌機與手機皆適用（clamp 響應式） */
+  font-size: clamp(16px, 0.6vw + 14px, 20px);
   line-height: 1.55;
   -webkit-text-size-adjust: 100%;
 }
@@ -34,9 +35,9 @@ body {
 .app-root { min-height: 100vh; display: flex; flex-direction: column; }
 
 h1, h2, h3 { margin: 0; font-weight: 600; }
-h1 { font-size: 1.4rem; }
-h2 { font-size: 1.05rem; }
-h3 { font-size: 0.9rem; }
+h1 { font-size: clamp(1.5rem, 1vw + 1.2rem, 1.9rem); }
+h2 { font-size: clamp(1.1rem, 0.5vw + 1rem, 1.3rem); }
+h3 { font-size: clamp(0.95rem, 0.3vw + 0.9rem, 1.1rem); }
 
 p { margin: 0.35rem 0; }
 ul { margin: 0; padding: 0; list-style: none; }
@@ -71,8 +72,9 @@ ul { margin: 0; padding: 0; list-style: none; }
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 8px 12px;
-  font-size: 0.9rem;
+  padding: 10px 14px;
+  font-size: clamp(0.95rem, 0.3vw + 0.88rem, 1.05rem);
+  font-family: inherit;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, opacity 0.15s;
 }
@@ -84,8 +86,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .btn-danger:hover:not(:disabled) { background: #b91c1c; border-color: var(--bad); }
 .btn-ghost { background: transparent; }
 .btn-block { width: 100%; }
-.btn-small { padding: 5px 10px; font-size: 0.82rem; }
-.btn-tiny { padding: 2px 8px; font-size: 0.8rem; }
+.btn-small { padding: 7px 12px; font-size: clamp(0.85rem, 0.2vw + 0.8rem, 0.95rem); }
+.btn-tiny { padding: 4px 10px; font-size: clamp(0.8rem, 0.2vw + 0.75rem, 0.9rem); }
 .link-btn {
   background: none; border: none; color: var(--accent); cursor: pointer;
   font-size: 0.82rem; padding: 0 2px;
@@ -99,8 +101,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 9px 10px;
-  font-size: 0.95rem;
+  padding: 10px 12px;
+  font-size: clamp(0.95rem, 0.3vw + 0.88rem, 1.05rem);
   font-family: inherit;
 }
 .text-input::placeholder { color: var(--muted); }
@@ -221,7 +223,6 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .camp-villager { background: #173a24; color: var(--villager); }
 .camp-third { background: #4a3a12; color: var(--third); }
 .phase2-tag { font-size: 0.7rem; color: var(--warn); }
-.phase2-unlocked-tag { font-size: 0.7rem; color: var(--good); }
 .role-lib-desc { font-size: 0.78rem; color: var(--muted); margin: 4px 0 6px; }
 .selected-list { display: flex; flex-direction: column; gap: 8px; }
 .selected-item {
@@ -249,7 +250,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .game-head-right { font-size: 0.9rem; color: var(--muted); }
 .countdown { color: var(--warn); font-variant-numeric: tabular-nums; font-weight: 600; }
 
-/* 第二階段公開標記列 */
+/* 公開標記列 */
 .public-flags {
   display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px;
 }
@@ -264,13 +265,28 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .substitute-box { flex-direction: column; align-items: stretch; }
 .substitute-select { max-width: 220px; }
 
+/* 版面集中：上方狀態列 + 中間兩欄 + 下方訊息列，避免上下來回捲 */
 .game-grid {
   display: grid;
-  grid-template-columns: 240px minmax(280px, 1fr) 300px;
+  grid-template-columns: minmax(220px, 260px) minmax(0, 1fr);
   gap: 12px;
   align-items: start;
 }
-.game-left, .game-right { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.game-left, .game-right { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.game-messages {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: stretch;
+}
+
+@media (min-width: 1024px) {
+  /* 桌機兩欄各欄不產生內部長捲動：面板內容自然伸展，訊息列固定合理高度 */
+  .game-left, .game-right { max-height: calc(100vh - 190px); overflow-y: auto; }
+  .game-messages { min-height: 220px; }
+  .announcement-body, .chat-box { max-height: 34vh; }
+}
 
 .player-list-panel, .self-role-panel, .dead-chat-panel { padding: 10px 12px; }
 .player-list { display: flex; flex-direction: column; gap: 4px; }
@@ -306,9 +322,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .dead-chat-form { display: flex; gap: 6px; margin-top: 8px; }
 .dead-chat-form .text-input { flex: 1; }
 
-/* 上帝日誌 */
-.god-log { display: flex; flex-direction: column; min-height: 320px; }
-.god-log-body { flex: 1; overflow-y: auto; max-height: 62vh; font-size: 0.85rem; }
+/* 訊息列共用樣式（上帝公告／發言紀錄） */
 .log-row {
   display: flex; gap: 6px; flex-wrap: wrap;
   padding: 3px 4px; border-bottom: 1px solid #212b38;
@@ -354,23 +368,51 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .reveal-name { flex: 1; }
 .reveal-role { color: var(--god); font-weight: 600; }
 
+/* ---------- v3：全域音效列／立繪／公告與發言分離／聊天 ---------- */
+.global-audio-bar {
+  position: sticky; top: 0; z-index: 50;
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  background: var(--panel); border-bottom: 1px solid var(--border);
+  padding: 6px 14px;
+}
+.global-audio-label { color: var(--muted); font-size: 0.9rem; }
+
+.role-avatar { flex: none; display: block; }
+.self-role-body { display: flex; align-items: center; gap: 12px; }
+.self-role-body .role-card { flex: 1; min-width: 0; }
+
+/* 上帝公告板（只放 system_log）與發言紀錄（只放玩家發言）分離兩面板 */
+.announcement-board, .chat-board { display: flex; flex-direction: column; min-height: 200px; }
+.announcement-body, .chat-box {
+  flex: 1; overflow-y: auto; max-height: 46vh; min-height: 120px;
+  font-size: 0.88rem; padding: 4px 2px;
+}
+.chat-row { margin: 2px 0; }
+.chat-form, .dead-chat-form { display: flex; gap: 6px; margin-top: 8px; }
+.chat-form .text-input, .dead-chat-form .text-input { flex: 1; }
+
+.lobby-chat-panel .chat-box { max-height: 200px; }
+.ghost-select { max-width: 220px; }
+.config-speech { margin-bottom: 10px; }
+.speech-seconds-input { max-width: 160px; }
+.public-role-config { border-color: var(--accent); color: var(--accent); }
+
 /* ---------- 手機／窄螢幕 ---------- */
 @media (max-width: 980px) {
-  .game-grid { grid-template-columns: 1fr 1fr; }
-  .game-left { grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; }
+  .game-grid { grid-template-columns: 1fr; }
+  .game-messages { grid-template-columns: 1fr; }
+  .game-left { grid-column: 1; flex-direction: row; flex-wrap: wrap; }
   .game-left > .panel { flex: 1 1 220px; }
-  .god-log { grid-column: 1 / -1; }
-  .game-right { grid-column: 1 / -1; }
+  .game-right { grid-column: 1; }
 }
 
 @media (max-width: 720px) {
-  body { font-size: 14px; }
   .lobby-main { grid-template-columns: 1fr; }
   .config-columns { grid-template-columns: 1fr; }
   .role-list { max-height: 300px; }
   .game-grid { grid-template-columns: 1fr; }
   .game-left { flex-direction: column; }
-  .god-log-body { max-height: 46vh; }
+  .announcement-body, .chat-box { max-height: 40vh; }
   .game-head { flex-wrap: wrap; }
   .seat-grid { grid-template-columns: repeat(2, 1fr); }
 }
