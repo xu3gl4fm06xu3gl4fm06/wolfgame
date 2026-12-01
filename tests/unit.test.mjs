@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import {
-  verifyPassword, checkRateLimit, clearRateLimit, resetRateLimitForTest,
+  verifyPassword, noteFailedLogin, clearFailedLogins, isBanned, resetBanForTest,
   signSession, verifySession, validatePayload, PASSWORD_HASH,
   bumpSessionEpoch, revokeSession, isSessionRevoked, clearRevokedSessions,
 } from '../dist/server/server/security.js';
@@ -33,14 +33,30 @@ test('verifyPassword：正確密碼（由環境變數注入）通過，錯誤密
   assert.doesNotThrow(() => verifyPassword('x'.repeat(1000)));
 });
 
-test('checkRateLimit：5 次後第 6 次拒絕，clearRateLimit 後恢復', () => {
-  resetRateLimitForTest();
+test('IP 封鎖：前 5 次錯誤不封，第 6 次永久封；成功登入清除失敗計數；不同 IP 互不影響', () => {
+  resetBanForTest();
   const ip = '203.0.113.77';
-  const results = [];
-  for (let i = 0; i < 6; i += 1) results.push(checkRateLimit(ip));
-  assert.deepEqual(results, [true, true, true, true, true, false]);
-  clearRateLimit(ip);
-  assert.equal(checkRateLimit(ip), true);
+  const other = '203.0.113.78';
+  assert.deepEqual(
+    Array.from({ length: 5 }, () => noteFailedLogin(ip)),
+    [false, false, false, false, false],
+  );
+  assert.equal(isBanned(ip), false);
+  assert.equal(noteFailedLogin(ip), true, '第 6 次錯誤才觸發封鎖');
+  assert.equal(isBanned(ip), true);
+  assert.equal(noteFailedLogin(ip), false, '已封鎖者不再重複記數');
+  assert.equal(isBanned(other), false, '別的 IP 不受影響');
+
+  // 成功登入會清除失敗計數，但不會解封已封鎖者。
+  clearFailedLogins(ip);
+  assert.equal(isBanned(ip), true);
+
+  resetBanForTest();
+  noteFailedLogin(other);
+  noteFailedLogin(other);
+  clearFailedLogins(other);
+  assert.equal(noteFailedLogin(other), false, '清除後從頭數，不應立刻封鎖');
+  assert.equal(isBanned(other), false);
 });
 
 test('JWT：sign → verify 取回資料，竄改簽章失敗，過期失敗', () => {

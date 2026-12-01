@@ -13,7 +13,7 @@
 - **執行環境**：Node.js ≥ 20（LTS；Oracle init.sh 裝 Node.js 22 LTS）。
 - **後端**：Express 4（HTTP `/api/login`、`/api/health`、`/api/logout`、dev-only `/api/test/reset`）、Socket.IO 4（即時事件）。
 - **前端**：React 19 + Vite 7 + TypeScript（ESM，`"type": "module"`）。登入採明確狀態機（`idle / loggingIn / joining`），解決過去「輸入一次後跳出連線中斷、必須填兩次」。
-- **安全**：SHA-256 密碼雜湊 + `timingSafeEqual`、以 `JWT_SECRET` 簽章的 session cookie（附 **session epoch**，關閉房間／閒置清空／重啟後舊 cookie 失效）、IP 速率限制（`MAX_ATTEMPTS=5`／15 分鐘）與連線數限制（**同 IP 10 條**、`MAX_TOTAL=20`）、伺服端視角裁剪（`projectStateFor`）。
+- **安全**：SHA-256 密碼雜湊 + `timingSafeEqual`、以 `JWT_SECRET` 簽章的 session cookie（附 **session epoch**，關閉房間／閒置清空／重啟後舊 cookie 失效）、IP 登入失敗永久封鎖（密碼錯誤**超過 5 次**，即第 6 次，直接靜默切斷該 IP 的所有 HTTP／Socket.IO 連線，不回狀態碼、不回訊息、不再服務；`MAX_ATTEMPTS=5`，無 15 分鐘視窗）與連線數限制（**同 IP 10 條**、`MAX_TOTAL=20`）、伺服端視角裁剪（`projectStateFor`）。
 - **共用契約**：`shared/types.ts`、`shared/constants.ts`；`CONTRACT.md` 為內部介面契約。本次改版常數：`MIN_PLAYERS=4`、`MAX_PER_IP=10`、`IDLE_RESET_MS`（20 分）、`WAITING_SEAT_TTL_MS`（2 分）、`PRESET_QUICK_4`。
 - **部署**：Oracle Cloud Always Free ARM + Cloudflare Tunnel（首選）／**Render Free Web Service（保底，目前實際上線）**。現行對外網址 `https://wolfgame-dqvd.onrender.com`。
 
@@ -212,13 +212,13 @@ TEST_PASSWORD='<正確密碼>' npm run acceptance # 逐項 PASS/FAIL/SKIP
 # 未設定 TEST_PASSWORD 時，正向項目會明確輸出 SKIP，而非假裝 PASS。
 ```
 
-**`npm test` 實際跑過的規則（不是 SKIP）：** `tests/unit.test.mjs` 以純函式狀態機驗證 `verifyPassword`（時序安全）、速率限制 5 次/15 分鐘與成功清除、JWT 簽驗與竄改、**session epoch（bump 後舊 token 失效）**、**revokedSessions（revoke/isRevoked/clear）**、`validatePayload` 長度邊界（20/500/64）、`projectStateFor` 六種視角與 `GAME_OVER` 身分公開／`dead_chat` 裁剪、屠邊與屠城勝負、同守同救 `die`/`live`、獵人被毒不可開槍／被刀可開槍、女巫雙藥、平票 PK、`clearNightForNewRound` 保留標記、`canStartGame`（含 **`MIN_PLAYERS=4`**：3 人不可開、4 人可開、**陣營驗證：0 狼／0 神／0 民皆被擋**）、**預言家查驗歷史跨晚累積與 `RESET_GAME` 清空**、**`allActionsSubmitted` 空查驗也算提交**、連線常數（`MAX_PER_IP=10`、`MIN_PLAYERS=4`、`PRESET_QUICK_4`＝1 狼 1 神 2 民共 4 張）；`tests/full-game.test.mjs` 以真實 socket 完成「登入→入座→準備→配置→開局→夜晚行動→輪麥→投票→出局→勝負」，驗證開局後 `state_update` 不含他人角色、狼人可見隊友／刀人而平民不可見、女巫同夜雙用回 `WITCH_DOUBLE_USE`、投票階段發言被拒、出局者 `public_speech` 被拒而 `dead_chat` 可用且存活者看不到、每階段逾時自動推進不卡局、勝負判定與 `GAME_OVER` 全員身分公開（`game_over.roles` 同份）。
+**`npm test` 實際跑過的規則（不是 SKIP）：** `tests/unit.test.mjs` 以純函式狀態機驗證 `verifyPassword`（時序安全）、速率限制 5 次（第 6 次密碼錯誤即永久封鎖該 IP）與成功清除、JWT 簽驗與竄改、**session epoch（bump 後舊 token 失效）**、**revokedSessions（revoke/isRevoked/clear）**、`validatePayload` 長度邊界（20/500/64）、`projectStateFor` 六種視角與 `GAME_OVER` 身分公開／`dead_chat` 裁剪、屠邊與屠城勝負、同守同救 `die`/`live`、獵人被毒不可開槍／被刀可開槍、女巫雙藥、平票 PK、`clearNightForNewRound` 保留標記、`canStartGame`（含 **`MIN_PLAYERS=4`**：3 人不可開、4 人可開、**陣營驗證：0 狼／0 神／0 民皆被擋**）、**預言家查驗歷史跨晚累積與 `RESET_GAME` 清空**、**`allActionsSubmitted` 空查驗也算提交**、連線常數（`MAX_PER_IP=10`、`MIN_PLAYERS=4`、`PRESET_QUICK_4`＝1 狼 1 神 2 民共 4 張）；`tests/full-game.test.mjs` 以真實 socket 完成「登入→入座→準備→配置→開局→夜晚行動→輪麥→投票→出局→勝負」，驗證開局後 `state_update` 不含他人角色、狼人可見隊友／刀人而平民不可見、女巫同夜雙用回 `WITCH_DOUBLE_USE`、投票階段發言被拒、出局者 `public_speech` 被拒而 `dead_chat` 可用且存活者看不到、每階段逾時自動推進不卡局、勝負判定與 `GAME_OVER` 全員身分公開（`game_over.roles` 同份）。
 
 **由 `scripts/acceptance.mjs` 自動驗證（輸出 PASS/FAIL/SKIP 與總計，任何 FAIL 時 `process.exitCode=1`）：**
 
 - 伺服器啟動且 `/api/health` 回 200 — 自動。
 - 錯誤密碼無法進入（`POST /api/login` 回 401）— 自動。
-- 同一 IP 連續錯誤 5 次後第 6 次回 429 — 自動。
+- 前 5 次密碼錯誤回 401 `BAD_PASSWORD`；同一 IP 第 6 次錯誤觸發永久封鎖，伺服器直接靜默切斷連線（無 429、無新訊息、不再服務該 IP） — 自動。
 - 正向登入（正確密碼由 `process.env.TEST_PASSWORD` 注入；未設定明確輸出 SKIP）— 自動／SKIP。
 - 登入成功後該 IP 失敗計數被清除 — 自動（依賴正向登入）。
 - 重新整理恢復（同一 cookie 新建連線 resume，`joined.resumed === true`）— 自動（依賴正向登入取得 cookie）。
@@ -501,6 +501,7 @@ npm run audit          # npm audit --omit=dev
 | `tests/ack-regression.test.mjs` | 畸形 socket 事件不得讓伺服端崩潰的回歸測試（13.6） |
 | `tests/phase3-rules.test.mjs` | 第三階段純函式規則／視角裁剪／資訊洩漏掃描測試 |
 | `tests/phase3.test.mjs` | 第三階段真實 socket 整合測試（發言多則／大廳聊天／幽靈私聊／獄卒局） |
+| `tests/ip-ban.test.mjs` | 密碼錯誤第 6 次後 IP 永久封鎖整合測試（HTTP／Socket.IO 皆靜默切斷） |
 | `docs/phase2-rules.md` | 第二階段 13 角色精確規則契約 |
 | `docs/phase3-rules.md` | 第三階段 18 項改版精確規則契約（唯一依據，含查證誠實標註） |
 | `/sdcard/Download/DSH-Go/狼人殺專案/wolfgame-p2_作品說明書.txt` | 給非工程師使用者的白話說明書（本版，手機儲存，不在 repo 內） |

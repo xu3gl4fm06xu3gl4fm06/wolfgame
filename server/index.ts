@@ -13,11 +13,11 @@ import {
   IDLE_RESET_MS, WAITING_SEAT_TTL_MS,
 } from '../shared/constants.js';
 import {
-  verifyPassword, checkRateLimit, clearRateLimit, getClientIpFromRequest,
+  verifyPassword, getClientIpFromRequest, getClientIpFromRaw,
   getClientIpFromSocket, signSession, verifySession, parseCookie,
-  createConnLimiter, validateLoginBody, resetRateLimitForTest,
+  createConnLimiter, validateLoginBody,
   bumpSessionEpoch, isSessionRevoked, revokeSession, clearRevokedSessions,
-  validatePayload,
+  validatePayload, isBanned, noteFailedLogin, clearFailedLogins, resetBanForTest,
 } from './security.js';
 import {
   getState, resetState, findSeatByPlayerId, findSeatByNickname, seatedPlayers,
@@ -51,25 +51,43 @@ if (IS_PROD && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16)) 
 }
 
 const app = express();
+
+// express 最前層：被封鎖 IP 直接摧毀底層 socket，不呼叫 next()、不回應。
+app.use((req, res, next) => {
+  if (isBanned(getClientIpFromRaw(req))) {
+    req.socket.destroy();
+    res.destroy();
+    return;
+  }
+  next();
+});
+
 app.use(express.json({ limit: '16kb' }));
 
 app.post('/api/login', (req, res) => {
   const ip = getClientIpFromRequest(req);
+  if (isBanned(ip)) {
+    req.socket.destroy();
+    res.destroy();
+    return;
+  }
   const body = validateLoginBody(req.body);
   if (!body.ok) {
     res.status(400).json({ code: 'INVALID_INPUT', message: body.reason ?? '輸入不合法' });
     return;
   }
-  if (!checkRateLimit(ip)) {
-    res.status(429).json({ code: 'RATE_LIMITED', message: '嘗試次數過多，請 15 分鐘後再試' });
-    return;
-  }
   if (!verifyPassword(body.value!.password)) {
-    // 密碼相關資訊絕不進 log 或回應
+    // 密碼相關資訊絕不進 log 或回應；錯誤記數，超過門檻即靜默封鎖。
+    if (noteFailedLogin(ip)) {
+      dropBannedSockets(ip);
+      req.socket.destroy();
+      res.destroy();
+      return;
+    }
     res.status(401).json({ code: 'BAD_PASSWORD', message: '密碼錯誤' });
     return;
   }
-  clearRateLimit(ip);
+  clearFailedLogins(ip);
   const sessionId = crypto.randomUUID();
   const token = signSession({ nickname: body.value!.nickname, sessionId });
   const cookie = [
@@ -111,7 +129,24 @@ if (IS_PROD) {
 const httpServer = http.createServer(app);
 const io = new Server<ClientToServerEvents, ServerToClientEvents, {}, SocketData>(httpServer, {
   cors: { origin: false }, // 同源，不開 CORS
+  // engine.io 層：被封鎖 IP 的 handshake／upgrade 直接摧毀底層連線，
+  // 「不呼叫 fn」→ 不回 403、不建立 Socket.IO client、不進 express。
+  allowRequest: (req, fn) => {
+    const ip = getClientIpFromRaw(req);
+    if (isBanned(ip)) {
+      req.socket?.destroy();
+      return;
+    }
+    fn(null, true);
+  },
 });
+
+/** 密碼錯誤剛觸發封鎖時，把該 IP 既有的所有連線一併切斷。 */
+function dropBannedSockets(ip: string): void {
+  for (const socket of io.of('/').sockets.values()) {
+    if (socket.data.ip === ip || socket.data.connIp === ip) socket.disconnect(true);
+  }
+}
 
 const socketIds = new Map<string, string>(); // playerId -> socketId
 const connLimiter = createConnLimiter(() => io.engine.clientsCount);
@@ -248,7 +283,7 @@ if (!IS_PROD) {
     clearAllTimers();
     clearRevokedSessions();
     resetState();
-    resetRateLimitForTest();
+    resetBanForTest();
     socketIds.clear();
     res.status(200).json({ ok: true });
   });
@@ -380,15 +415,20 @@ io.on('connection', (socket) => {
     }
     if (typeof payload?.password === 'string') {
       const limIp = getClientIpFromSocket(socket);
-      if (!checkRateLimit(limIp)) {
-        reject('RATE_LIMITED', '嘗試次數過多，請 15 分鐘後再試');
+      if (isBanned(limIp)) {
+        socket.disconnect(true);
         return;
       }
       if (!verifyPassword(payload.password)) {
+        // 密碼相關資訊絕不進 log 或回應；與 /api/login 共用同一組記數。
+        if (noteFailedLogin(limIp)) {
+          dropBannedSockets(limIp);
+          return;
+        }
         reject('BAD_PASSWORD', '密碼錯誤');
         return;
       }
-      clearRateLimit(limIp);
+      clearFailedLogins(limIp);
       const nickname = (payload.nickname ?? '玩家').slice(0, 20);
       const sessionId = crypto.randomUUID();
       accept(sessionId, nickname, false);

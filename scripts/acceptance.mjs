@@ -17,7 +17,7 @@
 //
 // 【介面依據（server-owner 定稿）】
 //   - POST /api/login {password,nickname}：成功 200 {ok:true} + Set-Cookie wolf_session；
-//     密碼錯 401 BAD_PASSWORD、速率限制 429 RATE_LIMITED。
+//     密碼錯 401 BAD_PASSWORD；第 6 次錯誤起該 IP 被靜默永久封鎖（連線直接切斷）。
 //   - socket 連線後「必須」客戶端 emit join；有 session → joined{resumed} + state_update，
 //     無 session → join_failed{NO_SESSION}。join{nickname,password} 可用正確密碼直接建 session。
 //   - development 無密碼 bypass、無 resetState HTTP 端點；驗收冪等靠每次 spawn 全新 process，
@@ -484,7 +484,8 @@ async function testWrongPassword() {
 }
 
 async function testRateLimit() {
-  // 同一 IP 連續錯誤 5 次後第 6 次回 429（MAX_ATTEMPTS=5）
+  // 密碼錯誤「超過 5 次」（第 6 次）即永久封鎖：前 5 次 401，第 6 次起
+  // 伺服器直接靜默切斷連線（status=0，不回狀態碼、不回訊息、不再服務）。
   const ip = fakeIp();
   const statuses = [];
   for (let i = 0; i < 6; i += 1) {
@@ -496,12 +497,21 @@ async function testRateLimit() {
     statuses.push(r.status);
   }
   const ok =
-    statuses.slice(0, 5).every((s) => s === 401) && statuses[5] === 429;
+    statuses.slice(0, 5).every((s) => s === 401) && statuses[5] === 0;
   check(
     ok,
-    '同一 IP 連續錯誤 5 次後第 6 次回 429',
+    '同一 IP 密碼錯誤第 6 次即靜默永久封鎖（連線直接切斷，無 429／無訊息）',
     `statuses=[${statuses.join(',')}]`,
-    `預期 [401,401,401,401,401,429]，實際 [${statuses.join(',')}]（伺服端是否優先讀 CF-Connecting-IP？）`,
+    `預期 [401,401,401,401,401,0]，實際 [${statuses.join(',')}]（伺服端是否優先讀 CF-Connecting-IP？）`,
+  );
+  // 封鎖後連 /api/health 都不再服務；另一個 IP 完全不受影響。
+  const banned = await httpJson('/api/health', { ip });
+  const fresh = await httpJson('/api/health', { ip: fakeIp() });
+  check(
+    banned.status === 0 && fresh.status === 200,
+    '封鎖後 /api/health 不再服務該 IP，其他 IP 仍正常',
+    `banned=${banned.status}, fresh=${fresh.status}`,
+    `預期 banned=0、fresh=200，實際 banned=${banned.status}、fresh=${fresh.status}`,
   );
 }
 
@@ -539,7 +549,7 @@ async function testClearRateLimit(loginInfo) {
     return;
   }
   const { cookie, ip } = loginInfo;
-  // 成功後「再錯一次」不應立刻 429（應為 401，代表計數已清除）
+  // 成功後「再錯一次」仍應是 401（代表失敗計數已清除，不會因先前錯誤被封鎖）
   const r = await httpJson('/api/login', {
     method: 'POST',
     body: { password: WRONG_PASSWORD, nickname: fakeNick('C') },
@@ -547,9 +557,9 @@ async function testClearRateLimit(loginInfo) {
   });
   check(
     r.status === 401,
-    '登入成功後該 IP 失敗計數被清除（成功後再錯一次不應立刻 429）',
+    '登入成功後該 IP 失敗計數被清除（成功後再錯一次仍回 401）',
     `status=${r.status}`,
-    `預期 401，實際 ${r.status}；若為 429 代表 clearRateLimit 未生效`,
+    `預期 401，實際 ${r.status}；若為 0 代表該 IP 已被誤封`,
   );
   // 避免此 IP 後續測試被鎖：不再使用同一 IP（每次 httpJson 預設新 IP）
   void cookie;

@@ -114,7 +114,7 @@ export default function App() {
             body = null;
           }
           const message = body?.message
-            ?? (res.status === 401 ? '密碼錯誤' : res.status === 429 ? '嘗試次數過多，請 15 分鐘後再試' : '登入失敗，請稍後再試');
+            ?? (res.status === 401 ? '密碼錯誤' : '登入失敗，請稍後再試');
           setAuth('idle');
           return { ok: false, message };
         }

@@ -5,8 +5,8 @@ export const MAX_SEATS = 10;
 export const MIN_PLAYERS = 4;
 export const MAX_PLAYERS = 10;
 
+// 密碼錯誤「超過」此數（第 MAX_ATTEMPTS+1 次）即永久封鎖該 IP，無 15 分鐘視窗。
 export const MAX_ATTEMPTS = 5;
-export const WINDOW_MS = 15 * 60 * 1000;
 export const MAX_PER_IP = 10;
 export const MAX_TOTAL = 20;
 

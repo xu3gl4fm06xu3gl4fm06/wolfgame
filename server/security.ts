@@ -5,7 +5,6 @@ import type { Request } from 'express';
 import type { Socket } from 'socket.io';
 import {
   MAX_ATTEMPTS,
-  WINDOW_MS,
   MAX_PER_IP,
   MAX_TOTAL,
   MAX_NICKNAME,
@@ -55,29 +54,42 @@ export function verifyPassword(input: string): boolean {
   return crypto.timingSafeEqual(candidate, HASH_BYTES);
 }
 
-// ---------- 14.2 登入速率限制 ----------
+// ---------- 14.2 登入失敗永久封鎖（IP ban） ----------
+// 同一 IP 累計 MAX_ATTEMPTS 次密碼錯誤即永久列入黑名單（本 process 記憶體）。
+// 被封鎖的 IP：HTTP 請求在 express 最前層直接中止 TCP、Socket.IO handshake
+// 在 engine.io allowRequest 直接中止且「不呼叫 fn」（不回 403／不建立連線），
+// 既有連線由入口層一併關閉。全程不回狀態碼、不回 body、不新增任何提示訊息。
+// 無 15 分鐘視窗、無 429、無 RATE_LIMITED。成功登入只清除失敗計數。
 
-interface RateEntry { count: number; resetAt: number }
-const rateMap = new Map<string, RateEntry>();
+const failedLogins = new Map<string, number>();
+const bannedIps = new Set<string>();
 
-export function checkRateLimit(ip: string): boolean {
-  const now = Date.now();
-  const entry = rateMap.get(ip);
-  if (!entry || now >= entry.resetAt) {
-    rateMap.set(ip, { count: 1, resetAt: now + WINDOW_MS });
+export function isBanned(ip: string): boolean {
+  return bannedIps.has(ip);
+}
+
+/** 記錄一次密碼錯誤；錯誤次數「超過」MAX_ATTEMPTS（第 6 次）時封鎖，回傳是否剛觸發。 */
+export function noteFailedLogin(ip: string): boolean {
+  if (bannedIps.has(ip)) return false;
+  const count = (failedLogins.get(ip) ?? 0) + 1;
+  if (count > MAX_ATTEMPTS) {
+    failedLogins.delete(ip);
+    bannedIps.add(ip);
     return true;
   }
-  if (entry.count >= MAX_ATTEMPTS) return false;
-  entry.count += 1;
-  return true;
+  failedLogins.set(ip, count);
+  return false;
 }
 
-export function clearRateLimit(ip: string): void {
-  rateMap.delete(ip);
+/** 成功登入：清除該 IP 的失敗計數（不影響已封鎖者）。 */
+export function clearFailedLogins(ip: string): void {
+  failedLogins.delete(ip);
 }
 
-export function resetRateLimitForTest(): void {
-  rateMap.clear();
+/** 僅供開發／驗收重設；production 不暴露此端點。 */
+export function resetBanForTest(): void {
+  failedLogins.clear();
+  bannedIps.clear();
 }
 
 // ---------- 真實 IP（Cloudflare 代理後必須用 CF-Connecting-IP） ----------
@@ -88,23 +100,34 @@ function firstIp(value: string | string[] | undefined): string | null {
   return null;
 }
 
-export function getClientIpFromRequest(req: Request): string {
+// 三層入口（express / socket.io handshake / 原始 IncomingMessage）共用同一套 IP 判定，
+// 否則 CF-Connecting-IP 優先順序不一致會讓封鎖漏接。
+function ipFrom(headers: Record<string, string | string[] | undefined>, fallback?: string): string {
   return (
-    firstIp(req.headers['cf-connecting-ip'] as string | undefined) ??
-    firstIp(req.headers['x-forwarded-for'] as string | undefined) ??
-    req.socket?.remoteAddress ??
+    firstIp(headers['cf-connecting-ip']) ??
+    firstIp(headers['x-forwarded-for']) ??
+    fallback ??
     'unknown'
   );
 }
 
+export function getClientIpFromRequest(req: Request): string {
+  return ipFrom(req.headers as Record<string, string | string[] | undefined>, req.socket?.remoteAddress);
+}
+
 export function getClientIpFromSocket(socket: Socket): string {
-  const h = socket.handshake.headers;
-  return (
-    firstIp(h['cf-connecting-ip'] as string | undefined) ??
-    firstIp(h['x-forwarded-for'] as string | undefined) ??
-    socket.handshake.address ??
-    'unknown'
+  return ipFrom(
+    socket.handshake.headers as Record<string, string | string[] | undefined>,
+    socket.handshake.address,
   );
+}
+
+/** 原始 HTTP／upgrade 請求（express 之前的 TCP 層、engine.io allowRequest）用。 */
+export function getClientIpFromRaw(req: {
+  headers: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string };
+}): string {
+  return ipFrom(req.headers, req.socket?.remoteAddress);
 }
 
 // ---------- 14.2 JWT（Node 內建 crypto 自實作 HS256，不引入新依賴） ----------

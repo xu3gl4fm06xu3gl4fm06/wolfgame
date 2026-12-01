@@ -66,7 +66,6 @@ export type ErrorCode =
   | 'CONFIG_INVALID'
   | 'NOT_SEATED'
   | 'WITCH_DOUBLE_USE'
-  | 'RATE_LIMITED'
   | 'BAD_PASSWORD'
   | 'SERVER_FULL'
   | 'TOO_MANY_CONNECTIONS'
