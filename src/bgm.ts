@@ -1,62 +1,158 @@
-// V3 BGM：處理過的專案素材（裁掉最後 1 秒、尾部漸弱），登入進房後才播、循環。
-// 全域靜音開關與情境音效共用同一個開關；回到輸入密碼畫面立即停止。
-// 不引入新依賴，直接用瀏覽器 HTMLAudioElement。
+// V4 BGM：兩首專案素材，皆已由 ffmpeg 裁掉結尾並加上尾部漸弱（見 docs/phase4-rules.md 第 7 節）。
+//   - main        ：狼人殺BGM-2.mp3 → 裁掉最後 1 秒、尾端 3 秒漸弱；循環。
+//                   用於「輕量模式全程」與「派對模式開局後」。
+//   - partyLobby  ：狼人殺BGM.mp3   → 裁掉最後 9 秒、尾端 3 秒漸弱；循環。
+//                   只用於「派對模式的大廳（WAITING）」。
+// 登入進房後才播；回到輸入密碼畫面立即停止；與全域靜音共用同一個開關。
+// 不引入新依賴，直接用瀏覽器 HTMLAudioElement；切換曲目時做短交叉淡入淡出。
 import { subscribeMuted, getMuted } from './audio.js';
 
-const BGM_URL = '/audio/wolf-bgm.mp3';
-const BGM_VOLUME = 0.34;
+export type BgmScene = 'none' | 'main' | 'partyLobby';
 
-let el: HTMLAudioElement | null = null;
-let wantPlaying = false;
+interface TrackDef {
+  url: string;
+  volume: number;
+}
+
+const TRACKS: Record<'main' | 'partyLobby', TrackDef> = {
+  main: { url: '/audio/bgm-main.mp3', volume: 0.34 },
+  partyLobby: { url: '/audio/bgm-party-lobby.mp3', volume: 0.30 },
+};
+
+const FADE_OUT_MS = 420;
+const FADE_IN_MS = 700;
+const FADE_STEP_MS = 40;
+
+let scene: BgmScene = 'none';
+let current: HTMLAudioElement | null = null;
+let currentKey: 'main' | 'partyLobby' | null = null;
+let fadeTimer: ReturnType<typeof setInterval> | null = null;
 let unsub: (() => void) | null = null;
+let autoplayBlocked = false;
 
-function ensureEl(): HTMLAudioElement | null {
+function clearFade(): void {
+  if (fadeTimer !== null) {
+    clearInterval(fadeTimer);
+    fadeTimer = null;
+  }
+}
+
+function ensureEl(key: 'main' | 'partyLobby'): HTMLAudioElement | null {
   if (typeof window === 'undefined') return null;
-  if (el) return el;
+  if (current && currentKey === key) return current;
   try {
-    const a = new Audio(BGM_URL);
+    const a = new Audio(TRACKS[key].url);
     a.loop = true;
     a.preload = 'auto';
-    a.volume = BGM_VOLUME;
-    el = a;
+    a.volume = 0;
+    current = a;
+    currentKey = key;
   } catch {
     return null;
   }
-  return el;
+  return current;
 }
 
+function fade(from: number, to: number, ms: number, onDone?: () => void): void {
+  clearFade();
+  const a = current;
+  if (!a) { onDone?.(); return; }
+  const steps = Math.max(1, Math.round(ms / FADE_STEP_MS));
+  let i = 0;
+  fadeTimer = setInterval(() => {
+    i += 1;
+    const t = Math.min(1, i / steps);
+    a.volume = Math.max(0, Math.min(1, from + (to - from) * t));
+    if (t >= 1) {
+      clearFade();
+      onDone?.();
+    }
+  }, FADE_STEP_MS);
+}
+
+/** 靜音時停止播放；取消靜音且場景需要時恢復。 */
 function apply(): void {
-  const a = ensureEl();
+  if (typeof window === 'undefined') return;
+  const muted = getMuted();
+  if (scene === 'none' || muted) {
+    if (current && !current.paused) {
+      fade(current.volume, 0, FADE_OUT_MS, () => { current?.pause(); });
+    }
+    return;
+  }
+  const key = scene;
+  const a = ensureEl(key);
   if (!a) return;
-  const shouldPlay = wantPlaying && !getMuted();
-  if (shouldPlay) {
-    // 登入動作本身是使用者互動，autoplay 通常已被允許；被擋時靜默忽略。
-    if (a.paused) void a.play().catch(() => undefined);
-  } else {
-    a.pause();
+  const target = TRACKS[key].volume;
+  if (a.paused) {
+    a.volume = 0;
+    void a.play().then(() => {
+      autoplayBlocked = false;
+      fade(a.volume, target, FADE_IN_MS);
+    }).catch(() => {
+      // 瀏覽器 autoplay 限制：掛一次性使用者手勢監聽，第一次點擊／按鍵就自動重播。
+      autoplayBlocked = true;
+      bindUnlock();
+    });
+  } else if (Math.abs(a.volume - target) > 0.01) {
+    fade(a.volume, target, FADE_IN_MS);
   }
 }
 
-/** 訂閱全域靜音狀態（module 載入時一次）。 */
+let unlockBound = false;
+
+/** autoplay 被瀏覽器擋下時，等第一次使用者手勢再重試播放（只綁一次）。 */
+function bindUnlock(): void {
+  if (unlockBound || typeof window === 'undefined') return;
+  unlockBound = true;
+  const retry = () => {
+    unlockBound = false;
+    if (autoplayBlocked) apply();
+  };
+  window.addEventListener('pointerdown', retry, { once: true, passive: true });
+  window.addEventListener('keydown', retry, { once: true });
+}
+
 function bindMute(): void {
   if (unsub) return;
   unsub = subscribeMuted(() => apply());
 }
 
-/** 進入大廳／遊戲（已取得 session）後呼叫：開始循環播放主要 BGM。 */
-export function startBgm(): void {
+/** 切換 BGM 場景（已登入時由 App 依模式與相位呼叫）。 */
+export function setBgmScene(next: BgmScene): void {
   bindMute();
-  wantPlaying = true;
+  if (next === scene) {
+    // 同一場景：若曾因 autoplay 被擋，補一次播放嘗試（例如登入後第一次點擊）。
+    if (next !== 'none' && autoplayBlocked) apply();
+    return;
+  }
+  // 換曲：先把舊曲淡出並暫停，再開始新曲（避免兩首同時響）。
+  if (current && !current.paused && currentKey !== (next === 'none' ? null : next)) {
+    const old = current;
+    fade(old.volume, 0, FADE_OUT_MS, () => {
+      old.pause();
+      old.currentTime = 0;
+      scene = next;
+      apply();
+    });
+    scene = next;
+    return;
+  }
+  scene = next;
   apply();
 }
 
 /** 回到輸入密碼畫面（尚未登入／關房／被踢／離開）時呼叫：停止 BGM。 */
 export function stopBgm(): void {
-  wantPlaying = false;
-  apply();
+  setBgmScene('none');
 }
 
-/** 僅供測試／診斷：目前是否允許播放。 */
-export function bgmWantsPlaying(): boolean {
-  return wantPlaying;
+/** 僅供測試／診斷：目前場景。 */
+export function currentBgmScene(): BgmScene {
+  return scene;
+}
+
+/** 僅供測試／診斷：是否因瀏覽器限制而未能播放。 */
+export function bgmAutoplayBlocked(): boolean {
+  return autoplayBlocked;
 }

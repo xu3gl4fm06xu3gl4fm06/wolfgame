@@ -68,7 +68,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
     }
     if (state.currentSpeakerId !== prev.speaker && state.currentSpeakerId === self.playerId) playSfx('yourTurn');
     if (state.winner !== null && prev.winner === null) playSfx('win');
-    if (state.messages.length > prev.msgs) playSfx('message');
+    // 訊息音效由 App 的 message 事件統一播放，這裡不再重複播一次。
     sfxRef.current = { phase, speaker: state.currentSpeakerId, winner: state.winner, msgs: state.messages.length };
   }, [phase, state.currentSpeakerId, state.winner, state.messages.length, self.playerId]);
 
@@ -83,6 +83,8 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
     typedSocket.emit('speak', { text, ...meta });
     setSpeechText('');
   };
+
+  const forceAdvance = () => typedSocket.emit('force_advance');
 
   const endSpeech = () => {
     if (endSentToken === state.phaseToken) return;
@@ -205,6 +207,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
     <div className="game-wrap">
       <header className="game-head">
         <h1 className="game-phase">
+          {state.mode === 'small' ? '輕量模式・' : ''}
           {PHASE_LABELS[phase]}
           <span className="game-round">第 {state.round} 輪</span>
         </h1>
@@ -224,9 +227,23 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
         </div>
       )}
 
+      {state.mode === 'small' && (
+        <div className="small-mode-bar">
+          <span className="public-flag public-flag-small">
+            輕量模式：沒有夜晚，討論一輪後投票一次即定勝負；角色數量與狼數不公開
+          </span>
+          {state.smallTopic && <span className="public-flag">討論題目：{state.smallTopic}</span>}
+        </div>
+      )}
+
       {/* 本局公開資訊：具體角色配置（板子組成，不含誰拿到什麼）+ 中性公開標記 */}
-      {(state.publicRoleConfig.length > 0 || revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.hasLovers) && (
+      {(state.publicRoleConfig.length > 0 || revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.hasLovers || state.soulSwapCount > 0) && (
         <div className="public-flags">
+          {state.soulSwapCount > 0 && (
+            <span className="public-flag public-flag-soul">
+              ⚠ 靈魂互換已發動 ×{state.soulSwapCount}：角色已改變，請重新確認自己的能力
+            </span>
+          )}
           {state.publicRoleConfig.length > 0 && (
             <span className="public-flag public-role-config">
               本局角色：{state.publicRoleConfig.map((r) => `${r.name} ×${r.count}`).join('、')}
@@ -433,6 +450,14 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
           )}
 
           {/* 投票 */}
+          {self.isHost && SPEECH_PHASES.includes(phase) && (
+            <section className="panel force-panel">
+              <header className="panel-head"><h2>主持人工具</h2></header>
+              <p className="mini-desc">發言者逾時或斷線時，可強制換下一位（不影響投票結果）。</p>
+              <button type="button" className="btn btn-small" onClick={forceAdvance}>強制換人</button>
+            </section>
+          )}
+
           {VOTE_PHASES.includes(phase) && (
             <section className="panel vote-panel">
               <header className="panel-head">
@@ -442,6 +467,10 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
               <p className="mini-desc">
                 {phase === 'EXILE_PK' ? '僅能投給 PK 候選人，或棄票。' : '選擇要放逐的玩家，或棄票。'}
               </p>
+              {isDead || self.seatIndex === null ? (
+                <p className="waiting-hint">{isDead ? '你已出局，無法投票。' : '你沒有座位，無法投票。'}</p>
+              ) : (
+              <>
               <div className="vote-grid">
                 {voteTargets.map((pid) => {
                   const seat = state.seats.find((s) => s.playerId === pid);
@@ -458,6 +487,8 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
                   onClick={() => vote(null)}>棄票</button>
               </div>
               {votedToken === state.phaseToken && <p className="hint-ok">已送出投票，等待開票。</p>}
+              </>
+              )}
             </section>
           )}
 
@@ -505,7 +536,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
           {isGameOver && (
             <section className="panel over-panel">
               <header className="panel-head"><h2>遊戲結束</h2></header>
-              <p className={cls('winner-line', state.winner === 'wolf' ? 'winner-wolf' : 'winner-good')}>
+              <p className={cls('winner-line', state.winner === 'wolf' ? 'winner-wolf' : state.winner === 'draw' ? 'winner-draw' : 'winner-good')}>
                 {winnerLabel(state.winner)}
               </p>
               <h3 className="mini-title">全員身分</h3>

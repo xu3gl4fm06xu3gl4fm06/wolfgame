@@ -94,17 +94,22 @@ test('V3-6 配色為陰森低對比：不得使用鮮豔高飽和色', () => {
   assert.ok((r + g + b) / 3 < 40, `底色應為近黑，實際 ${hex}`);
 });
 
-// ---------- 第 23 項：BGM 素材存在且已裁尾 ----------
-test('V3-7 BGM 素材存在、為專案內檔案，且時長短於原始（已裁掉最後 1 秒）', () => {
-  const bgm = path.join(ROOT, 'public/audio/wolf-bgm.mp3');
-  assert.ok(existsSync(bgm), '應有處理過的 BGM 素材 public/audio/wolf-bgm.mp3');
-  assert.ok(statSync(bgm).size > 100000, 'BGM 檔案不應為空');
+// ---------- 第 23 項（V4 更新）：BGM 素材存在、已裁尾，且依模式分軌 ----------
+test('V3-7 BGM 素材存在、為專案內檔案，且已裁尾（V4：兩首分軌）', () => {
+  const main = path.join(ROOT, 'public/audio/bgm-main.mp3');
+  const lobby = path.join(ROOT, 'public/audio/bgm-party-lobby.mp3');
+  assert.ok(existsSync(main), '應有處理過的 BGM 素材 public/audio/bgm-main.mp3');
+  assert.ok(existsSync(lobby), '應有派對模式大廳 BGM public/audio/bgm-party-lobby.mp3');
+  assert.ok(statSync(main).size > 100000, 'BGM 檔案不應為空');
+  assert.ok(statSync(lobby).size > 100000, '大廳 BGM 檔案不應為空');
   const src = read('src/bgm.ts');
-  assert.ok(src.includes('/audio/wolf-bgm.mp3'), 'BGM 模組應指向該素材');
+  assert.ok(src.includes('/audio/bgm-main.mp3'), 'BGM 模組應指向第一首');
+  assert.ok(src.includes('/audio/bgm-party-lobby.mp3'), 'BGM 模組應指向第二首');
   assert.ok(src.includes('loop'), 'BGM 應循環播放');
-  // 進密碼畫面之前不得播放：只能由 startBgm 觸發，且 App 在 entry 時不呼叫
+  assert.ok(src.includes("'partyLobby'"), '應有派對大廳場景');
+  // 進密碼畫面之前不得播放：App 在未登入時呼叫 stopBgm、登入後依模式設定場景
   const app = read('src/App.tsx');
-  assert.ok(app.includes('startBgm'), 'App 應在進房後呼叫 startBgm');
+  assert.ok(app.includes('setBgmScene'), 'App 應在進房後依模式／相位設定 BGM 場景');
   assert.ok(app.includes('stopBgm'), 'App 應在回入口時呼叫 stopBgm');
 });
 
@@ -154,4 +159,56 @@ test('V3-11 夜晚有人出局後，遺言結束應回到白天發言（不可�
   );
   const types = read('shared/types.ts');
   assert.ok(types.includes('dayPhaseDoneThisRound'), 'RoomState 應有此欄位');
+});
+
+// ---------- 高階玩法：靈魂互換（主持人開關 + 一局一次 + 規則文件） ----------
+test('V3-12 靈魂互換：主持人可開關、預設關閉、一局只發動一次、機率 50% 起每次 +5%', () => {
+  const types = read('shared/types.ts');
+  assert.ok(/soulSwap:\s*boolean/.test(types), 'GameConfig 應有 soulSwap 開關');
+  assert.ok(/soulSwapCount:\s*number/.test(types), 'RoomState／PublicState 應有 soulSwapCount');
+
+  const constants = read('shared/constants.ts');
+  assert.ok(/soulSwap:\s*false/.test(constants), '預設必須關閉（主持人自行開啟）');
+  assert.ok(constants.includes('SOUL_SWAP_BASE_PCT = 50'), '第一次抽取應為 50%');
+  assert.ok(constants.includes('SOUL_SWAP_STEP_PCT = 5'), '每次應 +5%');
+  assert.ok(/Math\.min\(100,/.test(constants), '機率必須夾在 100% 以內');
+
+  const game = read('server/game.ts');
+  assert.ok(game.includes('state.soulSwapCount === 0'), '一局只會發動一次：抽中後不得再抽');
+  assert.ok(/state\.round >= 2/.test(game), '第一次抽取不得早於進入第 2 夜');
+  assert.ok(/soulSwapChancePct\(state\.round - 1\)/.test(game), '機率必須依「第幾次抽取」計算');
+
+  // 只換存活玩家：已出局者角色凍結
+  assert.ok(game.includes('livingPlayers(state)'), '互換對象應為存活玩家');
+
+  // 「跟人不跟角色」：這些欄位不得出現在搬移清單裡
+  const swapFn = game.slice(game.indexOf('export function applySoulSwap'));
+  const body = swapFn.slice(0, swapFn.indexOf('\nfunction shuffleCopy'));
+  for (const keep of ['state.lovers', 'state.idiotRevealed', 'state.beautyCharmTarget', 'state.silencedNextDay', 'state.ghostPair', 'state.substituteId']) {
+    assert.equal(body.includes(`${keep} = move(`), false, `${keep} 屬於「跟人」，不得搬移`);
+  }
+  for (const move of ['state.seerHistory', 'state.detectiveUsed', 'state.knightDuelUsed', 'state.elderSilenceUsed', 'state.ghostUsed']) {
+    assert.ok(body.includes(`${move} = move(`), `${move} 屬於「跟角色」，必須搬移`);
+  }
+});
+
+test('V3-13 靈魂互換前端：主持人大廳有開關、對局頁有公開提示、設定往返不丟欄位', () => {
+  const panel = read('src/components/ConfigPanel.tsx');
+  assert.ok(panel.includes('soulSwap'), 'ConfigPanel 應有主持人開關');
+  assert.ok(panel.includes('靈魂互換'), '開關文字應為「靈魂互換」');
+
+  const helpers = read('src/helpers.ts');
+  assert.ok(/soulSwap:\s*base\.soulSwap === true/.test(helpers), 'withRoles 必須保留 soulSwap，否則每次改角色都會被重設');
+
+  const gameView = read('src/views/Game.tsx');
+  assert.ok(gameView.includes('soulSwapCount'), '對局頁應顯示靈魂互換提示');
+
+  const security = read('server/security.ts');
+  assert.ok(security.includes('c.soulSwap'), 'set_config 白名單應接受 soulSwap（舊前端省略時視為關閉）');
+
+  const doc = read('docs/phase3-v3-rules.md');
+  assert.ok(doc.includes('靈魂互換'), '規則文件應有靈魂互換章節');
+  assert.ok(doc.includes('跟人不跟角色'), '規則文件應寫明「跟人不跟角色」裁決');
+  assert.ok(doc.includes('一局只會發動一次'), '規則文件應寫明一局只發動一次');
+  assert.ok(doc.includes('自訂玩法'), '規則文件應標明這是自訂玩法、非官方規則');
 });

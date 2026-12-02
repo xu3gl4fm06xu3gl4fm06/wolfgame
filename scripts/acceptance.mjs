@@ -28,8 +28,9 @@
 //     故連線一律 transports:['polling']，確保 Cookie 與 CF-Connecting-IP 真的送達。
 //   - 因無 session 什麼都做不了，「需要 session」的項目在無 TEST_PASSWORD 時一律 SKIP，
 //     避免把「全部被拒」誤判成 PASS（假陽性）。
-//   - 本次改版常數：最少開局人數 MIN_PLAYERS=4（4～10 人）、同一 IP 連線上限
-//     MAX_PER_IP=10（MAX_TOTAL=20）、PRESET_QUICK_4 快速 4 人板子（1 狼 1 神 2 民）。
+//   - V4 常數：派對模式最少 5 人（MIN_PLAYERS=5）、輕量模式 3～4 人
+//     （SMALL_MIN_PLAYERS=3／SMALL_MAX_PLAYERS=4）、同一 IP 連線上限
+//     MAX_PER_IP=10（MAX_TOTAL=20）、PRESET_QUICK_5 快速 5 人板子（1 狼 1 神 3 民）。
 //   - 本次改版新增入口／協定：POST /api/logout（清 wolf_session cookie）、
 //     close_room / leave_room / kick_player、room_closed / kicked、session epoch、
 //     IDLE_RESET_MS 閒置清空、WAITING_SEAT_TTL_MS 座位 TTL。

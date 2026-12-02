@@ -27,6 +27,10 @@ services:
         value: 10000
       - key: NODE_ENV
         value: production
+      # V4：只信任平台代理附加的 X-Forwarded-For 最右邊一跳，
+      # 避免客戶端自帶標頭繞過永久封鎖（可選 none／render／cloudflare）。
+      - key: TRUST_PROXY
+        value: render
       # sync: false = 不在 Blueprint 內提供值，請到 Render Dashboard
       # 以 Secret 方式手動填寫（openssl rand -hex 32 產生，至少 32 字元，不得提交）。
       # production 模式缺 JWT_SECRET 時伺服器會拒絕啟動。

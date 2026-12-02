@@ -90,10 +90,14 @@ sudo -u "${APP_USER}" npm run build
 
 echo "==> [8/8] 以 pm2 啟動並設定開機自啟（冪等）"
 # 已存在則 restart，不存在則 start；兩者都不會因重跑而失敗。
+# V4：Oracle 走 Cloudflare Tunnel，只信 Cloudflare 覆寫的 CF-Connecting-IP。
+# NODE_ENV=production 會強制 JWT_SECRET、cookie Secure、關閉 dev-only 端點。
 if sudo -u "${APP_USER}" pm2 describe "${PM2_NAME}" >/dev/null 2>&1; then
-  sudo -u "${APP_USER}" pm2 restart "${PM2_NAME}" --update-env
+  sudo -u "${APP_USER}" env NODE_ENV=production TRUST_PROXY=cloudflare \
+    pm2 restart "${PM2_NAME}" --update-env
 else
-  sudo -u "${APP_USER}" pm2 start dist/server/server/index.js --name "${PM2_NAME}"
+  sudo -u "${APP_USER}" env NODE_ENV=production TRUST_PROXY=cloudflare \
+    pm2 start dist/server/server/index.js --name "${PM2_NAME}"
 fi
 sudo -u "${APP_USER}" pm2 save
 

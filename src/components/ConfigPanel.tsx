@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ROLE_DEFS, PRESET_QUICK_4, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG } from '../../shared/constants.js';
+import { ROLE_DEFS, PRESET_QUICK_5, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG, MAX_SMALL_TOPIC } from '../../shared/constants.js';
 import type { GameConfig, RoleCount } from '../../shared/types.js';
 import { CAMP_LABELS } from '../labels.js';
 import { cls, countOf, setRoleCount, totalOf, withRoles, wolfGoodRatio } from '../helpers.js';
@@ -55,6 +55,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
   const ratio = useMemo(() => wolfGoodRatio(roles), [roles]);
   const [saved, setSaved] = useState<SavedPreset[]>(() => loadSaved());
   const disabled = frozen || readOnly;
+  const small = configDraft.mode === 'small';
 
   const emit = (next: RoleCount[]) => onChange(withRoles(next, configDraft));
 
@@ -103,6 +104,59 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
         {readOnly && <span className="panel-sub">唯讀</span>}
       </header>
 
+      <div className="config-mode">
+        <span className="field-label">遊戲模式</span>
+        <div className="mode-row">
+          <button
+            type="button"
+            className={cls('btn btn-small', !small && 'btn-primary')}
+            disabled={disabled}
+            onClick={() => onChange({ ...configDraft, mode: 'standard' })}
+          >
+            派對模式（5 人以上）
+          </button>
+          <button
+            type="button"
+            className={cls('btn btn-small', small && 'btn-primary')}
+            disabled={disabled}
+            onClick={() => onChange({ ...configDraft, mode: 'small' })}
+          >
+            輕量模式（3～4 人）
+          </button>
+        </div>
+        {small ? (
+          <p className="mini-desc">
+            輕量模式專為 3～4 人設計：<strong>沒有夜晚、沒有夜間行動</strong>，只有「村民」與「狼人」。
+            開局時由伺服端隨機決定狼數（3 人局 0 或 2 狼；4 人局 0、2 或 3 狼，<strong>不會剛好 1 狼</strong>），
+            狼數不公開，狼人之間也互不相認。討論一輪後只投票一次，投完直接判勝負。
+          </p>
+        ) : (
+          <p className="mini-desc">
+            派對模式保留完整夜間流程與全部角色，<strong>最少 5 人</strong>；真人不足 5 人時請用下方 AI 面板補位，
+            或改選輕量模式。
+          </p>
+        )}
+      </div>
+
+      {small && (
+        <div className="config-smalltopic">
+          <label className="field-label" htmlFor="small-topic">討論題目（選填，最多 {MAX_SMALL_TOPIC} 字）</label>
+          <input
+            id="small-topic"
+            className="text-input"
+            type="text"
+            maxLength={MAX_SMALL_TOPIC}
+            value={configDraft.smallTopic}
+            placeholder="例：今天最想吐槽的一件事"
+            onChange={(e) => onChange({ ...configDraft, smallTopic: e.target.value.slice(0, MAX_SMALL_TOPIC) })}
+            disabled={disabled}
+          />
+          <p className="mini-desc">
+            輕量模式沒有夜間資訊，發言需要一個共同題目；留空也可以，大家自由討論。
+          </p>
+        </div>
+      )}
+
       <div className="config-speech">
         <label className="field-label" htmlFor="speech-seconds">發言秒數（0 = 不限時）</label>
         <input
@@ -118,9 +172,35 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
         <p className="mini-desc">0 代表不限秒數，由發言者按「結束發言」立即換人。</p>
       </div>
 
+      {!small && (
+      <div className="config-soulswap">
+        <label className="toggle-row" htmlFor="soul-swap-toggle">
+          <input
+            id="soul-swap-toggle"
+            type="checkbox"
+            checked={configDraft.soulSwap === true}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...configDraft, soulSwap: e.target.checked })}
+          />
+          <span>高階玩法：靈魂互換</span>
+        </label>
+        <p className="mini-desc">
+          開啟後，第 1 天結束進入第 2 夜前開始抽取：第 1 次 50%、之後每晚 +5%（上限 100%）。
+          <strong>一局只會發動一次</strong>，抽中後當晚起不再抽取。
+          抽中時「所有存活玩家」的角色隨機重新分配，能力與陣營一起改變；已出局者不換。
+        </p>
+        <p className="mini-desc">
+          互換前由其他玩家能力造成的效果（情侶、魅惑、翻牌、禁言、幽靈私聊）跟著「人」留在原玩家身上；
+          角色自身資源與一次性技能（女巫藥水、預言家查驗紀錄、偵探／騎士／長老次數）跟著「角色」轉移。
+        </p>
+      </div>
+      )}
+
+      {!small && (
+      <>
       <div className="config-presets">
-        <button type="button" className="btn btn-small" disabled={disabled} onClick={() => applyPreset(PRESET_QUICK_4)}>
-          載入快速 4 人（1狼1預言家2民）
+        <button type="button" className="btn btn-small" disabled={disabled} onClick={() => applyPreset(PRESET_QUICK_5)}>
+          載入快速 5 人（1狼1預言家3民）
         </button>
         <button type="button" className="btn btn-small" disabled={disabled} onClick={() => applyPreset(PRESET_STANDARD_9)}>
           載入標準 9 人（3狼3神3民）
@@ -233,6 +313,8 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           </div>
         </div>
       </div>
+      </>
+      )}
     </section>
   );
 }

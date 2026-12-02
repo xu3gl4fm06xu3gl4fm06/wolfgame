@@ -15,7 +15,7 @@ import {
 import { transition, checkWin, dealRoles, allActionsSubmitted, checkCampOf } from '../dist/server/server/game.js';
 import { assertSpeakAllowed } from '../dist/server/server/middleware.js';
 import { ROLE_HANDLERS, nightActors, roleCanAct } from '../dist/server/server/roleHandlers.js';
-import { DEFAULT_CONFIG, MIN_PLAYERS, MAX_PER_IP, PRESET_QUICK_4, ROLE_BY_ID, campOf, IMPLEMENTED_ROLE_IDS } from '../dist/server/shared/constants.js';
+import { DEFAULT_CONFIG, MIN_PLAYERS, MAX_PER_IP, PRESET_QUICK_4, PRESET_QUICK_5, ROLE_BY_ID, campOf, IMPLEMENTED_ROLE_IDS } from '../dist/server/shared/constants.js';
 
 test('PASSWORD_HASH 為 64 字元十六進位，且不含任何明文', () => {
   assert.match(PASSWORD_HASH, /^[0-9a-f]{64}$/);
@@ -212,15 +212,25 @@ test('DAWN：獵人被毒不可開槍，被刀可開槍', () => {
   assert.equal(knifed.hunterPending, 'p3', '被刀的獵人可開槍');
 });
 
-test('女巫同夜不可雙用：第二次用藥被標記但不再新增毒殺對象', () => {
+test('女巫同夜不可雙用：同夜第二次用藥被忽略，不會兩瓶藥同時生效', () => {
   const s = startedState(['werewolf', 'witch', 'hunter', 'seer', 'villager']);
   s.phase = 'NIGHT_WITCH';
+  s.nightActions.wolfTarget = 'p5'; // 當夜有人被刀，解藥才有意義
+  transition(s, { type: 'NIGHT_ACTION', actorId: 'p2', role: 'witch', targetId: 'p5', action: 'save' });
+  assert.equal(s.nightActions.witchSaveUsed, true);
+  assert.equal(s.nightActions.witchSaveTarget, 'p5');
+  transition(s, { type: 'NIGHT_ACTION', actorId: 'p2', role: 'witch', targetId: 'p4', action: 'poison' });
+  // 同夜已提交過一次 → 第二次直接被狀態機忽略（入口層另回 WITCH_DOUBLE_USE）。
+  assert.equal(s.nightActions.witchPoisonUsed, false, '同夜不可再使用毒藥');
+  assert.deepEqual(s.nightActions.poisonedVictims, [], '不得新增毒殺對象');
+});
+
+test('女巫空刀夜使用解藥不消耗（修正：沒有人被刀時解藥應保留）', () => {
+  const s = startedState(['werewolf', 'witch', 'hunter', 'seer', 'villager']);
+  s.phase = 'NIGHT_WITCH';
+  s.nightActions.wolfTarget = null;
   transition(s, { type: 'NIGHT_ACTION', actorId: 'p2', role: 'witch', targetId: null, action: 'save' });
-  assert.equal(s.nightActions.witchSaveUsed, true);
-  transition(s, { type: 'NIGHT_ACTION', actorId: 'p2', role: 'witch', targetId: 'p5', action: 'poison' });
-  // handler 層：同夜已用解藥後毒藥仍會被標記，但伺服端 index.ts 會以 WITCH_DOUBLE_USE 拒絕；
-  // 此處驗證狀態機不會讓兩瓶藥同時生效於同一夜的死亡結算。
-  assert.equal(s.nightActions.witchSaveUsed, true);
+  assert.equal(s.nightActions.witchSaveUsed, false, '空刀夜不應消耗解藥');
 });
 
 test('平票進 EXILE_PK，PK 仍平票本輪不出人', () => {
@@ -347,38 +357,38 @@ test('revokedSessions：revoke / isSessionRevoked / clearRevokedSessions', () =>
   assert.equal(isSessionRevoked(sid), false, 'clear 後應全部恢復');
 });
 
-test('MIN_PLAYERS=4：3 人不可開、4 人可開（快速 4 人板子）', () => {
-  const quickDraft = () => cloneConfig({ ...DEFAULT_CONFIG, roles: PRESET_QUICK_4.map((r) => ({ ...r })) });
-
-  const three = createInitialState();
-  three.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: [
-    { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 }, { roleId: 'villager', count: 1 },
-  ] });
-  for (let i = 0; i < 3; i += 1) {
-    three.seats[i].playerId = `p${i + 1}`;
-    three.seats[i].nickname = `玩家${i + 1}`;
-    three.seats[i].ready = true;
-  }
-  const r3 = canStartGame(three);
-  assert.equal(r3.ok, false, '3 人應被最少人數擋下');
-  assert.match(String(r3.reason), /4/, '理由應明確提到最少 4 人');
+test('MIN_PLAYERS=5（V4）：4 人不可開派對模式、5 人可開（快速 5 人板子）', () => {
+  const quickDraft = () => cloneConfig({ ...DEFAULT_CONFIG, roles: PRESET_QUICK_5.map((r) => ({ ...r })) });
 
   const four = createInitialState();
-  four.configDraft = quickDraft();
+  four.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: PRESET_QUICK_4.map((r) => ({ ...r })) });
   for (let i = 0; i < 4; i += 1) {
     four.seats[i].playerId = `p${i + 1}`;
     four.seats[i].nickname = `玩家${i + 1}`;
     four.seats[i].ready = true;
   }
   const r4 = canStartGame(four);
-  assert.equal(r4.ok, true, `4 人快速板子應可開局：${r4.reason}`);
+  assert.equal(r4.ok, false, 'V4 起派對模式 4 人應被最少人數擋下');
+  assert.match(String(r4.reason), /5/, '理由應明確提到最少 5 人');
+  assert.match(String(r4.reason), /輕量模式/, '理由應提示可改用輕量模式');
+
+  const five = createInitialState();
+  five.configDraft = quickDraft();
+  for (let i = 0; i < 5; i += 1) {
+    five.seats[i].playerId = `p${i + 1}`;
+    five.seats[i].nickname = `玩家${i + 1}`;
+    five.seats[i].ready = true;
+  }
+  const r5 = canStartGame(five);
+  assert.equal(r5.ok, true, `5 人快速板子應可開局：${r5.reason}`);
 });
 
 test('canStartGame 陣營驗證（v3 第 8 節）：0 狼／全狼被擋；無村民／無神職可開局', () => {
   function stateWithRoles(roles) {
     const s = createInitialState();
     s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: roles.map((r) => ({ ...r })) });
-    for (let i = 0; i < 4; i += 1) {
+    const n = roles.reduce((a, r) => a + r.count, 0);
+    for (let i = 0; i < n; i += 1) {
       s.seats[i].playerId = `p${i + 1}`;
       s.seats[i].nickname = `玩家${i + 1}`;
       s.seats[i].ready = true;
@@ -388,31 +398,32 @@ test('canStartGame 陣營驗證（v3 第 8 節）：0 狼／全狼被擋；無�
   // 0 狼：被擋，理由明確提到狼
   const noWolf = canStartGame(stateWithRoles([
     { roleId: 'seer', count: 1 }, { roleId: 'witch', count: 1 },
-    { roleId: 'hunter', count: 1 }, { roleId: 'villager', count: 1 },
+    { roleId: 'hunter', count: 1 }, { roleId: 'villager', count: 2 },
   ]));
   assert.equal(noWolf.ok, false, '0 狼應被擋');
   assert.ok(noWolf.reason && /狼/.test(noWolf.reason), `理由應提到狼：${noWolf.reason}`);
   // 全狼：被擋
   const allWolf = canStartGame(stateWithRoles([
     { roleId: 'werewolf', count: 2 }, { roleId: 'hidden_wolf', count: 1 },
-    { roleId: 'wolf_king', count: 1 },
+    { roleId: 'wolf_king', count: 1 }, { roleId: 'wolf_beauty', count: 1 },
   ]));
   assert.equal(allWolf.ok, false, '全狼牌型應被擋');
   assert.ok(allWolf.reason && /狼/.test(allWolf.reason), `理由應提到狼：${allWolf.reason}`);
   // 0 神（狼 + 3 民）與 0 民（狼 + 3 神）在新規則下都可開局
   assert.equal(canStartGame(stateWithRoles([
-    { roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 3 },
+    { roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 4 },
   ])).ok, true, '無神職但有非狼可開局');
   assert.equal(canStartGame(stateWithRoles([
     { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
     { roleId: 'witch', count: 1 }, { roleId: 'hunter', count: 1 },
+    { roleId: 'jailer', count: 1 },
   ])).ok, true, '無村民但有非狼可開局');
 });
 
 test('seerHistory：START_GAME 清空、兩次查驗逐晚累積、RESET_GAME 清空', () => {
   const s = createInitialState();
-  s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: PRESET_QUICK_4.map((r) => ({ ...r })) });
-  for (let i = 0; i < 4; i += 1) {
+  s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles: PRESET_QUICK_5.map((r) => ({ ...r })) });
+  for (let i = 0; i < 5; i += 1) {
     s.seats[i].playerId = `p${i + 1}`;
     s.seats[i].nickname = `玩家${i + 1}`;
     s.seats[i].ready = true;
@@ -425,13 +436,16 @@ test('seerHistory：START_GAME 清空、兩次查驗逐晚累積、RESET_GAME �
 
   // START_GAME 會洗牌發牌，故從實際發牌結果找出預言家，不寫死座位。
   const seerSeat = s.seats.find((seat) => seat.role === 'seer');
-  assert.ok(seerSeat?.playerId, '快速 4 人板子應含 1 位預言家');
+  assert.ok(seerSeat?.playerId, '快速 5 人板子應含 1 位預言家');
   const actorId = seerSeat.playerId;
   const target = s.seats.find((seat) => seat.playerId && seat.playerId !== actorId);
   assert.ok(target?.playerId, '應有可查驗的存活對象');
 
   s.phase = 'NIGHT_SEER';
   transition(s, { type: 'NIGHT_ACTION', role: 'seer', actorId, targetId: target.playerId });
+  // 模擬「下一夜」：夜晚暫存與已提交標記會在新一輪清空（seerHistory 才是跨輪累積）。
+  clearNightForNewRound(s);
+  s.phase = 'NIGHT_SEER';
   transition(s, { type: 'NIGHT_ACTION', role: 'seer', actorId, targetId: target.playerId });
   assert.equal(s.seerHistory[actorId]?.length, 2, '兩次查驗應逐晚累積成 2 筆');
   assert.equal(s.seerHistory[actorId][0].targetId, target.playerId);
@@ -453,17 +467,19 @@ test('allActionsSubmitted：NIGHT_SEER 以 nightSubmitted 判定，空查驗也�
   assert.equal(allActionsSubmitted(s), true, '標記 nightSubmitted 後即視為完成（按「不查驗」也算提交）');
 });
 
-test('連線限制常數：MAX_PER_IP=10、MIN_PLAYERS=4、PRESET_QUICK_4 為 1 狼 1 神 2 民', () => {
+test('連線限制常數：MAX_PER_IP=10、MIN_PLAYERS=5（V4）、PRESET_QUICK_5 為 1 狼 1 神 3 民', () => {
   assert.equal(MAX_PER_IP, 10);
-  assert.equal(MIN_PLAYERS, 4);
-  const total = PRESET_QUICK_4.reduce((n, r) => n + r.count, 0);
-  assert.equal(total, 4, '快速 4 人板子共 4 張牌');
-  const countOf = (ids) => PRESET_QUICK_4
+  assert.equal(MIN_PLAYERS, 5, 'V4：派對模式最少 5 人');
+  const total = PRESET_QUICK_5.reduce((n, r) => n + r.count, 0);
+  assert.equal(total, 5, '快速 5 人板子共 5 張牌');
+  const countOf = (ids) => PRESET_QUICK_5
     .filter((r) => ids.includes(r.roleId))
     .reduce((n, r) => n + r.count, 0);
   assert.equal(countOf(['werewolf']), 1, '應含 1 狼');
   assert.equal(countOf(['seer', 'witch', 'hunter', 'guard']), 1, '應含 1 神（預言家）');
-  assert.equal(countOf(['villager']), 2, '應含 2 民');
+  assert.equal(countOf(['villager']), 3, '應含 3 民');
+  // 舊的 4 人快速板子常數保留（供舊資料相容），但派對模式已不能只坐 4 人。
+  assert.equal(PRESET_QUICK_4.reduce((n, r) => n + r.count, 0), 4);
 });
 
 // ---------- 第二階段 13 角色：純函式單元測試（規則依據 docs/phase2-rules.md） ----------
@@ -703,7 +719,8 @@ test('P2-13 cupid：CUPID_LINK 設 lovers、一方死亡另一方殉情、third 
   function draft(roles) {
     const d = createInitialState();
     d.configDraft = cloneConfig({ ...DEFAULT_CONFIG, winCondition: 'slaughter_side', roles });
-    for (let i = 0; i < 4; i += 1) {
+    const n = roles.reduce((a, r) => a + r.count, 0);
+    for (let i = 0; i < n; i += 1) {
       d.seats[i].playerId = `p${i + 1}`;
       d.seats[i].nickname = `玩家${i + 1}`;
       d.seats[i].ready = true;
@@ -712,14 +729,14 @@ test('P2-13 cupid：CUPID_LINK 設 lovers、一方死亡另一方殉情、third 
   }
   assert.equal(canStartGame(draft([
     { roleId: 'cupid', count: 1 }, { roleId: 'werewolf', count: 1 },
-    { roleId: 'seer', count: 1 }, { roleId: 'villager', count: 1 },
-  ])).ok, true, '1 狼 1 神 1 民 1 第三方應可開局');
+    { roleId: 'seer', count: 1 }, { roleId: 'villager', count: 2 },
+  ])).ok, true, '1 狼 1 神 2 民 1 第三方應可開局');
   assert.equal(canStartGame(draft([
     { roleId: 'cupid', count: 1 }, { roleId: 'werewolf', count: 1 },
-    { roleId: 'villager', count: 2 },
+    { roleId: 'villager', count: 3 },
   ])).ok, true, 'v3 起不再強制神職，缺神仍可開局');
   assert.equal(canStartGame(draft([
-    { roleId: 'werewolf', count: 4 },
+    { roleId: 'werewolf', count: 5 },
   ])).ok, false, '全狼仍應被擋');
 });
 
@@ -860,22 +877,24 @@ test('P3-U2 canStartGame（v3 第 8 節）：無村民可開局、全狼不可',
   function draft(roles) {
     const d = createInitialState();
     d.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles });
-    for (let i = 0; i < 4; i += 1) {
+    const n = roles.reduce((a, r) => a + r.count, 0);
+    for (let i = 0; i < n; i += 1) {
       d.seats[i].playerId = `p${i + 1}`;
       d.seats[i].nickname = `玩家${i + 1}`;
       d.seats[i].ready = true;
     }
     return d;
   }
-  // 1 狼 + 3 神（0 村民）可開局
+  // 1 狼 + 4 神（0 村民）可開局
   assert.equal(canStartGame(draft([
     { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
     { roleId: 'jailer', count: 1 }, { roleId: 'ghost', count: 1 },
+    { roleId: 'witch', count: 1 },
   ])).ok, true, '不再強制村民／神職分類');
   // 全狼不可
   assert.equal(canStartGame(draft([
     { roleId: 'werewolf', count: 2 }, { roleId: 'wolf_king', count: 1 },
-    { roleId: 'hidden_wolf', count: 1 },
+    { roleId: 'hidden_wolf', count: 1 }, { roleId: 'wolf_beauty', count: 1 },
   ])).ok, false, '全狼牌型仍被擋');
 });
 

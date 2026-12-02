@@ -50,7 +50,7 @@ function gameState(roleIds, opts = {}) {
 }
 
 /** 建立 WAITING 大廳、N 人入座全準備、指定 configDraft 的狀態。 */
-function lobbyDraft(roles, n = 4) {
+function lobbyDraft(roles, n = roles.reduce((a, r) => a + r.count, 0)) {
   const s = createInitialState();
   s.configDraft = cloneConfig({ ...DEFAULT_CONFIG, roles });
   for (let i = 0; i < n; i += 1) {
@@ -92,7 +92,8 @@ test('P3-2 獄卒：NIGHT_JAIL 關押寫入 jailTarget，空關合法，目標�
   assert.equal(projectStateFor(s, 'p1').privateInfo.jailTarget, 'p2', '僅獄卒看得到關押對象');
   assert.equal(projectStateFor(s, 'p2').privateInfo.jailTarget, null);
   assert.equal(projectStateFor(s, 'p3').privateInfo.jailTarget, null);
-  // 空關合法
+  // 空關合法（模擬下一夜重新提交：同一夜只能提交一次）
+  s.nightSubmitted = {};
   transition(s, { type: 'NIGHT_ACTION', role: 'jailer', actorId: 'p1', targetId: null });
   assert.equal(s.nightActions.jailTarget, null);
 });
@@ -109,7 +110,8 @@ test('P3-3 獄卒：不可連續兩晚關同一人；clearNightForNewRound 保�
   // 再關同一人 → 視為空關
   transition(s, { type: 'NIGHT_ACTION', role: 'jailer', actorId: 'p1', targetId: 'p2' });
   assert.equal(s.nightActions.jailTarget, null, '不可連關同一人');
-  // 換人之後可正常關押
+  // 換人之後可正常關押（同一夜只能提交一次，這裡清掉已提交標記模擬重新提交）
+  s.nightSubmitted = {};
   transition(s, { type: 'NIGHT_ACTION', role: 'jailer', actorId: 'p1', targetId: 'p3' });
   assert.equal(s.nightActions.jailTarget, 'p3');
 });
@@ -146,11 +148,12 @@ test('P3-6 publicRoleConfig：開局產生具體角色名+數量，不含任何 
   const s = lobbyDraft([
     { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
     { roleId: 'jailer', count: 1 }, { roleId: 'ghost', count: 1 },
+    { roleId: 'villager', count: 1 },
   ]);
   assert.equal(canStartGame(s).ok, true);
   transition(s, { type: 'START_GAME' });
   assert.ok(Array.isArray(s.publicRoleConfig), 'START_GAME 應產生 publicRoleConfig');
-  assert.equal(s.publicRoleConfig.length, 4, '4 種角色各 1 張');
+  assert.equal(s.publicRoleConfig.length, 5, '5 種角色各 1 張');
   for (const r of s.publicRoleConfig) {
     assert.deepEqual(Object.keys(r).sort(), ['count', 'name', 'roleId'], '每個項目只有板子組成欄位');
     assert.ok(r.count > 0);
@@ -162,9 +165,9 @@ test('P3-6 publicRoleConfig：開局產生具體角色名+數量，不含任何 
   assert.equal(json.includes('p1'), false);
   assert.equal(json.includes('revealedRoles'), false);
   // 全體可見
-  for (const pid of ['p1', 'p2', 'p3', 'p4']) {
+  for (const pid of ['p1', 'p2', 'p3', 'p4', 'p5']) {
     const pub = projectStateFor(s, pid);
-    assert.equal(pub.publicRoleConfig.length, 4, `${pid} 應看得到公開板子`);
+    assert.equal(pub.publicRoleConfig.length, 5, `${pid} 應看得到公開板子`);
     assert.equal(pub.revealedRoles, null, '開局中 revealedRoles 必為 null');
   }
   // GAME_OVER / RESET_GAME 後清空
@@ -192,26 +195,27 @@ test('P3-8 canStartGame：至少 1 狼、不可全狼；無村民／無神職皆
   assert.equal(canStartGame(lobbyDraft([
     { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
     { roleId: 'witch', count: 1 }, { roleId: 'jailer', count: 1 },
+    { roleId: 'ghost', count: 1 },
   ])).ok, true, '0 村民仍可開局');
-  // 0 神職（1 狼 + 3 民）可開局
+  // 0 神職（1 狼 + 4 民）可開局
   assert.equal(canStartGame(lobbyDraft([
-    { roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 3 },
+    { roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 4 },
   ])).ok, true, '0 神職仍可開局');
-  // 第三方算非狼（1 狼 + 1 幽靈 + 2 丘比特）可開局
+  // 第三方算非狼（1 狼 + 1 幽靈 + 2 丘比特 + 1 民）可開局
   assert.equal(canStartGame(lobbyDraft([
     { roleId: 'werewolf', count: 1 }, { roleId: 'ghost', count: 1 },
-    { roleId: 'cupid', count: 2 },
+    { roleId: 'cupid', count: 2 }, { roleId: 'villager', count: 1 },
   ])).ok, true, 'god/third 皆算非狼');
   // 0 狼被擋
   const noWolf = canStartGame(lobbyDraft([
-    { roleId: 'seer', count: 2 }, { roleId: 'villager', count: 2 },
+    { roleId: 'seer', count: 2 }, { roleId: 'villager', count: 3 },
   ]));
   assert.equal(noWolf.ok, false);
   assert.match(String(noWolf.reason), /狼/);
   // 全狼被擋
   const allWolf = canStartGame(lobbyDraft([
     { roleId: 'werewolf', count: 2 }, { roleId: 'hidden_wolf', count: 1 },
-    { roleId: 'wolf_king', count: 1 },
+    { roleId: 'wolf_king', count: 1 }, { roleId: 'wolf_beauty', count: 1 },
   ]));
   assert.equal(allWolf.ok, false);
   assert.match(String(allWolf.reason), /狼/);

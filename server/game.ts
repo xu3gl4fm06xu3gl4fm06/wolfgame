@@ -7,8 +7,8 @@
 // 情侶／魅惑／詛咒來源關聯；且「進入階段…」等流程雜訊不進 system_log。
 // 幽靈私聊（ghost_talk / ghost_reply）由 server/index.ts 直接處理，本檔不重複結算。
 import crypto from 'node:crypto';
-import { ROLE_BY_ID, campOf } from '../shared/constants.js';
-import type { RoomState, DeathCause } from '../shared/types.js';
+import { ROLE_BY_ID, campOf, soulSwapChancePct, pickSmallWolfCount } from '../shared/constants.js';
+import type { RoomState, DeathCause, Winner } from '../shared/types.js';
 import type { Phase, RoleId, CheckResult } from '../shared/types.js';
 import {
   findSeatByPlayerId, livingPlayers, seatedPlayers, nicknameOf,
@@ -83,6 +83,89 @@ export function dealRoles(state: RoomState): void {
   });
 }
 
+// ---------------------------------------------------------------------------
+// V4 輕量模式（3～4 人）：沒有夜晚、只有村民與狼人、狼數隨機且不公開。
+// ---------------------------------------------------------------------------
+
+/** 測試用：覆寫輕量模式狼數抽取的隨機來源（回傳 0～1）。 */
+let smallWolfRngOverride: (() => number) | null = null;
+export function setSmallWolfRngForTest(fn: (() => number) | null): void {
+  smallWolfRngOverride = fn;
+}
+
+/**
+ * 抽出本局狼數。
+ * 優先序：測試覆寫 → 環境變數 SMALL_WOLF_COUNT（僅測試／驗收用）→ crypto 隨機。
+ * 環境變數與覆寫都只影響「狼數」，不會洩漏給玩家；production 不應設定。
+ */
+function pickSmallWolves(n: number): number {
+  if (smallWolfRngOverride) return pickSmallWolfCount(n, smallWolfRngOverride());
+  const raw = process.env.SMALL_WOLF_COUNT;
+  if (raw !== undefined && raw !== '') {
+    const v = Number(raw);
+    if (Number.isInteger(v) && v >= 0 && v < n) return v;
+  }
+  return pickSmallWolfCount(n, crypto.randomInt(0, 1_000_000) / 1_000_000);
+}
+
+/**
+ * 輕量模式發牌：只發「狼人」與「村民」，狼數由伺服端隨機決定（0／2／3，視人數）。
+ * 狼數不寫入任何公開欄位；GAME_OVER 後才由 revealedRoles 自然公開。
+ */
+export function dealSmallRoles(state: RoomState): void {
+  const seated = seatedPlayers(state);
+  const n = seated.length;
+  const wolves = pickSmallWolves(n);
+  state.smallWolfCount = wolves;
+  const deck: RoleId[] = [];
+  for (let i = 0; i < wolves; i += 1) deck.push('werewolf');
+  while (deck.length < n) deck.push('villager');
+  for (let i = deck.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(0, i + 1);
+    [deck[i], deck[j]] = [deck[j]!, deck[i]!];
+  }
+  seated.forEach((seat, i) => {
+    seat.role = deck[i] ?? 'villager';
+    seat.alive = true;
+  });
+}
+
+/**
+ * 輕量模式：單次投票後的勝負判定。
+ * - 放逐狼人 → 好人勝。
+ * - 放逐村民 → 狼人勝；若本局其實沒有狼（0 狼局）→ 平手（和平村破裂）。
+ * - 無人放逐（平票／全棄票）→ 有狼則狼人勝，0 狼則好人勝（和平村成立）。
+ * 判定完直接進 GAME_OVER，不進一般 checkWin／遺言／開槍流程。
+ */
+function resolveSmallVote(state: RoomState): void {
+  const exiled = state.exileTarget ? findSeatByPlayerId(state, state.exileTarget) : null;
+  const wolves = state.smallWolfCount;
+  let winner: Winner;
+  let line: string;
+  if (exiled && exiled.role) {
+    if (campOf(exiled.role) === 'wolf') {
+      winner = 'good';
+      line = '好人陣營獲勝！';
+    } else if (wolves === 0) {
+      winner = 'draw';
+      line = '和平村破裂：本局沒有狼人，卻有好人被放逐，無人獲勝。';
+    } else {
+      winner = 'wolf';
+      line = '狼陣營獲勝！';
+    }
+  } else if (wolves === 0) {
+    winner = 'good';
+    line = '好人陣營獲勝！沒有人被放逐，和平村成立。';
+  } else {
+    winner = 'wolf';
+    line = '狼陣營獲勝！本輪沒有放逐任何人。';
+  }
+  state.winner = winner;
+  state.revealedRoles = rolesOfAll(state);
+  pushSystemLog(state, `遊戲結束：${line}所有人身分已公開。`);
+  enter(state, 'GAME_OVER');
+}
+
 /**
  * 勝負判定：每次有人出局後立刻呼叫。
  * v3 新規則（docs/phase3-rules.md 第 8 節）：
@@ -93,7 +176,10 @@ export function dealRoles(state: RoomState): void {
  * 也不再假設一定有村民／神職（第 9 項已放寬開局陣營規則）。
  */
 export function checkWin(state: RoomState): 'wolf' | 'good' | null {
-  if (!state.started || state.phase === 'GAME_OVER') return state.winner;
+  if (!state.started || state.phase === 'GAME_OVER') return state.winner === 'draw' ? null : state.winner;
+  // V4 輕量模式：沒有夜晚、沒有連續淘汰，勝負只在「單次投票結算」時判定，
+  // 因此死亡連鎖不得用一般規則提前判勝（例如 0 狼局一放逐就變好人勝）。
+  if (state.config?.mode === 'small') return state.winner === 'draw' ? null : state.winner;
   const alive = livingPlayers(state);
   const wolves = alive.filter((s) => campOf(s.role!) === 'wolf').length;
   const good = alive.filter((s) => campOf(s.role!) !== 'wolf').length;
@@ -337,6 +423,14 @@ function beginLastWords(state: RoomState): void {
  * v3：翻牌訊息不公開角色名（規則 2.2）。
  */
 function resolveExile(state: RoomState, exiled: string, votes: number): void {
+  const exiledSeat = findSeatByPlayerId(state, exiled);
+  // 防禦：目標不存在或已出局 → 視同無人放逐，避免「死者被放逐」卡住遺言。
+  if (!exiledSeat || exiledSeat.alive !== true) {
+    state.exileTarget = null;
+    pushSystemLog(state, '本輪無人可被放逐。');
+    enter(state, 'CHECK_WIN');
+    return;
+  }
   state.exileTarget = exiled;
   pushSystemLog(state, `${nicknameOf(state, exiled)} 以 ${votes} 票遭放逐。`);
   const role = findSeatByPlayerId(state, exiled)?.role;
@@ -353,6 +447,124 @@ function resolveExile(state: RoomState, exiled: string, votes: number): void {
   enter(state, 'LAST_WORDS');
 }
 
+/**
+ * V3 高階玩法：靈魂互換。
+ *
+ * 規則裁決（docs/phase3-v3-rules.md 第 10 節，逐條對應使用者需求）：
+ *  1. 只有「存活玩家」參與重抽；已出局者的角色凍結（他們是用舊角色打完的，
+ *     事後改寫會讓 GAME_OVER 的身分公開與實際經歷不符）。
+ *  2. 角色多重集合完全不變（只是重新分配）→ 狼／好人存活數量不變，
+ *     因此不可能因為一次互換就瞬間分出勝負或出現 0 狼的殘局。
+ *  3. 「跟人不跟角色」：由其他玩家能力造成的效果留在原玩家身上
+ *     （情侶 lovers、魅惑 beautyCharmTarget、翻牌 idiotRevealed、禁言 silencedNextDay／
+ *     silencedThisDay、幽靈私聊 ghostPair、替補標記 substituteId、投票加票 crowCurseForVote）。
+ *     這些欄位本來就以 playerId 為 key，這裡刻意「不搬」。
+ *  4. 「跟角色不跟人」：角色自身資源與一次性技能紀錄跟著角色走
+ *     （seerHistory、detectiveUsed、knightDuelUsed、elderSilenceUsed、ghostUsed）。
+ *     以「同一角色的新舊持有者」配對搬移；重複角色（例如 2 個預言家）依座位順序配對。
+ *     女巫藥水（witchSaveUsed／witchPoisonUsed）、守衛／獄卒的上一夜目標、
+ *     白狼王自爆旗標本來就是全域單值，天然跟著角色，不需要搬。
+ *
+ * 一局最多發動一次（由 startNewRound 以 soulSwapCount === 0 把關）。
+ */
+export function applySoulSwap(state: RoomState): boolean {
+  const living = livingPlayers(state);
+  if (living.length < 2) return false;
+  if (living.some((s) => s.role === null)) return false;
+  // 防呆：一局只允許一次；重複呼叫直接拒絕，避免任何呼叫端繞過 startNewRound 的檢查。
+  if (state.soulSwapCount > 0) return false;
+
+  const oldRoles = living.map((s) => s.role as RoleId);
+
+  // 洗牌並盡量讓每個人都換到不同角色。有重複角色時（例如 2 個村民＋1 狼）
+  // 「人人換」在數學上不可能，因此改成「保留變動人數最多的一次」，
+  // 避免重試 200 次後反而拿到變動更少的結果。
+  let best = oldRoles.slice();
+  let bestChanged = -1;
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const cand = shuffleCopy(oldRoles);
+    let changed = 0;
+    for (let i = 0; i < cand.length; i += 1) if (cand[i] !== oldRoles[i]) changed += 1;
+    if (changed > bestChanged) {
+      bestChanged = changed;
+      best = cand;
+    }
+    if (changed === oldRoles.length) break;
+  }
+
+  // 同角色新舊持有者配對（依座位順序），用於搬移「跟角色」的資源。
+  const pairMap = new Map<string, string>(); // 舊持有者 playerId → 同角色的新持有者 playerId
+  const roleSet = new Set<RoleId>(oldRoles);
+  for (const role of roleSet) {
+    const oldHolders = living.filter((_, i) => oldRoles[i] === role).map((s) => s.playerId as string);
+    const newHolders = living.filter((_, i) => best[i] === role).map((s) => s.playerId as string);
+    for (let i = 0; i < oldHolders.length; i += 1) {
+      const from = oldHolders[i]!;
+      const to = newHolders[i]!;
+      if (from !== to) pairMap.set(from, to);
+    }
+  }
+
+  // 實際換角色（能力／陣營由 role 決定，投影時自動跟著改變）。
+  living.forEach((seat, i) => {
+    seat.role = best[i]!;
+  });
+
+  const move = <T>(rec: Record<string, T>): Record<string, T> => {
+    const out: Record<string, T> = {};
+    for (const [k, v] of Object.entries(rec)) out[pairMap.get(k) ?? k] = v;
+    return out;
+  };
+  state.seerHistory = move(state.seerHistory);
+  state.detectiveUsed = move(state.detectiveUsed);
+  state.knightDuelUsed = move(state.knightDuelUsed);
+  state.elderSilenceUsed = move(state.elderSilenceUsed);
+  state.ghostUsed = move(state.ghostUsed);
+  // 當夜暫存（正常情況下已由 clearNightForNewRound 清空）防禦性搬移，
+  // 避免日後調整呼叫順序時把查驗結果留在舊玩家身上。
+  state.nightActions.seerResults = move(state.nightActions.seerResults);
+  state.nightActions.detectiveResults = move(state.nightActions.detectiveResults);
+
+  state.soulSwapCount += 1;
+  // 公開訊息：只說「發生了互換」，不含任何角色、陣營、誰換到什麼（資訊洩漏紅線）。
+  pushSystemLog(state, '「靈魂互換」發動：所有存活玩家的角色已重新分配，能力與陣營隨之改變。');
+  return true;
+}
+
+/** 洗牌副本（Fisher-Yates，crypto.randomInt 避免可預測）。 */
+function shuffleCopy<T>(arr: readonly T[]): T[] {
+  const out = arr.slice();
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = crypto.randomInt(0, i + 1);
+    const tmp = out[i]!;
+    out[i] = out[j]!;
+    out[j] = tmp;
+  }
+  return out;
+}
+
+/**
+ * 測試用注入點：覆寫抽取判定（參數為本次使用的機率百分比，回傳是否觸發）。
+ * 正式執行時恆為 null，行為只由 crypto.randomInt 決定。單元測試用它驗證
+ * 「每晚都抽、機率 50→55→60…」與「一局只抽到中為止」。
+ */
+let soulSwapRngOverride: ((pct: number) => boolean) | null = null;
+export function setSoulSwapRngForTest(fn: ((pct: number) => boolean) | null): void {
+  soulSwapRngOverride = fn;
+}
+
+/**
+ * 本次抽取是否觸發。pct 為 1..100 的整數百分比。
+ * SOUL_SWAP_ROLL 僅供自動測試強制結果（'always' / 'never'），正式環境請勿設定。
+ */
+export function soulSwapRollSucceeds(pct: number): boolean {
+  if (soulSwapRngOverride) return soulSwapRngOverride(pct);
+  const force = process.env.SOUL_SWAP_ROLL;
+  if (force === 'always') return true;
+  if (force === 'never') return false;
+  return crypto.randomInt(0, 100) < pct;
+}
+
 function startNewRound(state: RoomState): void {
   state.round += 1;
   state.votes = {};
@@ -367,6 +579,15 @@ function startNewRound(state: RoomState): void {
   state.crowCurseForVote = null; // 詛咒只影響當輪投票
   state.dayPhaseDoneThisRound = false; // 新的一輪尚未進入白天
   clearNightForNewRound(state); // 保留 lastGuardTarget / lastJailTarget 與女巫已用藥標記／魅惑目標
+  // V3 靈魂互換：從「第 1 天結束進入第 2 夜前」開始，每晚入夜前抽一次，
+  // 第 1 次 50%、之後每次 +5%、上限 100%（shared/constants.ts soulSwapChancePct）。
+  // **一局只會發動一次**：成功互換後 soulSwapCount 變 1，之後的夜晚不再抽取。
+  // 必須放在 clearNightForNewRound 之後：當夜暫存已清空，不會把上一夜的查驗結果
+  // 搬到新角色身上。
+  if (state.config?.soulSwap && state.round >= 2 && state.soulSwapCount === 0) {
+    const pct = soulSwapChancePct(state.round - 1); // 第 r 夜 = 第 r-1 次抽取
+    if (soulSwapRollSucceeds(pct)) applySoulSwap(state);
+  }
   // 新輪開始屬流程雜訊，依規則 2.3 不進 system_log。
   enter(state, 'NIGHT_JAIL');
 }
@@ -378,6 +599,8 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.config = cloneConfig(state.configDraft);
       state.started = true;
       state.dayPhaseDoneThisRound = false;
+      state.soulSwapCount = 0; // V3 靈魂互換：新的一局重新計次
+      state.smallWolfCount = 0; // V4：輕量模式狼數（派對模式恆為 0）
       state.winner = null;
       state.revealedRoles = null;
       state.seerHistory = {}; // 新的一局：清空上一局查驗歷史
@@ -405,6 +628,20 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.pkCandidates = [];
       state.lastWordsQueue = [];
       state.hunterPending = null;
+      // V4 輕量模式：沒有夜晚，開局直接進討論；角色只有村民／狼人，狼數隨機且不公開。
+      if (state.config?.mode === 'small') {
+        dealSmallRoles(state);
+        state.publicRoleConfig = []; // 不公開板子組成（否則狼數一公開就沒有推理空間）
+        state.round = 1;
+        pushSystemLog(
+          state,
+          `輕量模式開始！共 ${seatedPlayers(state).length} 人。本局沒有夜晚，討論後直接投票，角色數量不公開。`,
+        );
+        if (state.config?.smallTopic) pushSystemLog(state, `討論題目：${state.config.smallTopic}`);
+        enter(state, 'DAY_SPEECH');
+        setupSpeech(state);
+        return state;
+      }
       dealRoles(state);
       // 開局訊息不含角色（規則 2.2 可保留）；不寫流程雜訊。
       pushSystemLog(state, `遊戲開始！共 ${seatedPlayers(state).length} 人，角色已由伺服端洗牌發牌。配置已凍結。`);
@@ -414,6 +651,11 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
 
     case 'NIGHT_ACTION': {
       if (!state.started) return state;
+      // V4 修正：已出局玩家不得執行夜間技能（入口層已擋，這裡是純函式層的第二道防線）。
+      const actorSeat = findSeatByPlayerId(state, event.actorId);
+      if (!actorSeat || actorSeat.alive !== true) return state;
+      // 同一夜只能提交一次（防止女巫同夜先解毒再下毒；跨夜兩瓶藥仍可各自使用）。
+      if (state.nightSubmitted[event.actorId] === true) return state;
       const na = state.nightActions;
       // 女巫意圖以暫存標記傳給 handler
       if (event.role === 'witch') {
@@ -484,11 +726,34 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     case 'VOTE': {
       const seat = findSeatByPlayerId(state, event.voterId);
       if (!seat || seat.alive !== true) return state;
+      // 目標必須是存活玩家或棄票；投已死者視為無效票（不記錄）。
+      if (event.targetId !== null) {
+        const target = findSeatByPlayerId(state, event.targetId);
+        if (!target || target.alive !== true) return state;
+      }
       state.votes[event.voterId] = event.targetId;
       return state;
     }
 
     case 'VOTE_TIMEOUT': {
+      // V4 輕量模式：只有一次投票、沒有 PK；投完直接判勝負並結束。
+      if (state.config?.mode === 'small') {
+        const aliveSmall = livingPlayers(state);
+        if (Object.keys(state.votes).length < aliveSmall.length) {
+          for (const st of aliveSmall) if (!(st.playerId! in state.votes)) state.votes[st.playerId!] = null;
+        }
+        const { top, max } = tallyVotes(state, null);
+        state.votes = {};
+        state.exileTarget = max > 0 && top.length === 1 ? top[0]! : null;
+        if (state.exileTarget) {
+          pushSystemLog(state, `${nicknameOf(state, state.exileTarget)} 遭放逐。`);
+          markDead(state, state.exileTarget, 'exile');
+        } else {
+          pushSystemLog(state, max === 0 ? '本輪無人獲得有效票，不放逐任何人。' : '本輪平票，不放逐任何人。');
+        }
+        resolveSmallVote(state);
+        return state;
+      }
       const aliveCount = livingPlayers(state).length;
       const voted = Object.keys(state.votes).length;
       if (voted < aliveCount) {
@@ -516,6 +781,10 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     case 'PK_VOTE': {
       const seat = findSeatByPlayerId(state, event.voterId);
       if (!seat || seat.alive !== true) return state;
+      if (event.targetId !== null) {
+        const target = findSeatByPlayerId(state, event.targetId);
+        if (!target || target.alive !== true || !state.pkCandidates.includes(event.targetId)) return state;
+      }
       state.votes[event.voterId] = event.targetId;
       return state;
     }
@@ -674,6 +943,8 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.phase = 'WAITING';
       state.phaseToken += 1;
       state.started = false;
+      state.soulSwapCount = 0;
+      state.smallWolfCount = 0;
       state.winner = null;
       state.revealedRoles = null;
       state.config = null; // 下次開局重新快照 configDraft
@@ -731,7 +1002,9 @@ export function allActionsSubmitted(state: RoomState): boolean {
     const alive = livingPlayers(state).length;
     return Object.keys(state.votes).length >= alive;
   }
-  if (phase === 'HUNTER_SHOOT') return true;
+  // HUNTER_SHOOT 只能靠開槍／逾時推進；不可因其他事件呼叫 onActionComplete 就提前結算
+  // （否則任何玩家送一個 vote 封包就能取消獵人／狼王的開槍）。
+  if (phase === 'HUNTER_SHOOT') return false;
   return false;
 }
 

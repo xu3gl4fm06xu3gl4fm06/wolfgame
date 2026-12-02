@@ -194,7 +194,7 @@ function quickConfig(nightSeconds = 5) {
     roles: [
       { roleId: 'werewolf', count: 1 },
       { roleId: 'seer', count: 1 },
-      { roleId: 'villager', count: 2 },
+      { roleId: 'villager', count: 3 },
     ],
     winCondition: 'slaughter_side',
     sheriffEnabled: false,
@@ -362,8 +362,8 @@ test('案例 4 踢人：主持踢 B 收到 kicked、舊 cookie NO_SESSION、換�
   const conns = [];
   const cookies = [];
   try {
-    const made = await seatPlayers(base, ['踢人A', '踢人B', '踢人C', '踢人D'], '198.51.101', conns, cookies);
-    const [A, B, C, D] = made;
+    const made = await seatPlayers(base, ['踢人A', '踢人B', '踢人C', '踢人D', '踢人E'], '198.51.101', conns, cookies);
+    const [A, B, C, D, E] = made;
     const host = made.find((c) => c.state?.self?.isHost) || A;
     const bPid = B.state.self.playerId;
 
@@ -390,7 +390,7 @@ test('案例 4 踢人：主持踢 B 收到 kicked、舊 cookie NO_SESSION、換�
     conns.push(B2);
     await joinRoom(B2, {});
     assert.ok(B2.joined, '被踢者換新暱稱應可重新加入');
-    await waitFor(() => seatedCount(A) === 4, 2500);
+    await waitFor(() => seatedCount(A) === 6, 2500);
 
     // 非主持人 C 踢人 → NOT_HOST
     const targetPid = D.state.self.playerId;
@@ -400,7 +400,7 @@ test('案例 4 踢人：主持踢 B 收到 kicked、舊 cookie NO_SESSION、換�
     assert.equal(notHostAck.error?.code, 'NOT_HOST', '非主持人踢人應 NOT_HOST');
 
     // 開局後（遊戲中）主持人踢人 → PHASE_NOT_ALLOWED
-    const inGame = [A, C, D, B2];
+    const inGame = [A, C, D, E, B2];
     await beginGame(inGame);
     const inGameAck = await emitWithAck(host, 'kick_player', { playerId: B2.state.self.playerId });
     assert.ok(inGameAck, 'kick_player 應回 ack');
@@ -420,9 +420,9 @@ test('案例 5 個人離開：leave_room 釋放座位、換名重進、主持移
   const conns = [];
   const cookies = [];
   try {
-    // 初始 5 人，讓 A 離開後仍剛好剩 4 人可開局
-    const made = await seatPlayers(base, ['離開A', '離開B', '離開C', '離開D', '離開E'], '198.51.102', conns, cookies);
-    const [A, B, C, D, E] = made;
+    // 初始 6 人：B 離開後剩 5 人、B2 重進回到 6 人，A 離開後仍剩 5 人可開局（V4 派對模式最少 5 人）
+    const made = await seatPlayers(base, ['離開A', '離開B', '離開C', '離開D', '離開E', '離開F'], '198.51.102', conns, cookies);
+    const [A, B, C, D, E, F] = made;
     const bPid = B.state.self.playerId;
 
     // B 個人離開 → ack ok、座位釋放
@@ -439,17 +439,17 @@ test('案例 5 個人離開：leave_room 釋放座位、換名重進、主持移
     await joinRoom(B2, {});
     assert.ok(B2.joined, 'B 換新暱稱應可重新加入');
     assert.notEqual(B2.joinFailed?.code, 'NICKNAME_TAKEN');
-    await waitFor(() => seatedCount(A) === 5, 2500);
+    await waitFor(() => seatedCount(A) === 6, 2500);
 
     // A（主持）離開 → 主持人移交給在座者
     const aLeaveAck = await emitWithAck(A, 'leave_room');
     assert.ok(aLeaveAck, 'leave_room 應回 ack');
     assert.equal(aLeaveAck.ok, true);
-    const stillSeated = [C, D, E, B2];
+    const stillSeated = [C, D, E, F, B2];
     const hostMoved = await waitFor(() => stillSeated.some((c) => c.state?.self?.isHost === true), 2500);
     assert.equal(hostMoved, true, '主持離開後應移交給仍在座者');
 
-    // 開局（剩 4 人）→ 遊戲中 leave_room → PHASE_NOT_ALLOWED
+    // 開局（剩 5 人）→ 遊戲中 leave_room → PHASE_NOT_ALLOWED
     await beginGame(stillSeated);
     const inGameAck = await emitWithAck(C, 'leave_room');
     assert.ok(inGameAck, 'leave_room 應回 ack');
@@ -591,13 +591,13 @@ test('案例 8 WAITING TTL：A 斷線 300ms 後座位消失，但舊 cookie 仍�
 // ---------------------------------------------------------------------------
 // 案例 9：4 人開局 + 無守衛／無獄卒牌型，NIGHT_JAIL / NIGHT_GUARD 短 timer 快轉
 // ---------------------------------------------------------------------------
-test('案例 9 四人開局：canStart → NIGHT_JAIL，無獄卒/守衛時 1.5 秒內跳到 NIGHT_WOLF', async (t) => {
+test('案例 9 五人開局：canStart → NIGHT_JAIL，無獄卒/守衛時 1.5 秒內跳到 NIGHT_WOLF', async (t) => {
   if (!PW) { t.skip('TEST_PASSWORD 未設定，整合測試略過'); return; }
   const { proc, base } = await startServer();
   const conns = [];
   const cookies = [];
   try {
-    const made = await seatPlayers(base, ['開局A', '開局B', '開局C', '開局D'], '198.51.106', conns, cookies);
+    const made = await seatPlayers(base, ['開局A', '開局B', '開局C', '開局D', '開局E'], '198.51.106', conns, cookies);
     // nightSeconds=5：若 engine 未用短 timer 跳過無角色夜晚，到 NIGHT_WOLF 需等 5 秒 → 測試會 FAIL
     const { t0 } = await beginGame(made, quickConfig(5));
     // v3 第 5 節：開局第一夜相位為 NIGHT_JAIL（置於所有夜相位之前）。
@@ -750,11 +750,11 @@ test('案例 14 遊戲中亂入：開局後新 session join → join_failed GAME
   const conns = [];
   const cookies = [];
   try {
-    const made = await seatPlayers(base, ['亂入A', '亂入B', '亂入C', '亂入D'], '198.51.111', conns, cookies);
+    const made = await seatPlayers(base, ['亂入A', '亂入B', '亂入C', '亂入D', '亂入E'], '198.51.111', conns, cookies);
     await beginGame(made);
     assert.notEqual(made[0].state?.phase, 'WAITING', '應已開局');
 
-    const cookieE = await login(base, '亂入E', '198.51.111.9');
+    const cookieE = await login(base, '亂入F', '198.51.111.9');
     const stE = await open(base, cookieE, '198.51.111.9');
     conns.push(stE);
     await joinRoom(stE, {});

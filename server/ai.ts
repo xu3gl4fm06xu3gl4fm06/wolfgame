@@ -45,11 +45,12 @@ export function seatedAiPersonaIds(state: RoomState): string[] {
  * 把 AI 補進空座位，直到 10 人滿（第 20 項：不論真人幾個都可補到滿）。
  * 只補空位、不動真人座位；已加入的 AI 不重複加。
  */
-export function fillWithAi(state: RoomState, personaIds: string[]): number {
+export function fillWithAi(state: RoomState, personaIds: string[], maxSeats: number = MAX_SEATS): number {
   const wanted = personaIds.filter((id) => !!personaById(id));
+  const cap = Number.isFinite(maxSeats) ? Math.max(1, Math.min(MAX_SEATS, Math.trunc(maxSeats))) : MAX_SEATS;
   let added = 0;
   for (const pid of wanted) {
-    if (seatedPlayers(state).length >= MAX_SEATS) break;
+    if (seatedPlayers(state).length >= cap) break;
     const playerId = aiPlayerId(pid);
     if (state.seats.some((s) => s.playerId === playerId)) continue;
     const empty = state.seats.find((s) => s.playerId === null);
@@ -134,9 +135,17 @@ export function aiShouldActNow(state: RoomState, aiPlayerId: string): boolean {
 export function aiVoteTarget(state: RoomState, aiPlayerId: string): string | null {
   const seat = state.seats.find((s) => s.playerId === aiPlayerId);
   const role = seat?.role;
-  const others = aliveOthers(state, aiPlayerId);
+  // V4 修正：PK 只能投候選人，否則 AI 的 PK 票會被 tallyVotes 全部過濾掉，
+  // 造成 PK 常常 0 票收場。
+  const pool = state.phase === 'EXILE_PK'
+    ? aliveOthers(state, aiPlayerId).filter((s) => state.pkCandidates.includes(s.playerId!))
+    : aliveOthers(state, aiPlayerId);
+  const others = pool.length > 0 ? pool : aliveOthers(state, aiPlayerId);
   if (!role || others.length === 0) return null;
-  if (ROLE_BY_ID[role]?.camp === 'wolf') {
+  // V4 輕量模式：狼人之間互不相認（伺服端也不給隊友名單），
+  // AI 狼不得使用「不投自己人」的特權，否則等於作弊。
+  const small = state.config?.mode === 'small';
+  if (ROLE_BY_ID[role]?.camp === 'wolf' && !small) {
     const nonWolves = others.filter((s) => ROLE_BY_ID[s.role as RoleId]?.camp !== 'wolf');
     return pick(nonWolves.length ? nonWolves : others)?.playerId ?? null;
   }

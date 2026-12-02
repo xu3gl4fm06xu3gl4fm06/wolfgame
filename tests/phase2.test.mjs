@@ -213,12 +213,12 @@ test('phase2 局 1：隱狼被預言家查驗顯示好人（seerResult / seerHis
   const { proc, base } = await startServer();
   const sts = [];
   try {
-    const S = await seatPlayers(base, ['隱狼局甲', '隱狼局乙', '隱狼局丙', '隱狼局丁'], sts);
-    // 1 狼(hidden_wolf) 1 神(seer) 2 民 → 屠邊合法 4 人局
+    const S = await seatPlayers(base, ['隱狼局甲', '隱狼局乙', '隱狼局丙', '隱狼局丁', '隱狼局戊'], sts);
+    // 1 狼(hidden_wolf) 1 神(seer) 3 民 → 5 人局（V4 派對模式最少 5 人）
     await beginGame(S, config([
       { roleId: 'hidden_wolf', count: 1 },
       { roleId: 'seer', count: 1 },
-      { roleId: 'villager', count: 2 },
+      { roleId: 'villager', count: 3 },
     ], { nightSeconds: 3 }));
 
     const seerSt = S.find((s) => s.state.self.role === 'seer');
@@ -334,13 +334,13 @@ test('phase2 局 3：丘比特牌型可開局、情侶連結、一方出局另�
   const { proc, base } = await startServer();
   const sts = [];
   try {
-    const S = await seatPlayers(base, ['情侶甲', '情侶乙', '情侶丙', '情侶丁'], sts);
-    // 1 狼 1 神 1 民 1 第三方 → 屠邊仍要求狼/神/民各 ≥1，4 人合法
+    const S = await seatPlayers(base, ['情侶甲', '情侶乙', '情侶丙', '情侶丁', '情侶戊'], sts);
+    // 1 狼 1 神 2 民 1 第三方 → 5 人局（V4 派對模式最少 5 人）
     await beginGame(S, config([
       { roleId: 'cupid', count: 1 },
       { roleId: 'werewolf', count: 1 },
       { roleId: 'seer', count: 1 },
-      { roleId: 'villager', count: 1 },
+      { roleId: 'villager', count: 2 },
     ], { nightSeconds: 3 }));
 
     const cupidSt = S.find((s) => s.state.self.role === 'cupid');

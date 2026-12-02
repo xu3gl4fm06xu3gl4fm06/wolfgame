@@ -1,7 +1,7 @@
 // 廣播唯一出口：所有伺服端 → 客戶端的訊息都必須經過本檔。
 // 其它檔案禁止呼叫 io.emit / socket.emit。state_update 永遠走 projectStateFor。
 import type { Server } from 'socket.io';
-import type { Phase, RoleId, GameOverPayload, ChatMessage } from '../shared/types.js';
+import type { Phase, RoleId, GameOverPayload, ChatMessage, Winner } from '../shared/types.js';
 import { getState, projectStateFor, findSeatByPlayerId } from './state.js';
 
 export interface Broadcaster {
@@ -11,7 +11,7 @@ export interface Broadcaster {
   sendPhaseChanged(phase: Phase, deadline: number): void;
   sendSpeakerChanged(id: string | null, nickname: string | null, deadline: number): void;
   sendYourTurn(playerId: string, phase: Phase, deadline: number): void;
-  sendGameOver(winner: 'wolf' | 'good' | null, roles: Record<string, RoleId>): void;
+  sendGameOver(winner: Winner | null, roles: Record<string, RoleId>): void;
   sendRoomClosed(reason: 'host_closed' | 'idle_reset', message: string): void;
   sendKicked(socketId: string, message: string): void;
 }
@@ -53,10 +53,15 @@ export function createBroadcaster(
       }
     },
     sendPhaseChanged(phase, deadline) {
-      io.emit('phase_changed', { phase, deadline });
+      // V4 資安修正：只發給已加入房間的玩家，未登入訪客不應看到任何對局事件。
+      for (const [, socketId] of getSocketIds()) {
+        io.to(socketId).emit('phase_changed', { phase, deadline });
+      }
     },
     sendSpeakerChanged(currentSpeakerId, nickname, deadline) {
-      io.emit('speaker_changed', { currentSpeakerId, nickname, deadline });
+      for (const [, socketId] of getSocketIds()) {
+        io.to(socketId).emit('speaker_changed', { currentSpeakerId, nickname, deadline });
+      }
     },
     sendYourTurn(playerId, phase, deadline) {
       const socketId = getSocketIds().get(playerId);
@@ -64,8 +69,11 @@ export function createBroadcaster(
       io.to(socketId).emit('your_turn', { phase, deadline });
     },
     sendGameOver(winner, roles) {
+      // 只發給已入房玩家；角色表絕不可外流給未登入的連線。
       const payload: GameOverPayload = { winner, roles };
-      io.emit('game_over', payload);
+      for (const [, socketId] of getSocketIds()) {
+        io.to(socketId).emit('game_over', payload);
+      }
     },
     /** 房間關閉／閒置清空：對所有連線公告，讓前端回到登入頁並清 cookie。 */
     sendRoomClosed(reason, message) {

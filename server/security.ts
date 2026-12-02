@@ -14,8 +14,10 @@ import {
   IMPLEMENTED_ROLE_IDS,
   MIN_PLAYERS,
   MAX_PLAYERS,
+  MAX_SMALL_TOPIC,
 } from '../shared/constants.js';
 import type { GameConfig, Phase, RoleId } from '../shared/types.js';
+import { isValidIp } from './banStore.js';
 
 // SHA-256('驗證用字串') 的十六進位結果。由 Node crypto 與 OpenSSL 雙重交叉驗證。
 export const PASSWORD_HASH = '489631a9175bf97ff589dd7003a1d1946c1d2d01fededd428325814df52da401';
@@ -64,6 +66,9 @@ export function verifyPassword(input: string): boolean {
 
 const failedLogins = new Map<string, number>();
 const bannedIps = new Set<string>();
+/** 防資源耗盡：偽造標頭可產生大量「IP」，兩張表都必須有上限。 */
+const MAX_FAILED_ENTRIES = 5000;
+const MAX_BANNED_IPS = 2000;
 
 export function isBanned(ip: string): boolean {
   return bannedIps.has(ip);
@@ -82,11 +87,19 @@ export function bannedIpList(): string[] {
 /** 記錄一次密碼錯誤；錯誤次數「超過」MAX_ATTEMPTS（第 6 次）時封鎖，回傳是否剛觸發。 */
 export function noteFailedLogin(ip: string): boolean {
   if (bannedIps.has(ip)) return false;
+  // 只接受合法 IP 字面值；非法值直接忽略，不寫入任何表或永久名單。
+  if (!isValidIp(ip)) return false;
   const count = (failedLogins.get(ip) ?? 0) + 1;
   if (count > MAX_ATTEMPTS) {
     failedLogins.delete(ip);
-    bannedIps.add(ip);
-    return true;
+    // 名單已滿時不再新增（fail-closed 仍保留既有封鎖），避免被大量偽造 IP 灌爆。
+    if (bannedIps.size < MAX_BANNED_IPS) bannedIps.add(ip);
+    return bannedIps.has(ip);
+  }
+  // 上限保護：超過就丟掉最舊的一筆（Map 保留插入順序）。
+  if (failedLogins.size >= MAX_FAILED_ENTRIES) {
+    const oldest = failedLogins.keys().next().value;
+    if (oldest !== undefined) failedLogins.delete(oldest);
   }
   failedLogins.set(ip, count);
   return false;
@@ -112,14 +125,57 @@ function firstIp(value: string | string[] | undefined): string | null {
 }
 
 // 三層入口（express / socket.io handshake / 原始 IncomingMessage）共用同一套 IP 判定，
-// 否則 CF-Connecting-IP 優先順序不一致會讓封鎖漏接。
+// 否則優先順序不一致會讓封鎖漏接。
+//
+// V4 資安修正：不再無條件採信客戶端自帶的 CF-Connecting-IP / X-Forwarded-For。
+// 攻擊者只要每次換一個標頭值，就能永遠到不了第 6 次錯誤、完全繞過永久封鎖，
+// 甚至反過來把任意 IP 打進黑名單。改為依部署環境只信任「代理附加的那一跳」：
+//   TRUST_PROXY=render（預設）：取 X-Forwarded-For 最右邊的合法 IP（由平台代理附加）；
+//   TRUST_PROXY=cloudflare：只信 CF-Connecting-IP（Cloudflare 會覆寫此標頭）；
+//   TRUST_PROXY=none：一律用 TCP 連線來源（remoteAddress）。
+// 取不到合法 IP 時一律退回 remoteAddress，避免偽造字串進入封鎖名單。
+export type TrustMode = 'none' | 'render' | 'cloudflare';
+
+export function trustMode(): TrustMode {
+  const v = String(process.env.TRUST_PROXY ?? '').trim().toLowerCase();
+  if (v === 'none' || v === 'off' || v === '0') return 'none';
+  if (v === 'cloudflare' || v === 'cf') return 'cloudflare';
+  return 'render';
+}
+
+function validIpOrNull(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const ip = value.trim();
+  if (!ip || !isValidIp(ip)) return null;
+  return ip;
+}
+
+function lastValidForwarded(headers: Record<string, string | string[] | undefined>): string | null {
+  const raw = headers['x-forwarded-for'];
+  const list = Array.isArray(raw) ? raw.join(',') : (raw ?? '');
+  const parts = String(list).split(',').map((x) => x.trim()).filter(Boolean);
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const ip = validIpOrNull(parts[i]);
+    if (ip) return ip;
+  }
+  return null;
+}
+
+/** 測試／診斷用：直接以標頭與連線來源解析目前信任模式下採用的 IP。 */
+export function resolveClientIp(headers: Record<string, string | string[] | undefined>, fallback?: string): string {
+  return ipFrom(headers, fallback);
+}
+
 function ipFrom(headers: Record<string, string | string[] | undefined>, fallback?: string): string {
-  return (
-    firstIp(headers['cf-connecting-ip']) ??
-    firstIp(headers['x-forwarded-for']) ??
-    fallback ??
-    'unknown'
-  );
+  const mode = trustMode();
+  const remote = validIpOrNull(fallback) ?? 'unknown';
+  if (mode === 'none') return remote;
+  if (mode === 'cloudflare') {
+    const cf = validIpOrNull(firstIp(headers['cf-connecting-ip']));
+    if (cf) return cf;
+  }
+  // render / cloudflare 後備：取最右邊（最靠近伺服器）的合法值。
+  return lastValidForwarded(headers) ?? remote;
 }
 
 export function getClientIpFromRequest(req: Request): string {
@@ -264,8 +320,14 @@ function isMetaOk(d: Record<string, unknown>): boolean {
 function isConfigOk(c: unknown): boolean {
   if (!isObj(c)) return false;
   if (!Array.isArray(c.roles)) return false;
+  // V4 資安修正：角色陣列長度與重複 roleId 都要限制，避免巨型 config 被反覆廣播。
+  if (c.roles.length > IMPLEMENTED_ROLE_IDS.length) return false;
+  const seenRoles = new Set<string>();
   for (const r of c.roles) {
-    if (!isObj(r) || typeof r.roleId !== 'string' || !Number.isInteger(r.count)) return false;
+    if (!isObj(r) || typeof r.roleId !== 'string') return false;
+    if (seenRoles.has(r.roleId)) return false;
+    seenRoles.add(r.roleId);
+    if (!Number.isInteger(r.count)) return false;
     if (!IMPLEMENTED_ROLE_IDS.includes(r.roleId as RoleId)) return false;
     if ((r.count as number) < 0 || (r.count as number) > 10) return false;
   }
@@ -273,6 +335,11 @@ function isConfigOk(c: unknown): boolean {
   if (typeof c.sheriffEnabled !== 'boolean') return false;
   if (c.guardWitchConflict !== 'die' && c.guardWitchConflict !== 'live') return false;
   if (typeof c.advanceWhenAllReady !== 'boolean') return false;
+  // V3 高階玩法：soulSwap 允許省略（舊前端快取），有帶就必須是布林值。
+  if (c.soulSwap !== undefined && typeof c.soulSwap !== 'boolean') return false;
+  // V4：mode／smallTopic 允許省略（舊前端快取），有帶就必須合法。
+  if (c.mode !== undefined && c.mode !== 'standard' && c.mode !== 'small') return false;
+  if (c.smallTopic !== undefined && (typeof c.smallTopic !== 'string' || c.smallTopic.length > MAX_SMALL_TOPIC)) return false;
   // v3：speechSeconds 允許 0（不限時，DAY_SPEECH 不設 timer）；其餘秒數維持 1..3600，避免卡局。
   const speech = c.speechSeconds;
   if (typeof speech !== 'number' || !Number.isFinite(speech) || speech < 0 || speech > 3600) return false;
@@ -305,6 +372,9 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
     }
     case 'ready': {
       if (typeof d.ready !== 'boolean') return { ok: false, reason: 'ready 必須為布林值' };
+      return { ok: true, value: d };
+    }
+    case 'force_advance': {
       return { ok: true, value: d };
     }
     case 'set_config': {

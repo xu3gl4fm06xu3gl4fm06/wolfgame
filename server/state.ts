@@ -18,6 +18,8 @@ import {
   DEFAULT_CONFIG,
   MIN_PLAYERS,
   MAX_PLAYERS,
+  SMALL_MIN_PLAYERS,
+  SMALL_MAX_PLAYERS,
   MAX_SEATS,
   configTotal,
   campOf,
@@ -104,6 +106,9 @@ export function createInitialState(): RoomState {
     revealedRoles: null,
     started: false,
     dayPhaseDoneThisRound: false,
+    soulSwapCount: 0,
+    // V4 輕量模式：本局狼人數（派對模式恆為 0；只有 GAME_OVER 後由 revealedRoles 呈現）。
+    smallWolfCount: 0,
     lastActiveAt: Date.now(),
   };
 }
@@ -203,9 +208,15 @@ export function aiRosterForClient(): { id: string; displayName: string; work: st
   return AI_PERSONAS.map((p) => ({ id: p.id, displayName: p.displayName, work: p.work }));
 }
 
+/** 訊息保留上限：避免長局／洗版讓每次 state_update 重播無限成長的訊息陣列。 */
+const MAX_STORED_MESSAGES = 1000;
+
 export function pushMessage(s: RoomState, m: ChatMessage): void {
   // 依 channel 標記原樣存放；可見性裁剪統一由 projectStateFor 處理。
   s.messages.push(m);
+  if (s.messages.length > MAX_STORED_MESSAGES) {
+    s.messages.splice(0, s.messages.length - MAX_STORED_MESSAGES);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -216,14 +227,33 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
   const players = seatedPlayers(s);
   const n = players.length;
 
-  if (n < MIN_PLAYERS || n > MAX_PLAYERS) {
+  const cfg = s.config ?? s.configDraft;
+  const small = cfg.mode === 'small';
+
+  // V4：派對模式最少 5 人（真人不足請開 AI 補位或改玩輕量模式）；
+  // 輕量模式固定 3～4 人，角色由伺服端自動配牌，不檢查角色總數。
+  if (small) {
+    if (n < SMALL_MIN_PLAYERS || n > SMALL_MAX_PLAYERS) {
+      return {
+        ok: false,
+        reason: `輕量模式限 ${SMALL_MIN_PLAYERS}～${SMALL_MAX_PLAYERS} 人（目前 ${n} 人）；5 人以上請改用派對模式`,
+      };
+    }
+  } else if (n < MIN_PLAYERS || n > MAX_PLAYERS) {
     return {
       ok: false,
-      reason: `入座人數須為 ${MIN_PLAYERS}～${MAX_PLAYERS} 人（目前 ${n} 人）`,
+      reason: `派對模式入座人數須為 ${MIN_PLAYERS}～${MAX_PLAYERS} 人（目前 ${n} 人）；不足 ${MIN_PLAYERS} 人請開啟 AI 或改用輕量模式`,
     };
   }
 
-  const cfg = s.config ?? s.configDraft;
+  if (small) {
+    const notReadySmall = players.filter((p) => !p.ready);
+    if (notReadySmall.length > 0) {
+      return { ok: false, reason: `尚有 ${notReadySmall.length} 位玩家未準備` };
+    }
+    return { ok: true, reason: null };
+  }
+
   const total = configTotal(cfg);
   if (total !== n) {
     return { ok: false, reason: `角色總數（${total}）必須等於入座人數（${n}）` };
@@ -351,7 +381,9 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
   };
 
   // 狼隊資訊：只給狼陣營，內容只有 playerId，不含任何 role。
-  const wolfTeammates: string[] = isWolf
+  // V4 輕量模式：狼人之間**互不相認**（狼數 0/2/3 不確定，若互認會讓 2 狼 3 人局好人必敗）。
+  const smallMode = (s.config?.mode ?? s.configDraft.mode) === 'small';
+  const wolfTeammates: string[] = isWolf && !smallMode
     ? s.seats
         .filter(
           (st) =>
@@ -492,6 +524,11 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     publicRoleConfig: s.publicRoleConfig.map((r) => ({ ...r })),
     speechUnlimited: (s.config?.speechSeconds ?? s.configDraft.speechSeconds) === 0,
     aiRoster: aiRosterForClient(),
+    // V3 靈魂互換：公開發動次數（不含誰換到什麼角色）。
+    soulSwapCount: s.soulSwapCount,
+    // V4：模式與輕量模式題目（公開；派對模式 smallTopic 恆為空字串）。
+    mode: s.config?.mode ?? s.configDraft.mode,
+    smallTopic: (s.config?.mode ?? s.configDraft.mode) === 'small' ? s.configDraft.smallTopic : '',
   };
 }
 

@@ -73,10 +73,12 @@ const witch: RoleHandler = (state, _actorId, targetId) => {
 
   if (intent === 'save') {
     if (na.witchSaveUsed) return; // 已用過
-    na.witchSaveUsed = true;
-    // 只能救當夜被刀者；空刀或藥已用視為不用藥，不報錯
-    na.witchSaveTarget = na.wolfTarget && livingPlayers(state).some((s) => s.playerId === na.wolfTarget)
+    // 只能救當夜被刀者；空刀（沒有人被刀）視為不用藥，**不消耗解藥**。
+    const victim = na.wolfTarget && livingPlayers(state).some((s) => s.playerId === na.wolfTarget)
       ? na.wolfTarget : null;
+    if (!victim) { na.witchSaveTarget = null; return; }
+    na.witchSaveUsed = true;
+    na.witchSaveTarget = victim;
     return;
   }
   if (intent === 'poison') {

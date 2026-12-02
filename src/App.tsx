@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket, typedSocket } from './socket.js';
 import { useMuted, setMuted, playSfx } from './audio.js';
-import { startBgm, stopBgm } from './bgm.js';
+import { setBgmScene, stopBgm } from './bgm.js';
 import type {
   ChatMessage,
   PublicState,
@@ -10,6 +10,8 @@ import type {
   KickedPayload,
 } from '../shared/types.js';
 import Entry from './views/Entry.js';
+import DocOverlay from './components/DocOverlay.js';
+import copyrightMd from './content/copyright.md?raw';
 import Lobby from './views/Lobby.js';
 import Game from './views/Game.js';
 
@@ -55,6 +57,8 @@ export default function App() {
   const stateRef = useRef<PublicState | null>(null);
   stateRef.current = state;
   const joinedRef = useRef(false);
+  // 是否曾經成功入房過：用來分辨「首次載入必回的 NO_SESSION」與「登入後 session 失效」。
+  const everJoinedRef = useRef(false);
   joinedRef.current = joined;
 
   // socket 事件 handler 用 ref 讀最新值，避免 stale closure（登入中重連不誤判）。
@@ -192,6 +196,7 @@ export default function App() {
 
     const onJoined = () => {
       joinedRef.current = true;
+      everJoinedRef.current = true;
       setJoined(true);
       setErrorMsg(null);
       setAuth('idle');
@@ -200,10 +205,17 @@ export default function App() {
 
     const onJoinFailed = (p: ErrorPayload) => {
       setJoined(false);
+      joinedRef.current = false;
       setState(null);
       setView('entry');
       stopBgm();
       setAuth('idle');
+      // 首次載入（還沒登入過）伺服端一定回 NO_SESSION，這是正常流程，
+      // 不應該在登入頁顯示紅字錯誤。登入後 session 失效才提示。
+      if (p.code === 'NO_SESSION' && !everJoinedRef.current) {
+        setErrorMsg(null);
+        return;
+      }
       setErrorMsg(p.message || '尚未登入，請輸入密碼與暱稱');
       // 欄位保留：不遞增 entryKey，Entry 不清空輸入。
     };
@@ -214,7 +226,6 @@ export default function App() {
       if (joinedRef.current || p.phase !== 'WAITING') {
         setView(p.phase === 'WAITING' ? 'lobby' : 'game');
         setAuth('idle'); // 進房後結束登入／加入中的忙碌
-        startBgm(); // 已登入進房才開始播放主要 BGM（循環）。
       }
     };
 
@@ -252,12 +263,12 @@ export default function App() {
       });
     };
 
-    const onGameOver = (p: { winner: 'wolf' | 'good' | null }) => {
+    const onGameOver = (p: { winner: 'wolf' | 'good' | 'draw' | null }) => {
       showToast({
         channel: 'system_log',
         senderId: null,
         nickname: '上帝',
-        text: p.winner === 'wolf' ? '狼人勝' : p.winner === 'good' ? '好人勝' : '遊戲結束',
+        text: p.winner === 'wolf' ? '狼人勝' : p.winner === 'good' ? '好人勝' : p.winner === 'draw' ? '平手・無人獲勝' : '遊戲結束',
         ts: Date.now(),
       });
     };
@@ -318,6 +329,20 @@ export default function App() {
   }, [connected, state?.phase]);
 
   const [muted] = useMuted();
+  const [showCopyright, setShowCopyright] = useState(false);
+
+  // V4 BGM 場景：
+  //   輕量模式 → 第一首（main）全程循環；
+  //   派對模式大廳（WAITING）→ 第二首（partyLobby）；
+  //   派對模式開局後 → 換回第一首（main）。
+  useEffect(() => {
+    if (!joined || !state) {
+      if (!joined) stopBgm();
+      return;
+    }
+    if (state.mode === 'small') setBgmScene('main');
+    else setBgmScene(state.phase === 'WAITING' ? 'partyLobby' : 'main');
+  }, [joined, state?.mode, state?.phase]);
 
   const renderToast = toast && (
     <div className="toast" role="status" onClick={() => setToast(null)}>
@@ -392,6 +417,20 @@ export default function App() {
         />
       )}
       <span className="sr-only" aria-hidden="true">{joined ? '已加入' : '未加入'}</span>
+      {joined && (
+        <footer className="app-copyright">
+          <button type="button" className="copyright-link" onClick={() => setShowCopyright(true)}>
+            版權申明
+          </button>
+        </footer>
+      )}
+      {showCopyright && (
+        <DocOverlay
+          title="著作權與免責聲明"
+          markdown={copyrightMd}
+          onClose={() => setShowCopyright(false)}
+        />
+      )}
     </div>
   );
 }

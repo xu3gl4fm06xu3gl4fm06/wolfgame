@@ -13,6 +13,9 @@ export function withRoles(roles: RoleCount[], base: GameConfig = DEFAULT_CONFIG)
     guardWitchConflict: base.guardWitchConflict,
     advanceWhenAllReady: base.advanceWhenAllReady,
     lastWordsSeconds: base.lastWordsSeconds,
+    soulSwap: base.soulSwap === true,
+    mode: base.mode === 'small' ? 'small' : 'standard',
+    smallTopic: typeof base.smallTopic === 'string' ? base.smallTopic.slice(0, 80) : '',
   };
 }
 

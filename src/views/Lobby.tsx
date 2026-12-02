@@ -22,8 +22,10 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
   const mySeat = seats.find((s) => s.playerId === self.playerId) ?? null;
   const iAmHost = self.isHost;
   const frozen = state.phase !== 'WAITING';
+  const smallMode = state.mode === 'small';
   const configTotalNum = totalOf(state.configDraft.roles);
-  const countMatches = configTotalNum === seated;
+  // V4：輕量模式由伺服端自動配牌，不需要「角色張數 = 入座人數」。
+  const countMatches = smallMode ? true : configTotalNum === seated;
   const canStart = state.canStart && countMatches && !frozen;
 
   // 「成為主持人」只在無主持人，或主持人離線時顯示。
@@ -103,7 +105,9 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
   // 統一文案：已入座 X 人／配置 Y 張牌，只講「還缺」一邊，不再同時出現「多了／還差」矛盾。
   const blockText = frozen
     ? '遊戲已開始'
-    : `已入座 ${seated} 人／配置 ${configTotalNum} 張牌，` +
+    : smallMode
+      ? `已入座 ${seated} 人，${state.startBlockReason ?? '符合開局條件'}`
+      : `已入座 ${seated} 人／配置 ${configTotalNum} 張牌，` +
       (configTotalNum > seated
         ? `還缺 ${configTotalNum - seated} 人入座`
         : seated > configTotalNum
@@ -114,7 +118,9 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
     <div className="lobby-wrap">
       <header className="lobby-head">
         <h1>等待大廳</h1>
-        <span className="lobby-meta">已入座 {seated} / {seats.length} 人</span>
+        <span className="lobby-meta">
+          {smallMode ? '輕量模式（3～4 人）' : '派對模式（5 人以上）'}・已入座 {seated} / {seats.length} 人
+        </span>
       </header>
 
       <div className="lobby-main">

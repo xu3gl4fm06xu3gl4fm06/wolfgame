@@ -166,7 +166,7 @@ function emitAck(st, event, payload) {
   });
 }
 
-test('AI 陪玩：主持人補位到 4 人、AI 抽角色、自動發言投票並推進到 GAME_OVER', { skip: PW ? false : 'TEST_PASSWORD 未設定' }, async () => {
+test('AI 陪玩：主持人補位到 5 人、AI 抽角色、自動發言投票並推進到 GAME_OVER', { skip: PW ? false : 'TEST_PASSWORD 未設定' }, async () => {
   const { proc, base } = await startServer();
   const ip = '198.51.100.31';
   let st = null;
@@ -182,11 +182,11 @@ test('AI 陪玩：主持人補位到 4 人、AI 抽角色、自動發言投票�
     st.socket.emit('ready', { ready: true });
     assert.ok(await waitFor(() => st.state && st.state.seats[0].ready === true), '主持人應已準備');
 
-    // 設定成 4 人板子（1 狼 3 民），加入 3 位 AI 補滿 4 人
+    // 設定成 5 人板子（1 狼 4 民），加入 4 位 AI 補滿 5 人（V4 派對模式最少 5 人）
     // sit / set_config / start_game 走的是不回應 ack 的包裝，改為等 state 變化。
     await emitAck(st, 'set_config', {
       config: {
-        roles: [{ roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 3 }],
+        roles: [{ roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 4 }],
         speechSeconds: 0,
         voteSeconds: 20,
         nightSeconds: 20,
@@ -199,14 +199,14 @@ test('AI 陪玩：主持人補位到 4 人、AI 抽角色、自動發言投票�
     });
     await waitFor(() => st.state && st.state.configDraft.roles.length === 2);
     const fill = await emitAck(st, 'fill_ai', {
-      personaIds: ['midoriya_izuku', 'bakugo_katsuki', 'akabane_karma'].filter(Boolean).slice(0, 3),
+      personaIds: ['midoriya_izuku', 'bakugo_katsuki', 'akabane_karma', 'koro_sensei'].filter(Boolean).slice(0, 4),
     });
     assert.equal(fill.ok, true, `fill_ai 應成功：${JSON.stringify(fill)}`);
 
-    assert.ok(await waitFor(() => st.state && st.state.seats.filter((s) => s.playerId).length === 4),
-      '應補到 4 人');
+    assert.ok(await waitFor(() => st.state && st.state.seats.filter((s) => s.playerId).length === 5),
+      '應補到 5 人');
     const aiSeats = st.state.seats.filter((s) => s.isAi === true);
-    assert.equal(aiSeats.length, 3, '應有 3 個 AI 座位');
+    assert.equal(aiSeats.length, 4, '應有 4 個 AI 座位');
     assert.ok(aiSeats.every((s) => s.nickname && s.nickname.length > 0), 'AI 應有角色名稱');
     // AI 不可成為主持人
     assert.equal(st.state.seats.filter((s) => s.isHost).length, 1, '主持人應只有 1 位');
@@ -216,7 +216,7 @@ test('AI 陪玩：主持人補位到 4 人、AI 抽角色、自動發言投票�
     st.socket.emit('start_game');
     assert.ok(await waitFor(() => st.state && st.state.phase !== 'WAITING'), '應已開局（離開等待大廳）');
     assert.equal(st.state.publicRoleConfig.length > 0, true, '應公開本局角色配置');
-    assert.equal(st.state.seats.filter((s) => s.isAi).length, 3, '開局後 AI 座位仍存在');
+    assert.equal(st.state.seats.filter((s) => s.isAi).length, 4, '開局後 AI 座位仍存在');
 
     // 關鍵：AI 必須自己把流程推完，不能卡在任何階段。
     // 一路觀察到 GAME_OVER（或至少走到白天並有人發言／投票）。
@@ -244,14 +244,14 @@ test('AI 陪玩：主持人補位到 4 人、AI 抽角色、自動發言投票�
     );
     assert.equal(reachedVoteOrLater, true, `AI 應推進投票之後，實際停在 ${st.state?.phase}`);
 
-    // 最終應能走到 GAME_OVER（4 人局，狼被投或好人被殺都會結束）
+    // 最終應能走到 GAME_OVER（5 人局，狼被投或好人被殺都會結束）
     const over = await waitFor(() => st.state && st.state.phase === 'GAME_OVER', 60000);
     assert.equal(over, true, `應走到 GAME_OVER，實際停在 ${st.state?.phase}（round=${st.state?.round}）`);
 
     // GAME_OVER 才公開全部角色
     assert.ok(st.state.revealedRoles, 'GAME_OVER 應公開全部角色');
     const revealed = Object.keys(st.state.revealedRoles);
-    assert.equal(revealed.length, 4, '應公開 4 位玩家的角色');
+    assert.equal(revealed.length, 5, '應公開 5 位玩家的角色');
     assert.ok(revealed.some((pid) => pid.startsWith('ai:')), '應包含 AI 的角色');
   } finally {
     try { stopAuto?.(); } catch { /* ignore */ }
@@ -287,13 +287,17 @@ test('AI 陪玩：非主持人不可加入／移除 AI，遊戲中不可操作',
     const deniedClear = await emitAck(guest, 'clear_ai');
     assert.equal(deniedClear.ok, false, '非主持人移除 AI 應被拒');
 
-    const ok = await emitAck(host, 'fill_ai', { personaIds: ['midoriya_izuku', 'bakugo_katsuki'] });
+    const ok = await emitAck(host, 'fill_ai', {
+      personaIds: ['midoriya_izuku', 'bakugo_katsuki', 'akabane_karma'],
+    });
     assert.equal(ok.ok, true, '主持人應可加入 AI');
+    assert.ok(await waitFor(() => host.state && host.state.seats.filter((s) => s.playerId).length === 5),
+      '應補到 5 人');
 
     // 開局後不可再改 AI
     await emitAck(host, 'set_config', {
       config: {
-        roles: [{ roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 3 }],
+        roles: [{ roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 4 }],
         speechSeconds: 0, voteSeconds: 20, nightSeconds: 20, lastWordsSeconds: 20,
         winCondition: 'slaughter_side', sheriffEnabled: false, guardWitchConflict: 'die',
         advanceWhenAllReady: true,

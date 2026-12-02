@@ -11,6 +11,7 @@ import type {
 import {
   SESSION_COOKIE, SPEECH_THROTTLE_MS, JWT_TTL_SECONDS,
   IDLE_RESET_MS, WAITING_SEAT_TTL_MS, ROLE_BY_ID, configTotal,
+  MAX_SMALL_TOPIC, SMALL_MAX_PLAYERS,
 } from '../shared/constants.js';
 import {
   verifyPassword, getClientIpFromRequest, getClientIpFromRaw,
@@ -42,6 +43,7 @@ interface SocketData {
   connIp?: string;
   authenticated?: boolean;
   lastSpeakAt?: number;
+  lastChatAt?: number;
 }
 
 interface AttachResult { ok: boolean; code?: string; message?: string }
@@ -109,6 +111,33 @@ function sendBanPage(res: import('express').Response): void {
   res.setHeader('Clear-Site-Data', '"cache", "storage"');
   res.type('html').send(BAN_PAGE);
 }
+
+// V4 資安修正：全站安全標頭（含 CSP）。放在最前層，連 Ban 頁與 API 都套用。
+// 目的：即使使用者打開瀏覽器 DevTools，也拿不到任何伺服端機密或原始碼；
+// 同時擋 clickjacking、MIME sniffing、外部資源注入。
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "media-src 'self'",
+  "connect-src 'self' ws: wss:",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+  "form-action 'self'",
+].join('; ');
+app.use((_req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  if (IS_PROD) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
 
 // express 最前層：命中黑名單的「網頁導覽」回 Ban 頁；其餘請求直接中止 TCP。
 app.use((req, res, next) => {
@@ -325,6 +354,19 @@ function driveAi(phase: Phase): void {
     return;
   }
 
+  // AI 獵人／狼王開槍：原本沒有這個分支，AI 一律等到逾時而不開槍。
+  if (phase === 'HUNTER_SHOOT') {
+    const shooter = state.hunterPending;
+    if (!isAiPlayer(shooter)) return;
+    guard(() => {
+      const cur = getState();
+      if (cur.hunterPending !== shooter) return;
+      const target = aiVoteTarget(cur, shooter!);
+      engine.apply({ type: 'HUNTER_SHOOT', shooterId: shooter!, targetId: target });
+    }, 900);
+    return;
+  }
+
   // 夜間行動階段：讓符合條件的 AI 依序提交
   const actors = livingPlayers(state)
     .map((s) => s.playerId!)
@@ -336,6 +378,35 @@ function driveAi(phase: Phase): void {
       const seat = cur.seats.find((s) => s.playerId === pid);
       const role = seat?.role;
       if (!role) return;
+      // AI 丘比特：原本不會送 CUPID_LINK，導致有 AI 丘比特的局情侶機制完全不存在。
+      if (role === 'cupid') {
+        const living = livingPlayers(cur).map((x) => x.playerId!).filter(Boolean);
+        if (living.length >= 2) {
+          const a = living[Math.floor(Math.random() * living.length)]!;
+          const rest = living.filter((x) => x !== a);
+          const b = rest[Math.floor(Math.random() * rest.length)]!;
+          engine.apply({ type: 'CUPID_LINK', actorId: pid, firstId: a, secondId: b });
+          cur.nightSubmitted[pid] = true;
+          engine.onActionComplete();
+        }
+        return;
+      }
+      // AI 女巫：原本永遠送「不用藥」，兩瓶藥整局不會使用。
+      if (role === 'witch') {
+        const na = cur.nightActions;
+        const victim = na.wolfTarget;
+        const canSave = !na.witchSaveUsed && !!victim;
+        const canPoison = !na.witchPoisonUsed;
+        if (canSave && Math.random() < 0.7) {
+          engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId: victim, action: 'save' });
+        } else if (canPoison && Math.random() < 0.35) {
+          engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId: aiNightTarget(cur, pid), action: 'poison' });
+        } else {
+          engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId: null, action: 'skip' });
+        }
+        engine.onActionComplete();
+        return;
+      }
       const targetId = aiNightTarget(cur, pid);
       engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId });
       // 與真人路徑一致：提交後檢查是否全員已行動，是就提前推進夜晚。
@@ -353,7 +424,8 @@ let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
 function anySeatedOnline(): boolean {
-  return seatedPlayers(getState()).some((s) => s.online);
+  // V4 修正：AI 座位永遠 online，若計入會讓「20 分鐘閒置清空」永遠不觸發。
+  return seatedPlayers(getState()).some((s) => s.online && !isAiPlayer(s.playerId));
 }
 
 function cancelIdleTimer(): void {
@@ -449,7 +521,15 @@ function emitStateTo(socketId: string, playerId: string): void {
   broadcaster.sendTo(socketId, playerId);
 }
 
+const speakerGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function cancelSpeakerGrace(playerId: string): void {
+  const t = speakerGraceTimers.get(playerId);
+  if (t) { clearTimeout(t); speakerGraceTimers.delete(playerId); }
+}
+
 function finishAttach(state: RoomState, playerId: string, socketId: string): void {
+  cancelSpeakerGrace(playerId);
   assignHostIfNeeded(state);
   socketIds.set(playerId, socketId);
   clearSeatTtl(playerId);
@@ -478,6 +558,16 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     if (sameNick.online) {
       return { ok: false, code: 'NICKNAME_TAKEN', message: '此暱稱已被使用，請換一個' };
     }
+    // V4 資安修正：遊戲進行中不得用「同暱稱」接管離線座位。
+    // 否則任何知道共用密碼的人都能冒用斷線玩家的角色、甚至搶走主持人權限。
+    // 遊戲中請用原裝置／原 cookie 重連；等待大廳仍允許同暱稱接回（沒有角色可偷）。
+    if (state.phase !== 'WAITING') {
+      return {
+        ok: false,
+        code: 'NICKNAME_TAKEN',
+        message: '遊戲進行中無法用暱稱接管座位，請用原本的裝置／瀏覽器重連',
+      };
+    }
     const oldPlayerId = sameNick.playerId;
     if (oldPlayerId) {
       clearSeatTtl(oldPlayerId);
@@ -486,6 +576,8 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     sameNick.playerId = playerId;
     sameNick.nickname = nickname;
     sameNick.online = true;
+    // 接管不繼承主持人；主持人離線時可用「成為主持人」重新認領。
+    sameNick.isHost = false;
     finishAttach(state, playerId, socketId);
     return { ok: true };
   }
@@ -758,6 +850,11 @@ io.on('connection', (socket) => {
     const cfg = cloneConfig(data.config);
     if (!cfg) { socket.emit('error', { code: 'CONFIG_INVALID', message: '設定不合法' }); return; }
     cfg.sheriffEnabled = false; // Phase 1 強制關閉
+    // V3 高階玩法：舊版前端可能不帶 soulSwap，缺省視為關閉。
+    cfg.soulSwap = cfg.soulSwap === true;
+    // V4：模式與輕量模式題目（舊版前端不帶 → 派對模式、題目空字串）。
+    cfg.mode = cfg.mode === 'small' ? 'small' : 'standard';
+    cfg.smallTopic = typeof cfg.smallTopic === 'string' ? cfg.smallTopic.slice(0, MAX_SMALL_TOPIC) : '';
     state.configDraft = cfg;
     broadcaster.broadcast();
   }));
@@ -786,6 +883,11 @@ io.on('connection', (socket) => {
 
   on('night_action', g('night_action', ({ playerId }, data) => {
     const state = getState();
+    const actorSeat = findSeatByPlayerId(state, playerId);
+    // V4 資安修正：已出局玩家不得再執行任何夜間技能（死者女巫仍可下毒、死者守衛仍可守人）。
+    if (!actorSeat || actorSeat.alive !== true) {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '你已出局，無法行動' }); return;
+    }
     // v3 獄卒：被關押者當夜所有夜間技能一律靜默忽略（不回錯誤、不執行 handler，
     // 避免洩漏被關押狀態）。仍標記已提交並觸發 onActionComplete，讓夜晚流程不被卡住。
     if (state.nightActions.jailTarget === playerId) {
@@ -793,9 +895,16 @@ io.on('connection', (socket) => {
       engine.onActionComplete();
       return;
     }
-    const role = findSeatByPlayerId(state, playerId)?.role;
+    const role = actorSeat.role;
     if (!role || !roleCanAct(state.phase, role)) {
       socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是你的夜間行動階段' }); return;
+    }
+    // 同一夜只能提交一次（防止女巫同夜先解毒再下毒；女巫兩瓶藥跨夜仍可各自使用）。
+    if (state.nightSubmitted[playerId] === true) {
+      socket.emit('error', role === 'witch'
+        ? { code: 'WITCH_DOUBLE_USE', message: '同夜不可同時使用解藥與毒藥' }
+        : { code: 'ALREADY_USED', message: '本夜已送出過行動' });
+      return;
     }
     // 女巫同夜不可雙用
     if (role === 'witch') {
@@ -806,14 +915,10 @@ io.on('connection', (socket) => {
       if (data.action === 'poison' && na.witchPoisonUsed) {
         socket.emit('error', { code: 'WITCH_DOUBLE_USE', message: '毒藥已用過' }); return;
       }
-      if (na.witchSaveUsed && na.witchPoisonUsed) {
-        socket.emit('error', { code: 'WITCH_DOUBLE_USE', message: '同夜不可同時使用解藥與毒藥' }); return;
-      }
-      if ((data.action === 'save' && na.witchPoisonUsed) || (data.action === 'poison' && na.witchSaveUsed)) {
-        socket.emit('error', { code: 'WITCH_DOUBLE_USE', message: '同夜不可同時使用解藥與毒藥' }); return;
-      }
+      // 註：這裡只檢查「該瓶藥是否已用過」。同夜不可雙用已由上面的
+      // nightSubmitted 單次提交檢查擋下；舊版把「另一瓶藥用過」也當成同夜雙用，
+      // 導致第 1 夜用解藥後，之後每一夜的毒藥都被誤擋（已修正）。
     }
-    state.nightSubmitted[playerId] = true;
     engine.apply({ type: 'NIGHT_ACTION', actorId: playerId, role, targetId: data.targetId ?? null, action: data.action });
     engine.onActionComplete();
   }));
@@ -835,6 +940,16 @@ io.on('connection', (socket) => {
     // 注意：發言不推進輪次，只靠 end_speech 或逾時
   }));
 
+  on('force_advance', g('force_advance', ({ playerId }) => {
+    const state = getState();
+    const me = findSeatByPlayerId(state, playerId);
+    if (!me?.isHost) { socket.emit('error', { code: 'NOT_HOST', message: '僅主持人可強制換人' }); return; }
+    if (state.phase !== 'DAY_SPEECH' && state.phase !== 'LAST_WORDS') {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是發言階段' }); return;
+    }
+    engine.apply({ type: state.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
+  }));
+
   on('end_speech', g('end_speech', ({ playerId }) => {
     const state = getState();
     if (state.currentSpeakerId !== playerId) {
@@ -845,8 +960,27 @@ io.on('connection', (socket) => {
 
   on('vote', g('vote', ({ playerId }, data) => {
     const state = getState();
+    // V4 資安修正：投票只能在投票階段、且只有存活玩家可投；目標必須是存活玩家
+    // （PK 時必須是候選人）。避免「全投已死者」讓當日無人出局、或假 id 卡遺言。
+    if (state.phase !== 'DAY_VOTE' && state.phase !== 'EXILE_PK') {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是投票階段' }); return;
+    }
+    const voter = findSeatByPlayerId(state, playerId);
+    if (!voter || voter.alive !== true) {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '你已出局，無法投票' }); return;
+    }
+    const targetId: string | null = data.targetId ?? null;
+    if (targetId !== null) {
+      const target = findSeatByPlayerId(state, targetId);
+      if (!target || target.alive !== true) {
+        socket.emit('error', { code: 'INVALID_TARGET', message: '只能投給存活玩家' }); return;
+      }
+      if (state.phase === 'EXILE_PK' && !state.pkCandidates.includes(targetId)) {
+        socket.emit('error', { code: 'INVALID_TARGET', message: 'PK 只能投給候選人' }); return;
+      }
+    }
     const evt = state.phase === 'EXILE_PK' ? 'PK_VOTE' : 'VOTE';
-    engine.apply({ type: evt, voterId: playerId, targetId: data.targetId ?? null } as any);
+    engine.apply({ type: evt, voterId: playerId, targetId } as any);
     engine.onActionComplete();
   }));
 
@@ -860,6 +994,10 @@ io.on('connection', (socket) => {
 
   on('chat_dead', g('chat_dead', ({ playerId }, data) => {
     const state = getState();
+    // V4 資安修正：死者頻道也要節流，避免單一死者洗版放大廣播。
+    const nowDead = Date.now();
+    if (socket.data.lastChatAt && nowDead - socket.data.lastChatAt < 1000) return;
+    socket.data.lastChatAt = nowDead;
     const allowed = assertDeadChatAllowed(state, playerId);
     if (!allowed.ok) { socket.emit('error', { code: allowed.code!, message: allowed.message! }); return; }
     const msg: ChatMessage = {
@@ -1028,7 +1166,9 @@ io.on('connection', (socket) => {
     const requested: string[] = Array.isArray(payload?.personaIds) ? payload.personaIds : [];
     // 未指定就依序把 9 位角色補滿空位。
     const ids = requested.length > 0 ? requested : publicAiRoster().map((p) => p.id);
-    const added = fillWithAi(state, ids);
+    // V4：輕量模式最多補到 4 人（3～4 人為該模式的合法範圍），派對模式補到 10 人。
+    const aiMaxSeats = state.configDraft.mode === 'small' ? SMALL_MAX_PLAYERS : undefined;
+    const added = fillWithAi(state, ids, aiMaxSeats);
     if (added === 0) {
       replyAck(ack, { ok: false, error: { code: 'INVALID_TARGET', message: '沒有可加入的 AI 或座位已滿' } });
       return;
@@ -1038,7 +1178,8 @@ io.on('connection', (socket) => {
     const n = seatedPlayers(state).length;
     const cfg = state.configDraft;
     let total = configTotal(cfg);
-    if (total < n) {
+    // V4：輕量模式由伺服端自動配牌，不需要也不應該調整角色草稿。
+    if (cfg.mode !== 'small' && total < n) {
       const wolves = cfg.roles.filter((r) => ROLE_BY_ID[r.roleId]?.camp === 'wolf')
         .reduce((a, r) => a + r.count, 0);
       if (wolves === 0) {
@@ -1132,6 +1273,9 @@ io.on('connection', (socket) => {
   // ghost_reply 協定無 ack，沿用 on + g（validatePayload + NO_SESSION）。
   on('ghost_reply', g('ghost_reply', ({ playerId }, data) => {
     const state = getState();
+    const nowGhost = Date.now();
+    if (socket.data.lastChatAt && nowGhost - socket.data.lastChatAt < 1000) return;
+    socket.data.lastChatAt = nowGhost;
     const allowed = assertGhostChatAllowed(state, playerId);
     if (!allowed.ok) {
       socket.emit('error', { code: allowed.code!, message: allowed.message! });
@@ -1164,6 +1308,20 @@ io.on('connection', (socket) => {
       const seat = findSeatByPlayerId(state, playerId);
       if (seat) seat.online = false; // 保留 playerId / role，供重新整理 resume
       if (state.phase === 'WAITING') scheduleSeatTtl(playerId, state.phase);
+      // V4 修正：持麥者斷線時，給 8 秒重連寬限；逾時自動換下一位，
+      // 避免 speechSeconds=0（預設不限時）時整局永久卡在該回合。
+      if ((state.phase === 'DAY_SPEECH' || state.phase === 'LAST_WORDS') && state.currentSpeakerId === playerId) {
+        const token = state.phaseToken;
+        const timer = setTimeout(() => {
+          speakerGraceTimers.delete(playerId);
+          const cur = getState();
+          if (cur.currentSpeakerId !== playerId) return;
+          if (cur.phaseToken !== token) return;
+          if (cur.phase !== 'DAY_SPEECH' && cur.phase !== 'LAST_WORDS') return;
+          engine.apply({ type: cur.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
+        }, 8000);
+        speakerGraceTimers.set(playerId, timer);
+      }
     }
     maybeScheduleIdle();
     broadcaster.broadcast();

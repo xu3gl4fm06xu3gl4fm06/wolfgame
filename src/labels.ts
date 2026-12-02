@@ -46,9 +46,10 @@ export const SPEECH_PHASES: Phase[] = ['DAY_SPEECH', 'LAST_WORDS'];
 
 export const VOTE_PHASES: Phase[] = ['DAY_VOTE', 'EXILE_PK'];
 
-export function winnerLabel(winner: 'wolf' | 'good' | null): string {
+export function winnerLabel(winner: 'wolf' | 'good' | 'draw' | null): string {
   if (winner === 'wolf') return '狼人勝';
   if (winner === 'good') return '好人勝';
+  if (winner === 'draw') return '平手・無人獲勝';
   return '勝負未定';
 }
 

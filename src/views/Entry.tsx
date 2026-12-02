@@ -1,5 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { MAX_PASSWORD_INPUT, MAX_NICKNAME } from '../../shared/constants.js';
+import Logo from '../components/Logo.js';
+import DocOverlay from '../components/DocOverlay.js';
+import manualMd from '../content/manual.md?raw';
 
 interface LoginResult {
   ok: boolean;
@@ -18,6 +21,7 @@ export default function Entry({ errorMsg, busy, onSubmit }: Props) {
   const [password, setPassword] = useState('');
   const [nickname, setNickname] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [showManual, setShowManual] = useState(false);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -43,6 +47,7 @@ export default function Entry({ errorMsg, busy, onSubmit }: Props) {
   return (
     <div className="entry-wrap">
       <form className="entry-card panel" onSubmit={submit} autoComplete="off">
+        <Logo size={104} className="entry-logo" />
         <h1 className="entry-title">暴牙狼人殺</h1>
         <p className="entry-sub">請輸入密碼與暱稱</p>
 
@@ -76,8 +81,18 @@ export default function Entry({ errorMsg, busy, onSubmit }: Props) {
         <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
           {busy ? '登入中…' : '進入'}
         </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-block entry-manual-btn"
+          onClick={() => setShowManual(true)}
+        >
+          遊玩說明
+        </button>
         <p className="entry-foot">僅限受邀玩家，請勿分享密碼。</p>
       </form>
+      {showManual && (
+        <DocOverlay title="遊戲說明書" markdown={manualMd} onClose={() => setShowManual(false)} />
+      )}
     </div>
   );
 }

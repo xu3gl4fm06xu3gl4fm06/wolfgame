@@ -1,6 +1,9 @@
-# 暴牙狼人殺（wolfgame V3）
+# 暴牙狼人殺（wolfgame V4）
 
-單房間、文字輪麥的暴牙狼人殺網頁。前後端即時同步，伺服端全自動上帝（發牌、夜晚結算、白天輪麥、投票、勝負判定），前端以 `state_update` 的 `PublicState` 為唯一真值來源，自己不推導他人角色。入場需密碼門禁，最多 10 人入座、**4～10 人開局**（最少人數由 5 人下修為 4 人，見「本次改版功能與操作」）。
+單房間、文字輪麥的暴牙狼人殺網頁。前後端即時同步，伺服端全自動上帝（發牌、夜晚結算、白天輪麥、投票、勝負判定），前端以 `state_update` 的 `PublicState` 為唯一真值來源，自己不推導他人角色。入場需密碼門禁，最多 10 人入座，兩種模式：
+
+- **派對模式**：5～10 人，完整夜間流程與全部角色（V4 把最少人數由 4 人**改回 5 人**）。真人不足 5 人時須開啟 AI 陪玩補位。
+- **輕量模式**：3～4 人，沒有夜晚、只有村民與狼人，討論後投票一次定勝負（見 `docs/phase4-rules.md`）。
 
 > 本專案狀態保存在**伺服器記憶體**（單例 `RoomState`）。這對免費部署的休眠／重啟行為影響很大，請務必讀「15.6 休眠與保活」與「查證更正與爭議」h 點；另注意**應用程式本身的 20 分鐘閒置清空**與 Render Free 的 15 分鐘休眠是兩個不同觸發點，見第八節與「本次改版功能與操作」。
 
@@ -14,7 +17,7 @@
 - **後端**：Express 4（HTTP `/api/login`、`/api/health`、`/api/logout`、dev-only `/api/test/reset`）、Socket.IO 4（即時事件）。
 - **前端**：React 19 + Vite 7 + TypeScript（ESM，`"type": "module"`）。登入採明確狀態機（`idle / loggingIn / joining`），解決過去「輸入一次後跳出連線中斷、必須填兩次」。
 - **安全**：SHA-256 密碼雜湊 + `timingSafeEqual`、以 `JWT_SECRET` 簽章的 session cookie（附 **session epoch**，關閉房間／閒置清空／重啟後舊 cookie 失效）、IP 登入失敗永久封鎖（密碼錯誤**超過 5 次**，即第 6 次，直接靜默切斷該 IP 的所有 HTTP／Socket.IO 連線，不回狀態碼、不回訊息、不再服務；`MAX_ATTEMPTS=5`，無 15 分鐘視窗）與連線數限制（**同 IP 10 條**、`MAX_TOTAL=20`）、伺服端視角裁剪（`projectStateFor`）。
-- **共用契約**：`shared/types.ts`、`shared/constants.ts`；`CONTRACT.md` 為內部介面契約。本次改版常數：`MIN_PLAYERS=4`、`MAX_PER_IP=10`、`IDLE_RESET_MS`（20 分）、`WAITING_SEAT_TTL_MS`（2 分）、`PRESET_QUICK_4`。
+- **共用契約**：`shared/types.ts`、`shared/constants.ts`；`CONTRACT.md` 為內部介面契約。本次改版常數：`MIN_PLAYERS=5`（派對模式）、`SMALL_MIN_PLAYERS=3`／`SMALL_MAX_PLAYERS=4`（輕量模式）、`MAX_PER_IP=10`、`IDLE_RESET_MS`（20 分）、`WAITING_SEAT_TTL_MS`（2 分）、`PRESET_QUICK_5`（舊 `PRESET_QUICK_4` 僅保留常數相容）。
 - **部署**：Oracle Cloud Always Free ARM + Cloudflare Tunnel（首選）／**Render Free Web Service（保底，目前實際上線）**。現行對外網址 `https://wolfgame-dqvd.onrender.com`。
 
 ## 二、本地啟動
@@ -38,7 +41,9 @@ npm run audit          # npm audit --omit=dev
 
 測試檔案（以 repo 當下實際存在者為準）：
 
-- `tests/unit.test.mjs`：純函式規則單元測試（含 session epoch、revokedSessions、`MIN_PLAYERS=4`、陣營驗證、預言家查驗歷史、`allActionsSubmitted` 空行動也算提交、連線常數等）。
+- `tests/unit.test.mjs`：純函式規則單元測試（含 session epoch、revokedSessions、`MIN_PLAYERS=5`、陣營驗證、預言家查驗歷史、`allActionsSubmitted` 空行動也算提交、連線常數等）。
+- `tests/small-mode.test.mjs`：V4 輕量模式測試（常數、開局條件、配牌、無夜晚流程、單次投票勝負、0 狼和平村、平票、狼人不互見、AI 補位上限、真實 3 人 socket 對局）。
+- `tests/v4-ui.test.mjs`：V4 第二輪（模式改名、說明書／版權入口、狼頭標誌、BGM 分軌、無按鈕音效）靜態檢查。
 - `tests/full-game.test.mjs`：真實完整對局整合測試（跑到 `GAME_OVER`）。
 - `tests/room-lifecycle.test.mjs`：本次改版新增的房間生命週期整合測試（登入狀態機、關閉房間、踢人、離開、閒置清空、座位 TTL、同 IP 連線上限等），由測試隊員提供。
 
@@ -493,7 +498,7 @@ npm run audit          # npm audit --omit=dev
 | `render.yaml` | Render Blueprint（Free Web Service） |
 | `.env.example` | `PORT` / `JWT_SECRET` 範本 |
 | `scripts/acceptance.mjs` | 第 12 節自動驗收（PASS/FAIL/SKIP，需先 `npm run build`） |
-| `tests/unit.test.mjs` | 純函式規則單元測試（含 session epoch、`MIN_PLAYERS=4`、陣營驗證、seerHistory、13 角色逐項） |
+| `tests/unit.test.mjs` | 純函式規則單元測試（含 session epoch、`MIN_PLAYERS=5`、陣營驗證、seerHistory、13 角色逐項） |
 | `tests/full-game.test.mjs` | 真實完整對局整合測試（跑到 `GAME_OVER`） |
 | `tests/room-lifecycle.test.mjs` | 房間生命週期整合測試 |
 | `tests/phase2-rules.test.mjs` | 第二階段 13 角色純函式結算／視角裁剪／重置測試 |
@@ -502,6 +507,11 @@ npm run audit          # npm audit --omit=dev
 | `tests/phase3-rules.test.mjs` | 第三階段純函式規則／視角裁剪／資訊洩漏掃描測試 |
 | `tests/phase3.test.mjs` | 第三階段真實 socket 整合測試（發言多則／大廳聊天／幽靈私聊／獄卒局） |
 | `tests/ip-ban.test.mjs` | 密碼錯誤第 6 次後 IP 永久封鎖整合測試（HTTP／Socket.IO 皆靜默切斷） |
+| `tests/banStore.test.mjs` | 黑名單儲存層契約測試（GitHub Contents API／本機檔案，以 stub fetch 驗證） |
+| `tests/ai.test.mjs` | AI 陪玩真實 socket 整合測試（自動補滿 10 人、AI 自行行動到 `GAME_OVER`） |
+| `tests/phase3-v3.test.mjs` | V3 第 19～27 項與靈魂互換的靜態規則／資產檢查（V3-1～V3-13） |
+| `tests/soul-swap.test.mjs` | 靈魂互換測試（機率表、每晚抽取、一局一次、跟人／跟角色搬移、真實對局） |
+| `docs/phase3-v3-rules.md` | V3 第 19～27 項＋靈魂互換精確規則契約（含查證與爭議標註） |
 | `docs/phase2-rules.md` | 第二階段 13 角色精確規則契約 |
 | `docs/phase3-rules.md` | 第三階段 18 項改版精確規則契約（唯一依據，含查證誠實標註） |
 | `/sdcard/Download/DSH-Go/狼人殺專案/wolfgame-p2_作品說明書.txt` | 給非工程師使用者的白話說明書（本版，手機儲存，不在 repo 內） |
@@ -509,7 +519,7 @@ npm run audit          # npm audit --omit=dev
 
 ---
 
-## 十五、V3 改版（第 19～27 項）
+## 十五、V3 改版（第 19～27 項 ＋ 高階玩法「靈魂互換」）
 
 完整規則契約見 [`docs/phase3-v3-rules.md`](docs/phase3-v3-rules.md)（唯一依據，含查證與爭議標註）。本節摘要。
 
@@ -546,7 +556,7 @@ npm run audit          # npm audit --omit=dev
 
 - `npm run typecheck`：0 錯
 - `npm run build`：成功
-- `TEST_PASSWORD=<密碼> npm test`：**123 / 123 全綠**（新增 `tests/ai.test.mjs` 2 項、`tests/phase3-v3.test.mjs` 11 項、`tests/ip-ban.test.mjs` 2 項）
+- `TEST_PASSWORD=<密碼> npm test`：**144 / 144 全綠**（新增 `tests/ai.test.mjs` 2 項、`tests/phase3-v3.test.mjs` 13 項、`tests/ip-ban.test.mjs` 2 項、`tests/banStore.test.mjs` 6 項、`tests/soul-swap.test.mjs` 13 項）
 - `npm run acceptance`：`PASS 4 / FAIL 0 / SKIP 60`
 - `npm audit --omit=dev`：**0 弱點**（以 `overrides` 將 `ws` 升到 8.23.1，未降級 `socket.io-client`）
 - 密碼／Gemini 金鑰／GitHub 權杖明文掃描：**0 命中**
@@ -555,3 +565,131 @@ npm run audit          # npm audit --omit=dev
 
 依第 27 項**不部署**。未來要上線時，Render Dashboard 需補的環境變數：
 `GEMINI_API_KEY_1`、`GEMINI_API_KEY_2`、`BAN_STORE_REPO`、`BAN_STORE_TOKEN`（`BAN_STORE=github` 已在 `render.yaml`）。
+
+### 15.6 高階玩法：靈魂互換（本輪新增）
+
+規則全文見 [`docs/phase3-v3-rules.md`](docs/phase3-v3-rules.md) 第 10 節。摘要：
+
+| 項目 | 行為 |
+| --- | --- |
+| 開關 | `GameConfig.soulSwap`，**預設關閉**；只有主持人在等待大廳可切換，開局後凍結 |
+| 抽取時機 | 從「第 1 天結束 → 第 2 夜前」開始，**每一次白天→夜晚都抽一次** |
+| 機率 | 第 1 次 **50%**，之後每次 **+5%**，上限 **100%**（第 12 夜起必中） |
+| 次數 | **一局只會發動一次**；抽中後 `soulSwapCount = 1`，之後的夜晚不再抽取 |
+| 換誰 | **只有存活玩家**；已出局者角色凍結（否則 `GAME_OVER` 的身分公開會與實際經歷不符） |
+| 換什麼 | 存活玩家之間重新分配同一批角色 → 狼／好人存活數量不變，不可能一換就判勝負 |
+| 能力 | 角色一換，陣營、狼隊友、夜間可行動相位、白天技能、查驗可見性全部跟著變 |
+| 跟人 | 情侶、魅惑、白痴翻牌、禁言、幽靈私聊會話、替補標記、烏鴉加票 → **留在原玩家身上** |
+| 跟角色 | 預言家查驗歷史、偵探／騎士／長老次數、幽靈一次性私聊、女巫藥水、守衛／獄卒上一夜目標 → **跟著角色轉移** |
+| 公告 | 只有一句中性文字「「靈魂互換」發動：所有存活玩家的角色已重新分配…」，不透露誰換到什麼 |
+| 前端 | 大廳有主持人開關；對局頁顯示公開提示條 `⚠ 靈魂互換已發動 ×N` |
+
+**誠實標註**：這是自訂玩法，**沒有官方狼人殺規則可查**，上表每一條都是本專案依指示所做的裁決。
+「角色隨機重新抽取」實作為**保留角色多重集合的重新分配**，不是從完整牌堆重抽新牌；
+後者會讓狼數變動、可能一瞬間判出勝負或出現 0 狼殘局，若要做必須另外定義勝負規則。
+測試專用強制開關 `SOUL_SWAP_ROLL=always/never` 僅供自動測試，**正式環境請勿設定**。
+
+
+---
+
+## 十六、V4 改版（2026-12：派對模式 5 人起＋輕量模式）
+
+### 16.1 本次要求的兩件事
+
+1. **把「最少 4 人」改回 5 人**：`MIN_PLAYERS = 5`。派對模式 1～4 位真人時必須開啟 AI 陪玩補位，否則請改玩輕量模式。
+2. **新增輕量模式（3～4 人）**：建立在派對模式之上的變通版本，規則見 `docs/phase4-rules.md`。
+
+### 16.2 輕量模式摘要
+
+| 項目 | 規則 |
+| --- | --- |
+| 人數 | 3～4 人（真人＋AI；輕量模式 AI 最多補到 4 人） |
+| 角色 | 只有村民／狼人，沒有神職、沒有夜晚 |
+| 狼數 | 3 人局 0 或 2；4 人局 0、2 或 3；**不會剛好 1 狼**；**不公開** |
+| 狼人互見 | **否**（互認會讓 3 人 2 狼局好人必敗） |
+| 流程 | 開局直接進白天輪麥 → 全員投票一次 → 立刻結算，沒有 PK／遺言／第二輪 |
+| 勝負 | 投到狼＝好人勝；投到村民＝狼勝（0 狼局則平手）；沒人出局＝有狼則狼勝、0 狼則好人勝 |
+| 討論題目 | 主持人可填（≤80 字），開局公告給全體 |
+
+介面：等待大廳的「本局角色配置」最上方新增模式切換（一般／少人）；選輕量模式時
+角色庫與板子按鈕隱藏，改顯示題目輸入與規則說明；對局頁標題會顯示「輕量模式・」，
+並有一條公開提示條。GAME_OVER 新增「平手・無人獲勝」顯示。
+
+### 16.3 紅線與資訊邊界
+
+- 輕量模式的狼數、板子組成、誰是什麼角色**都不公開**；`publicRoleConfig` 固定為空。
+- `PublicSeat` 仍然沒有 `role`；狼人的 `wolfTeammates` 在輕量模式恆為空。
+- 密碼、金鑰、IP 名單照舊不入檔；單房間、無資料庫、無帳號、無語音等紅線不變。
+
+### 16.4 驗證結果（本機實跑）
+
+| 指令 | 結果 |
+| --- | --- |
+| `npm run typecheck` | 0 錯 |
+| `npm run build` | 成功（client `index-*.js`／`index-*.css` 重新產出） |
+| `npm test` | **157 個測試全數通過**（原 144 ＋ 新增 `tests/small-mode.test.mjs` 13 項；第二輪後為 166，見 17.5） |
+| `npm run acceptance` | PASS 13 / FAIL 0 / SKIP 52 / TOTAL 65（SKIP 照舊明確標示原因，非未驗證） |
+| `npm run audit` | 0 弱點 |
+
+原本以 4 人局撰寫的測試（`unit`、`phase2`、`phase2-rules`、`phase3`、`room-lifecycle`、
+`ai`、`soul-swap`）已同步改為 5 人局，規則斷言本身沒有放寬。
+
+### 16.5 部署與手機
+
+**本輪不部署、不操作手機**：只交付 `wolfgame_V4` 檔案與測試結果。
+
+
+---
+
+## 十七、V4 第二輪（2026-12：改名、說明書／版權、狼頭標誌、BGM 分軌）
+
+### 17.1 模式改名
+
+- 對外一律：**派對模式**（原「一般模式」）、**輕量模式**（原「少人模式」）。
+- 內部代號不動（`mode: 'standard'`／`'small'`），避免舊快取與既有測試失效；
+  對照寫在 `docs/phase4-rules.md` 開頭。
+- 涵蓋：登入後大廳標題、角色配置的模式切換與說明、對局頁標題與提示條、
+  開局條件錯誤訊息、上帝公告、文件與測試。
+
+### 17.2 說明書與版權聲明
+
+| 入口 | 位置 | 何時看得到 |
+| --- | --- | --- |
+| **遊玩說明** | 登入頁「進入」下方按鈕 | 不需登入 |
+| **版權申明** | 已登入畫面最下方灰色小字 | 輸入密碼進房後 |
+
+- 兩份原檔（`暴牙狼人殺_遊戲說明書.txt`、`暴牙狼人殺_版權與免責聲明.txt`）留在
+  `狼人殺專案` 資料夾，**沒有改動**；專案內複本為 `src/content/manual.md`、
+  `src/content/copyright.md`，由自製 Markdown 渲染器排版（標題／表格／清單／粗體／連結），
+  全螢幕面板可捲動、ESC 或點背景關閉。
+- 不使用 `dangerouslySetInnerHTML`。
+
+### 17.3 網站標誌
+
+- 新增純 SVG 狼頭徽記（沿用既有立繪的單線風格與低飽和配色），顯示於登入頁；
+  `public/favicon.svg` 作為分頁圖示。
+
+### 17.4 BGM（兩首分軌）
+
+| 曲目 | 處理 | 用在哪裡 |
+| --- | --- | --- |
+| `public/audio/bgm-main.mp3`（新 BGM） | 裁掉最後 1 秒、尾端 3 秒漸弱 | 輕量模式**全程**；派對模式**開局後** |
+| `public/audio/bgm-party-lobby.mp3`（舊 BGM） | 裁掉最後 9 秒、尾端 3 秒漸弱 | 派對模式**等待大廳** |
+
+- 兩首皆循環；切換時淡出／淡入，不會同時播放；登入後才播、回登入頁即停。
+- 靜音開關照舊；autoplay 被擋時靜默略過。
+- **按鈕不做任何點擊音效**；其餘情境音效沿用 V3 的合成短音，不當主 BGM。
+
+### 17.5 驗證（本機實跑）
+
+| 指令 | 結果 |
+| --- | --- |
+| `npm run typecheck` | 0 錯 |
+| `npm run build` | 成功 |
+| `npm test` | 166 個測試全數通過（157 ＋ 新增 `tests/v4-ui.test.mjs` 9 項） |
+| `npm run acceptance` | PASS 13 / FAIL 0 / SKIP 52 / TOTAL 65 |
+| `npm run audit` | 0 弱點 |
+
+### 17.6 部署與手機
+
+**本輪同樣不部署、不操作手機**：只交付 `wolfgame_V4` 檔案與測試結果。

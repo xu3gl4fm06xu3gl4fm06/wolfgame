@@ -139,7 +139,6 @@ test('elder：禁言指定後下一輪 setupSpeech 排除', () => {
 
 test('crow：night_action 寫入 crowTarget，DAWN 後轉 crowCurseForVote', () => {
   const s = gameState(['werewolf', 'crow', 'villager', 'villager']);
-  s.nightSubmitted.p2 = true;
   transition(s, { type: 'NIGHT_ACTION', actorId: 'p2', role: 'crow', targetId: 'p3' });
   assert.equal(s.nightActions.crowTarget, 'p3');
   // NIGHT_GUARD → WOLF → WITCH → SEER → DAWN，共 4 次才會進 resolveDawn。
@@ -229,7 +228,8 @@ test('substitute_villager：DESIGNATE_SUBSTITUTE 記錄公開標記', () => {
 });
 
 test('cupid：CUPID_LINK 建立情侶、一方死亡另一方殉情、third 計入好人', () => {
-  const s = gameState(['werewolf', 'cupid', 'villager', 'villager']);
+  // V4 派對模式最少 5 人：1 狼 1 丘比特 3 民
+  const s = gameState(['werewolf', 'cupid', 'villager', 'villager', 'villager']);
   assert.equal(canStartGame(s).ok, true, '含丘比特牌型應可開局（屠城：狼≥1且好人≥1）');
   transition(s, { type: 'CUPID_LINK', actorId: 'p2', firstId: 'p1', secondId: 'p3' });
   assert.deepEqual(s.lovers, ['p1', 'p3']);

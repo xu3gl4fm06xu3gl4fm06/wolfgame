@@ -220,11 +220,11 @@ test('phase3 局 1：同一持麥者可連續送出多則發言（不限總則�
   const { proc, base } = await startServer();
   const sts = [];
   try {
-    const S = await seatPlayers(base, ['多則甲', '多則乙', '多則丙', '多則丁'], sts);
+    const S = await seatPlayers(base, ['多則甲', '多則乙', '多則丙', '多則丁', '多則戊'], sts);
     // speechSeconds=0 → 不限時，DAY_SPEECH 不設逾時 timer
     await beginGame(S, config([
       { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
-      { roleId: 'villager', count: 2 },
+      { roleId: 'villager', count: 3 },
     ], { speechSeconds: 0, nightSeconds: 2 }));
 
     const reached = await drive(S, {
@@ -273,7 +273,7 @@ test('phase3 局 2：WAITING 大廳聊天全體可見，開局後清空且不帶
   const { proc, base } = await startServer();
   const sts = [];
   try {
-    const S = await seatPlayers(base, ['大廳甲', '大廳乙', '大廳丙', '大廳丁'], sts);
+    const S = await seatPlayers(base, ['大廳甲', '大廳乙', '大廳丙', '大廳丁', '大廳戊'], sts);
     const [A, B] = S;
     A.socket.emit('chat_lobby', { text: '等待時閒聊一' });
     B.socket.emit('chat_lobby', { text: '等待時閒聊二' });
@@ -290,7 +290,7 @@ test('phase3 局 2：WAITING 大廳聊天全體可見，開局後清空且不帶
     // 開局後 lobby_chat 應清空
     await beginGame(S, config([
       { roleId: 'werewolf', count: 1 }, { roleId: 'seer', count: 1 },
-      { roleId: 'villager', count: 2 },
+      { roleId: 'villager', count: 3 },
     ], { nightSeconds: 2 }));
     const cleared = await waitFor(
       () => S.every((s) => !s.state?.messages?.some((m) => m.channel === 'lobby_chat')),

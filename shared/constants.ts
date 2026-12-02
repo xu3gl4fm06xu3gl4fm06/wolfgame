@@ -2,8 +2,17 @@
 import type { GameConfig, RoleCount, RoleDef, RoleId } from './types.js';
 
 export const MAX_SEATS = 10;
-export const MIN_PLAYERS = 4;
+/**
+ * V4：派對模式最少 5 人（標準狼人殺的最低成立人數）。
+ * 真人不足 5 人時必須開啟 AI 補位，否則請改用「輕量模式」。
+ */
+export const MIN_PLAYERS = 5;
 export const MAX_PLAYERS = 10;
+/** V4：輕量模式人數範圍（專為 3～4 人設計）。 */
+export const SMALL_MIN_PLAYERS = 3;
+export const SMALL_MAX_PLAYERS = 4;
+/** V4：輕量模式討論題目長度上限。 */
+export const MAX_SMALL_TOPIC = 80;
 
 // 密碼錯誤「超過」此數（第 MAX_ATTEMPTS+1 次）即永久封鎖該 IP，無 15 分鐘視窗。
 export const MAX_ATTEMPTS = 5;
@@ -88,9 +97,70 @@ export const DEFAULT_CONFIG: GameConfig = {
   guardWitchConflict: 'die',
   advanceWhenAllReady: true,
   lastWordsSeconds: 60,
+  soulSwap: false, // V3 高階玩法：預設關閉，主持人可於等待大廳開啟
+  mode: 'standard', // V4：預設派對模式；輕量模式由主持人切換
+  smallTopic: '', // V4：輕量模式討論題目（可留空）
 };
 
+// ---------------------------------------------------------------------------
+// V3 高階玩法：靈魂互換（機率表）
+// ---------------------------------------------------------------------------
+
+/** 第 1 次抽取（第 1 天結束 → 第 2 夜前）的觸發機率（百分比）。 */
+export const SOUL_SWAP_BASE_PCT = 50;
+/** 之後每一次抽取增加的機率（百分比）。 */
+export const SOUL_SWAP_STEP_PCT = 5;
+
+/**
+ * 第 drawIndex 次抽取的觸發機率（百分比，整數）。
+ * drawIndex 從 1 開始：1 → 50%、2 → 55%、3 → 60% …，上限 100%。
+ * 對應關係：進入第 r 夜（r >= 2）時 drawIndex = r - 1。
+ */
+export function soulSwapChancePct(drawIndex: number): number {
+  const n = Math.max(1, Math.trunc(Number.isFinite(drawIndex) ? drawIndex : 1));
+  return Math.min(100, SOUL_SWAP_BASE_PCT + SOUL_SWAP_STEP_PCT * (n - 1));
+}
+
+// ---------------------------------------------------------------------------
+// V4：輕量模式（3～4 人）規則常數
+// ---------------------------------------------------------------------------
+
+/**
+ * 輕量模式允許的狼人數（不含 1 狼，因為狼人之間要能互相牽制／猜疑；
+ * 對應參考資料「狼數不會剛好 1 隻」）。
+ * - 3 人局：0 或 2 狼
+ * - 4 人局：0、2 或 3 狼
+ * 其餘座位一律補村民。狼數於開局時由伺服端隨機決定，且**不公開**。
+ */
+export const SMALL_WOLF_CHOICES: Record<number, number[]> = {
+  3: [0, 2],
+  4: [0, 2, 3],
+};
+
+/** 該人數是否可玩輕量模式。 */
+export function isSmallModeSize(n: number): boolean {
+  return Number.isInteger(n) && n >= SMALL_MIN_PLAYERS && n <= SMALL_MAX_PLAYERS;
+}
+
+/**
+ * 依人數抽出本局狼數。rand01 由呼叫端提供（伺服端用 crypto，測試可注入固定值）。
+ * 每個允許的狼數機率相同；人數不合法時回 0（呼叫端會先擋）。
+ */
+export function pickSmallWolfCount(n: number, rand01: number): number {
+  const list = SMALL_WOLF_CHOICES[n];
+  if (!list || list.length === 0) return 0;
+  const r = Number.isFinite(rand01) ? Math.min(0.999999, Math.max(0, rand01)) : 0;
+  return list[Math.floor(r * list.length)] ?? list[0]!;
+}
+
 // 內建板子（第 7 節）
+export const PRESET_QUICK_5: RoleCount[] = [
+  { roleId: 'werewolf', count: 1 },
+  { roleId: 'seer', count: 1 },
+  { roleId: 'villager', count: 3 },
+  // 1 狼 1 神（預言家）3 民
+];
+/** 舊版 4 人快速板子：V4 起派對模式最少 5 人，僅保留常數供舊資料／測試相容。 */
 export const PRESET_QUICK_4: RoleCount[] = [
   { roleId: 'werewolf', count: 1 },
   { roleId: 'seer', count: 1 },

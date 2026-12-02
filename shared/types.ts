@@ -27,6 +27,14 @@ export type RoleId =
   | 'ghost';
 
 export type Camp = 'wolf' | 'god' | 'villager' | 'third';
+/**
+ * V4 遊戲模式：
+ * - 'standard'：派對模式，完整夜間流程，至少 5 人（真人不足 5 人時須靠 AI 補位）。
+ * - 'small'：輕量模式，專為 3～4 人設計，沒有夜晚，討論後一次投票定勝負。
+ */
+export type GameMode = 'standard' | 'small';
+/** 勝負結果。'draw' 只會出現在輕量模式的 0 狼局（和平村卻放逐好人）。 */
+export type Winner = 'wolf' | 'good' | 'draw';
 export type CheckResult = 'wolf' | 'good'; // 預言家查驗只區分「狼／非狼好人」
 export type WinCondition = 'slaughter_side' | 'slaughter_all';
 export type GuardWitchConflict = 'die' | 'live';
@@ -108,6 +116,17 @@ export interface GameConfig {
   guardWitchConflict: GuardWitchConflict;
   advanceWhenAllReady: boolean;
   lastWordsSeconds: number;
+  /**
+   * V3 高階玩法：靈魂互換。主持人於等待大廳開啟，開局後凍結。
+   * 開啟後，從「第 1 天結束進入第 2 夜」開始，每晚入夜前抽取一次：
+   * 第 1 次 50%，之後每次 +5%，上限 100%（見 shared/constants.ts 的 soulSwapChancePct）。
+   * **一局只會發動一次**：抽中後角色重新分配，之後的夜晚不再抽取。
+   */
+  soulSwap: boolean;
+  /** V4：遊戲模式（'standard' 一般／'small' 少人）。開局後凍結。 */
+  mode: GameMode;
+  /** V4：輕量模式的討論題目（主持人可留空，上限 80 字）。 */
+  smallTopic: string;
 }
 
 export interface Seat {
@@ -215,7 +234,7 @@ export interface RoomState {
   hunterPending: string | null; // 等待開槍的獵人
   killedTonight: string[]; // 本夜死者（供 DAWN 公告）
   exileTarget: string | null;
-  winner: 'wolf' | 'good' | null;
+  winner: Winner | null;
   sheriffId: string | null; // Phase 2 使用
   revealedRoles: Record<string, RoleId> | null; // 僅 GAME_OVER 後非 null
   started: boolean;
@@ -226,6 +245,16 @@ export interface RoomState {
    * CHECK_WIN 會直接跳回夜晚，整個白天的討論與投票被跳過（嚴重流程 bug）。
    */
   dayPhaseDoneThisRound: boolean;
+  /**
+   * V3 靈魂互換：本局已實際發動的次數（抽取失敗不計）。**一局最多一次**，故只會是 0 或 1。
+   * 成功發動後，之後的夜晚不再抽取。
+   */
+  soulSwapCount: number;
+  /**
+   * V4 輕量模式：本局實際狼人數（0/2/3）。**不可公開**，只在 GAME_OVER 後由
+   * revealedRoles 自然呈現；派對模式恆為 0。
+   */
+  smallWolfCount: number;
 }
 
 // ---------- 伺服端視角裁剪後的公開狀態 ----------
@@ -312,7 +341,7 @@ export interface PublicState {
   voteTargets: string[] | null; // DAY_VOTE/EXILE_PK 時可投票對象（PK 時為候選人）
   pkCandidates: string[];
   privateInfo: PublicPrivateInfo;
-  winner: 'wolf' | 'good' | null;
+  winner: Winner | null;
   revealedRoles: Record<string, RoleId> | null; // 僅 GAME_OVER
   hunterShooterId: string | null;
   lastWordsQueue: string[];
@@ -338,6 +367,12 @@ export interface PublicState {
   speechUnlimited: boolean;
   /** V3：可加入的 AI 陪玩角色清單（主持人選單用；不含任何 prompt）。 */
   aiRoster?: { id: string; displayName: string; work: string }[];
+  /** V3 靈魂互換：本局已發動次數（公開；0 = 從未發動）。 */
+  soulSwapCount: number;
+  /** V4：本局模式（公開；輕量模式前端會隱藏角色配置與夜晚相關提示）。 */
+  mode: GameMode;
+  /** V4：輕量模式討論題目（公開；派對模式為空字串）。 */
+  smallTopic: string;
 }
 
 // ---------- Socket.IO 事件協定（第 8 節） ----------
@@ -399,7 +434,7 @@ export interface SpeakerChangedPayload {
   deadline: number;
 }
 export interface GameOverPayload {
-  winner: 'wolf' | 'good' | null;
+  winner: Winner | null;
   roles: Record<string, RoleId>;
 }
 
@@ -429,6 +464,8 @@ export interface ClientToServerEvents {
   night_action: (p: NightActionPayload) => void;
   speak: (p: SpeakPayload) => void;
   end_speech: (p: EndSpeechPayload) => void;
+  /** V4：主持人強制換下一位發言者（僅 DAY_SPEECH／LAST_WORDS）。 */
+  force_advance: () => void;
   vote: (p: VotePayload) => void;
   hunter_shoot: (p: HunterShootPayload) => void;
   chat_dead: (p: ChatDeadPayload) => void;
