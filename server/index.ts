@@ -59,6 +59,8 @@ if (IS_PROD && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16)) 
 }
 
 const app = express();
+// 不透露伺服器框架（減少指紋資訊）。
+app.disable('x-powered-by');
 
 // ---- V3 永久 IP 黑名單 ----
 const banStore = createBanStore();
@@ -212,7 +214,10 @@ app.get('/api/health', (_req, res) => { res.status(200).json({ ok: true }); });
 
 if (IS_PROD) {
   app.use(express.static(CLIENT_DIR));
-  app.get(/^\/(?!api\/|socket\.io\/).*/, (_req, res) => {
+  app.get(/^\/(?!api\/|socket\.io\/).*/, (req, res) => {
+    // 只對「頁面導覽」回 index.html。帶副檔名的資產路徑若不存在就 404，
+    // 不要把 index.html 當成 .map／.json／.ts 回傳（避免掃描器誤判檔案存在）。
+    if (/\.[a-z0-9]{1,8}$/i.test(req.path)) { res.status(404).end(); return; }
     res.sendFile(path.join(CLIENT_DIR, 'index.html'));
   });
 }

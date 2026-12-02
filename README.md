@@ -692,4 +692,72 @@ npm run audit          # npm audit --omit=dev
 
 ### 17.6 部署與手機
 
-**本輪同樣不部署、不操作手機**：只交付 `wolfgame_V4` 檔案與測試結果。
+本輪（17 節）當下未部署；實際部署與資安修復見第十八節。
+
+
+---
+
+## 十八、V4 資安修復與正式上線（2026-12-03）
+
+### 18.1 修了什麼
+
+完整清單見 `docs/phase4-security.md`。重點：
+
+- **IP 信任**：`TRUST_PROXY`（render／cloudflare／none），預設只取 `X-Forwarded-For` 最右邊一跳；
+  客戶端自帶標頭不能再繞過永久封鎖或封鎖別人。
+- **死者不能行動**：夜間技能入口與狀態機雙重檢查 `alive`。
+- **女巫跨夜**：用過解藥後毒藥仍可用；同夜雙用改由「每夜只能提交一次」擋下；空刀夜不消耗解藥。
+- **獵人**：`HUNTER_SHOOT` 不再被其他事件提前結算，開槍不能被 `vote` 封包取消。
+- **投票驗證**：只能投存活玩家，PK 只能投候選人。
+- **訪客隔離**：`phase_changed`／`speaker_changed`／`game_over` 只發給已入房玩家。
+- **座位接管**：遊戲中不得用同暱稱接管離線座位；等待大廳可接回但不繼承主持人。
+- **卡局**：持麥者斷線 8 秒後自動換人；主持人另有「強制換人」。
+- **AI**：閒置清空不再被 AI 座位卡住；AI 會用藥、配對情侶、開槍、PK 只投候選人。
+- **安全標頭**：CSP、X-Frame-Options: DENY、nosniff、Referrer-Policy、Permissions-Policy、HSTS（production）。
+- **其他**：角色設定陣列上限與去重、死者／幽靈頻道節流、訊息上限 1000、
+  首次載入不再跳紅字、出局者投票改顯示「無法投票」、BGM 被 autoplay 擋後第一次手勢自動重播、
+  `x-powered-by` 關閉、不存在的資產路徑回 404（不再把 index.html 當成檔案回傳）。
+
+### 18.2 「按檢查就扒光」的實際防護
+
+DevTools 無法被網站禁止，但已確認：
+
+- production bundle 不含 `PASSWORD_HASH`、`JWT_SECRET`、Gemini 金鑰、GitHub PAT、伺服端函式名。
+- `dist` 沒有 source map；線上請求 `*.js.map` 回 404。
+- `/package.json`、`/server/index.ts`、`/README.md` 等路徑一律 404（不再回 index.html）。
+- 未登入連線收不到任何對局事件；角色／查驗／私聊都經 `projectStateFor` 裁剪。
+
+### 18.3 測試（本機實跑）
+
+| 指令 | 結果 |
+| --- | --- |
+| `npm run typecheck` | 0 錯 |
+| `npm run build` | 成功 |
+| `npm test` | **179 個測試全數通過**（166 ＋ 新增 `tests/v4-security-fixes.test.mjs` 12 項 ＋ 女巫空刀 1 項） |
+| `npm run acceptance` | PASS 13 / FAIL 0 / SKIP 52 / TOTAL 65 |
+| `npm run audit` | 0 弱點 |
+
+### 18.4 部署（Render Free，已上線）
+
+- GitHub：`xu3gl4fm06xu3gl4fm06/wolfgame` main，commit `c540e43`（V4 程式）與後續硬化 commit。
+- Render：手動 Deploy 成功，服務 live 於 <https://wolfgame-dqvd.onrender.com>。
+- 環境變數（Dashboard）：`NODE_ENV=production`、`JWT_SECRET`、`TRUST_PROXY=render`、
+  `GEMINI_API_KEY_1/2`、`BAN_STORE=github`、`BAN_STORE_REPO=xu3gl4fm06xu3gl4fm06/wolfgame-banlist`、
+  `BAN_STORE_TOKEN`（fine-grained／classic PAT，僅該 repo Contents 讀寫）。
+- 永久黑名單改用**私有 repo** `wolfgame-banlist`（`ban-list.json`），不再放公開位置。
+- 自動部署（autoDeploy）未開啟：push 後需到 Dashboard → Manual Deploy → Deploy latest commit。
+
+### 18.5 線上驗證（實際請求）
+
+- `/api/health` 200；首頁 200。
+- 回應標頭：CSP、X-Frame-Options、X-Content-Type-Options、Referrer-Policy、HSTS 全部存在。
+- 登入成功（HttpOnly cookie），3 人輕量模式實際開局到 `GAME_OVER`，房間可正常關閉。
+- 未登入訪客連線：`phase_changed`／`speaker_changed`／`game_over` 全部收不到。
+- bundle 掃描：無金鑰、無 source map、無伺服端原始碼。
+
+### 18.6 誠實限制
+
+- Render Free 閒置 15 分鐘會休眠，首次喚醒可能等 30～60 秒；這是平台行為。
+- 仍無法阻止使用者用 DevTools 看**自己的**畫面與封包；能保證的是伺服端不送出不該送的資料、
+  前端不含任何機密。
+- 自動部署未開啟，之後每次 push 都要手動按一次 Deploy。
