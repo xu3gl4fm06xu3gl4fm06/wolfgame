@@ -521,7 +521,7 @@ npm run audit          # npm audit --omit=dev
 | 20 | AI 陪伴遊玩，最多補到 10 人，AI 正常抽角色、讀全場對話、只發一則 | `server/ai.ts`：AI 為 `ai:<personaId>` 座位，走同一套 `dealRoles` 洗牌抽角；只讀 `system_log`／`public_speech`；輪到自己只送一則；投票與夜間行動由伺服端代送並觸發提前推進 |
 | 21 | 9 個動漫角色，逐個查證後設定個性，名字用正確寫法 | `server/aiPersonas.ts`（9 筆 persona＋範例台詞）；**「陳振宇」查證為誤寫，正名「成振宇」並在檔內註明** |
 | 22 | 網站改名「暴牙狼人殺」 | `index.html`／`Entry.tsx`／`package.json` 全部改；掃描確認無「私人狼人殺」殘留 |
-| 23 | BGM 裁掉最後 1 秒、尾部漸弱、登入後才播、循環 | `public/audio/wolf-bgm.mp3`（183.648s → 182.688s，尾部 3 秒漸弱）；`src/bgm.ts` 只在進房後播、回入口即停；全域靜音同時控制 BGM 與音效 |
+| 23 | BGM 裁掉最後 1 秒、尾部漸弱、登入後才播、循環 | `public/audio/wolf-bgm.mp3`（183.648s → 182.688s，尾部 3 秒漸弱）；`src/bgm.ts` 只在進房後播、回入口即停；全域靜音同時控制 BGM 與音效（預設開啟、可一鍵全關） |
 | 24 | 陰森低對比配色 | 墨綠炭黑底＋去飽和暗磚紅／暗金／灰紫；8 個舊鮮豔色全數移除並有測試固定 |
 | 25 | 兩把 Gemini 免費 API 放伺服端、選最便宜最快模型 | REST＋`x-goog-api-key`；`gemini-3.5-flash-lite`；金鑰只從 `GEMINI_API_KEY_1/2` 讀；**只在 401/403 換把，429 用 backoff 重試同一把** |
 | 26 | 檔名加 `_V3`，存 DSH-Go/狼人殺專案 | 手機交付 `wolfgame_V3`；`wolfgame_V1`／`wolfgame_V2`／`狼人殺BGM.mp3` **完全沒動** |

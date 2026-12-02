@@ -14,10 +14,12 @@ function readMuted(): boolean {
   if (mutedCache !== null) return mutedCache;
   try {
     const raw = window.localStorage.getItem(MUTE_KEY);
-    // 預設靜音：只有明確寫入 '0' 才視為開啟。
-    mutedCache = raw !== '0';
+    // V3：BGM 是主要音樂，預設**開啟**；只有使用者明確關閉（寫入 '1'）才靜音。
+    // 瀏覽器的 autoplay 限制由「登入按鈕」這個使用者互動解除。
+    mutedCache = raw === '1';
   } catch {
-    mutedCache = true;
+    // localStorage 不可用時仍預設開啟（使用者可再按一次靜音）。
+    mutedCache = false;
   }
   return mutedCache;
 }
