@@ -31,6 +31,8 @@
 | 19 | 訊息音效重複播放 | 只保留事件驅動的一次 | `src/views/Game.tsx` |
 | 20 | Oracle 部署未設 `NODE_ENV`／`TRUST_PROXY` | `init.sh` 明確帶 `NODE_ENV=production TRUST_PROXY=cloudflare`；`.env.example` 補說明 | `deploy/oracle/init.sh`、`.env.example` |
 | 21 | 說明書與實際行為不一致（女巫、換裝置、閒置） | 說明書同步更新 | `src/content/manual.md` |
+| 22 | 回應標頭洩漏框架資訊 | 關閉 `x-powered-by` | `server/index.ts` |
+| 23 | 不存在的資產路徑也回 200（index.html） | 帶副檔名的路徑不存在一律 404，不把 index.html 當檔案回傳 | `server/index.ts` |
 
 ## 2. 部署設定（Render）
 
