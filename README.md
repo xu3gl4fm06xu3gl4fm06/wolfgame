@@ -506,3 +506,52 @@ npm run audit          # npm audit --omit=dev
 | `docs/phase3-rules.md` | 第三階段 18 項改版精確規則契約（唯一依據，含查證誠實標註） |
 | `/sdcard/Download/DSH-Go/狼人殺專案/wolfgame-p2_作品說明書.txt` | 給非工程師使用者的白話說明書（本版，手機儲存，不在 repo 內） |
 | `README.md` | 本文件（工程師／維運用完整部署文件） |
+
+---
+
+## 十五、V3 改版（第 19～27 項）
+
+完整規則契約見 [`docs/phase3-v3-rules.md`](docs/phase3-v3-rules.md)（唯一依據，含查證與爭議標註）。本節摘要。
+
+### 15.1 使用者提出的 9 項與處理
+
+| # | 需求 | 處理 |
+| --- | --- | --- |
+| 19 | 被 Ban 的 IP 永久儲存、完全免費；網頁一打開就顯示被 Ban、不能被快取繞過 | 第 6 次密碼錯誤永久封鎖；名單存 **GitHub Contents API**（Free 帳號 $0、免綁卡、免證件，可用 Google 帳號登入）；HTML 導覽回 `403` Ban 頁並帶 `no-store`＋`Clear-Site-Data`；其餘請求直接切斷連線 |
+| 20 | AI 陪伴遊玩，最多補到 10 人，AI 正常抽角色、讀全場對話、只發一則 | `server/ai.ts`：AI 為 `ai:<personaId>` 座位，走同一套 `dealRoles` 洗牌抽角；只讀 `system_log`／`public_speech`；輪到自己只送一則；投票與夜間行動由伺服端代送並觸發提前推進 |
+| 21 | 9 個動漫角色，逐個查證後設定個性，名字用正確寫法 | `server/aiPersonas.ts`（9 筆 persona＋範例台詞）；**「陳振宇」查證為誤寫，正名「成振宇」並在檔內註明** |
+| 22 | 網站改名「暴牙狼人殺」 | `index.html`／`Entry.tsx`／`package.json` 全部改；掃描確認無「私人狼人殺」殘留 |
+| 23 | BGM 裁掉最後 1 秒、尾部漸弱、登入後才播、循環 | `public/audio/wolf-bgm.mp3`（183.648s → 182.688s，尾部 3 秒漸弱）；`src/bgm.ts` 只在進房後播、回入口即停；全域靜音同時控制 BGM 與音效 |
+| 24 | 陰森低對比配色 | 墨綠炭黑底＋去飽和暗磚紅／暗金／灰紫；8 個舊鮮豔色全數移除並有測試固定 |
+| 25 | 兩把 Gemini 免費 API 放伺服端、選最便宜最快模型 | REST＋`x-goog-api-key`；`gemini-3.5-flash-lite`；金鑰只從 `GEMINI_API_KEY_1/2` 讀；**只在 401/403 換把，429 用 backoff 重試同一把** |
+| 26 | 檔名加 `_V3`，存 DSH-Go/狼人殺專案 | 手機交付 `wolfgame_V3`；`wolfgame_V1`／`wolfgame_V2`／`狼人殺BGM.mp3` **完全沒動** |
+| 27 | 先不要部署 | 只交付檔案與測試；**未部署** |
+
+### 15.2 查證誠實標註（重要）
+
+- **「`AQ.` 是 2026 新格式金鑰」查無官方依據**。官方確有 2026-05-28 起新金鑰改為 auth keys 的新制，但未說明字串外觀。本專案**實測**兩把金鑰對 `gemini-3.5-flash-lite` 皆回 HTTP 200 → 可用，但屬實測結果，非規格保證。
+- **兩把金鑰不會增加額度**：官方「Rate limits are applied **per project, not per API key**」；以多金鑰規避配額違反 Google APIs Terms 4(d)。故本專案只當**故障備援**（401/403 才換）。
+- 免費方案逐模型 RPD/RPM/TPM **查不到官方公開數字**，不引用舊流傳值。
+- **「陳振宇」查無《我獨自升級》依據**（中文維基全站搜尋 20 筆全為同名真人），正名「成振宇」；成因屬推測。
+- 獄卒／幽靈、9 個角色個性的個別爭議見 `docs/phase3-v3-rules.md` 第 2 節。
+- **「永久」與「一打開就被 Ban」的邊界**：GitHub 查無官方刪除期限，但**不是官方保證永久**；Render Free 休眠後的第一個請求由 Render 自己回 loading page，該次無法由本專案擋（冷啟動後每次都會擋）。此為平台硬限制，零支出前提下不可消除。
+
+### 15.3 本輪同時修正的既有 bug
+
+**夜晚有人出局後，白天討論與投票被整段跳過**（`DAWN → 遺言 → CHECK_WIN → 直接回夜晚`）。
+只要狼在夜裡殺到人，村民就永遠沒有發言與投票機會。已新增 `dayPhaseDoneThisRound` 旗標修正，
+並以 `V3-11` 與真實對局測試固定。此 bug 前版即存在，非本輪新增。
+
+### 15.4 驗證結果（本機實跑）
+
+- `npm run typecheck`：0 錯
+- `npm run build`：成功
+- `TEST_PASSWORD=<密碼> npm test`：**123 / 123 全綠**（新增 `tests/ai.test.mjs` 2 項、`tests/phase3-v3.test.mjs` 11 項、`tests/ip-ban.test.mjs` 2 項）
+- `npm run acceptance`：`PASS 4 / FAIL 0 / SKIP 60`
+- `npm audit --omit=dev`：**0 弱點**（以 `overrides` 將 `ws` 升到 8.23.1，未降級 `socket.io-client`）
+- 密碼／Gemini 金鑰／GitHub 權杖明文掃描：**0 命中**
+
+### 15.5 部署（尚未執行）
+
+依第 27 項**不部署**。未來要上線時，Render Dashboard 需補的環境變數：
+`GEMINI_API_KEY_1`、`GEMINI_API_KEY_2`、`BAN_STORE_REPO`、`BAN_STORE_TOKEN`（`BAN_STORE=github` 已在 `render.yaml`）。

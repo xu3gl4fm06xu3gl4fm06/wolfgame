@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "私人狼人殺網頁：單房間、文字輪麥、主持人配置角色、密碼門禁、伺服端全自動上帝",
+  "description": "暴牙狼人殺：單房間、文字輪麥、主持人配置角色、密碼門禁、伺服端全自動上帝、AI 陪伴",
   "engines": {
     "node": ">=20"
   },
@@ -33,5 +33,8 @@
     "@vitejs/plugin-react": "4.7.0",
     "typescript": "5.9.3",
     "vite": "7.3.8"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   }
 }

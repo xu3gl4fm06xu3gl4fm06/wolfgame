@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -52,6 +53,8 @@ async function startServer(timers = {}) {
       PORT: String(port),
       JWT_SECRET: 'integration_test_secret_32chars_min',
       TEST_PASSWORD: '',
+        BAN_STORE: 'file',
+        BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
       IDLE_RESET_MS: String(timers.IDLE_RESET_MS ?? 60000),
       WAITING_SEAT_TTL_MS: String(timers.WAITING_SEAT_TTL_MS ?? 60000),
     },

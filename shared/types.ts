@@ -112,13 +112,15 @@ export interface GameConfig {
 
 export interface Seat {
   index: number; // 1..10 固定
-  playerId: string | null; // sessionId
+  playerId: string | null; // sessionId；AI 為 'ai:<personaId>'
   nickname: string | null;
   online: boolean;
   ready: boolean;
   role: RoleId | null; // 開局後才有
   alive: boolean | null; // 開局後才有
   isHost: boolean;
+  /** V3：是否為 AI 陪玩（由主持人加入，最多補到 10 人）。 */
+  isAi?: boolean;
 }
 
 export interface ChatMessage {
@@ -218,6 +220,12 @@ export interface RoomState {
   revealedRoles: Record<string, RoleId> | null; // 僅 GAME_OVER 後非 null
   started: boolean;
   lastActiveAt: number; // 15.6 保活用
+  /**
+   * V3 修正：本輪是否已進入過白天發言。
+   * 夜晚有人死亡時流程為 DAWN → 遺言 → CHECK_WIN；若不加此旗標，
+   * CHECK_WIN 會直接跳回夜晚，整個白天的討論與投票被跳過（嚴重流程 bug）。
+   */
+  dayPhaseDoneThisRound: boolean;
 }
 
 // ---------- 伺服端視角裁剪後的公開狀態 ----------
@@ -230,6 +238,8 @@ export interface PublicSeat {
   ready: boolean;
   alive: boolean | null;
   isHost: boolean;
+  /** V3：該座位是否為 AI 陪玩（公開資訊，讓大家知道有 AI 在場）。 */
+  isAi?: boolean;
 }
 
 export interface PublicSelf {
@@ -326,6 +336,8 @@ export interface PublicState {
   publicRoleConfig: { roleId: RoleId; name: string; count: number }[];
   /** 發言秒數是否為「不限時」（前端顯示用）。 */
   speechUnlimited: boolean;
+  /** V3：可加入的 AI 陪玩角色清單（主持人選單用；不含任何 prompt）。 */
+  aiRoster?: { id: string; displayName: string; work: string }[];
 }
 
 // ---------- Socket.IO 事件協定（第 8 節） ----------
@@ -367,6 +379,9 @@ export interface RoomClosedPayload {
 }
 export interface KickedPayload { message: string; }
 export interface KickPlayerPayload { playerId: string; }
+
+/** V3：主持人加入 AI 陪玩；personaIds 為要加入的角色 id（空陣列＝自動補滿全部）。 */
+export interface FillAiPayload { personaIds?: string[]; }
 export interface LeaveRoomAck { ok: boolean; error?: ErrorPayload; }
 export interface CloseRoomAck { ok: boolean; error?: ErrorPayload; }
 export interface KickPlayerAck { ok: boolean; error?: ErrorPayload; }
@@ -433,6 +448,9 @@ export interface ClientToServerEvents {
   chat_lobby: (p: ChatLobbyPayload) => void;
   ghost_talk: (p: GhostTalkPayload, ack?: (r: SkillAck) => void) => void;
   ghost_reply: (p: GhostChatPayload) => void;
+  // ---- V3 第 20/21 項：主持人加入／移除 AI 陪玩 ----
+  fill_ai: (p: FillAiPayload, ack?: (r: SkillAck) => void) => void;
+  clear_ai: (ack?: (r: SkillAck) => void) => void;
 }
 
 export interface LoginRequest { password: string; nickname: string; }

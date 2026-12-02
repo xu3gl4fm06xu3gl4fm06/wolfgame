@@ -13,6 +13,8 @@ export interface EngineDeps {
   sendSpeakerChanged: (id: string | null, nickname: string | null, deadline: number) => void;
   sendYourTurn: (playerId: string, phase: Phase, deadline: number) => void;
   sendGameOver: (winner: 'wolf' | 'good' | null, roles: Record<string, RoleId>) => void;
+  /** V3：每次進入相位後通知入口層（AI 陪玩依此接手行動／發言）。 */
+  onPhaseEntered?: (phase: Phase) => void;
 }
 
 function secondsFor(state: RoomState, phase: Phase): number {
@@ -101,6 +103,9 @@ export class GodEngine {
       this.deps.sendYourTurn(pid, phase, state.deadline);
     }
     this.deps.broadcast();
+
+    // V3：通知入口層（AI 陪玩在此接手行動／發言；真人不受影響）。
+    this.deps.onPhaseEntered?.(phase);
 
     // WAITING / GAME_OVER 不排程；waitMs<=0（含 0 秒不限時發言）一律不設 timer，
     // 已在上頭 clearTimeout，確保 0 秒時不會殘留任何舊 timer。

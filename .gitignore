@@ -6,3 +6,5 @@ dist/
 *.log
 coverage/
 .DS_Store
+# V3：本機開發用的 IP 黑名單（production 用外部免費儲存）
+ban-list.local.json

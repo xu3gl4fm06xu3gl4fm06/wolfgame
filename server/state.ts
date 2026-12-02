@@ -11,6 +11,8 @@ import type {
   PublicPrivateInfo,
   RoleId,
 } from '../shared/types.js';
+// aiPersonas 為純資料檔（無任何 import），此處引用不會造成循環依賴。
+import { AI_PERSONAS } from './aiPersonas.js';
 import {
   ROLE_BY_ID,
   DEFAULT_CONFIG,
@@ -101,6 +103,7 @@ export function createInitialState(): RoomState {
     sheriffId: null,
     revealedRoles: null,
     started: false,
+    dayPhaseDoneThisRound: false,
     lastActiveAt: Date.now(),
   };
 }
@@ -146,7 +149,8 @@ export function releaseSeat(seat: Seat): void {
 /** 若目前沒有任何主持人，把第一個在座者設為主持人。 */
 export function assignHostIfNeeded(s: RoomState): void {
   if (s.seats.some((seat) => seat.isHost)) return;
-  const first = seatedPlayers(s)[0];
+  // V3：AI 不可被指派為主持人（AI 沒有 socket，無法操作主持人功能）。
+  const first = seatedPlayers(s).find((seat) => seat.isAi !== true);
   if (first) first.isHost = true;
 }
 
@@ -192,6 +196,11 @@ export function pushSystemLog(s: RoomState, text: string): void {
   });
   // v3 規則 2.3：history 不再累積流程文字，恆為空陣列（欄位保留以向後相容）。
   // 上帝日誌只放在 messages 的 system_log；前端依 state.phase 自行顯示階段標題。
+}
+
+/** V3：給前端主持人選單用的 AI 角色清單（只有顯示名稱，不含 prompt）。 */
+export function aiRosterForClient(): { id: string; displayName: string; work: string }[] {
+  return AI_PERSONAS.map((p) => ({ id: p.id, displayName: p.displayName, work: p.work }));
 }
 
 export function pushMessage(s: RoomState, m: ChatMessage): void {
@@ -330,6 +339,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     ready: st.ready,
     alive: st.alive,
     isHost: st.isHost,
+    isAi: st.isAi === true,
   }));
 
   const self: PublicSelf = {
@@ -481,6 +491,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     // 第三階段公開資訊（全體可見，不含誰拿到什麼）。
     publicRoleConfig: s.publicRoleConfig.map((r) => ({ ...r })),
     speechUnlimited: (s.config?.speechSeconds ?? s.configDraft.speechSeconds) === 0,
+    aiRoster: aiRosterForClient(),
   };
 }
 

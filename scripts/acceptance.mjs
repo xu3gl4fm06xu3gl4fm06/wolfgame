@@ -50,7 +50,8 @@ import { spawn } from 'node:child_process';
 import { randomInt, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import { io } from 'socket.io-client';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -387,6 +388,9 @@ async function startServer() {
       JWT_SECRET,
       // 明確移除外部可能殘留的正向密碼環境變數之外的值，避免干擾伺服端
       TEST_PASSWORD: '',
+      // 每次驗收用獨立黑名單檔，避免前次驗收留下的永久封鎖把假 IP 全封掉。
+      BAN_STORE: 'file',
+      BAN_FILE: BAN_FILE,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -450,6 +454,9 @@ const hasPassword = TEST_PASSWORD.length > 0;
 
 // 產生一個「與正確密碼不同」的錯誤密碼（不含明文、不含雜湊）
 const WRONG_PASSWORD = `wrong-${randomBytes(12).toString('hex')}`;
+
+// V3：每次驗收使用獨立的 IP 黑名單檔（避免跨次累積），結束時刪除。
+const BAN_FILE = join(os.tmpdir(), `wolf-ban-acceptance-${process.pid}-${randomBytes(4).toString('hex')}.json`);
 
 // server-owner 定稿：development 無密碼 bypass、無 resetState HTTP 端點，
 // 且 socket 連線後「沒有有效 session 就連 join_failed{NO_SESSION} 都進不了房」。
@@ -989,6 +996,7 @@ async function main() {
     fail('伺服器啟動且 /api/health 回 200', String(e && e.message ? e.message : e));
     printSummary();
     stopServer();
+    cleanupBanFile();
     return;
   }
 
@@ -1026,6 +1034,10 @@ async function main() {
     printSummary();
     stopServer();
   }
+}
+
+function cleanupBanFile() {
+  try { rmSync(BAN_FILE, { force: true }); } catch { /* ignore */ }
 }
 
 function printSummary() {

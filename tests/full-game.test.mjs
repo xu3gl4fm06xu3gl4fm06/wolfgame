@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -24,7 +25,16 @@ async function spawnOnPort(port) {
   const base = `http://127.0.0.1:${port}`;
   const proc = spawn(process.execPath, [SERVER], {
     cwd: ROOT,
-    env: { ...process.env, NODE_ENV: 'development', PORT: String(port), JWT_SECRET: 'integration_test_secret_32chars_min', TEST_PASSWORD: '' },
+    env: {
+      ...process.env,
+      NODE_ENV: 'development',
+      PORT: String(port),
+      JWT_SECRET: 'integration_test_secret_32chars_min',
+      TEST_PASSWORD: '',
+      // 每次執行用獨立黑名單檔，避免前一輪的永久封鎖影響本輪測試。
+      BAN_STORE: 'file',
+      BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let err = '';

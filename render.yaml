@@ -32,3 +32,18 @@ services:
       # production 模式缺 JWT_SECRET 時伺服器會拒絕啟動。
       - key: JWT_SECRET
         sync: false
+      # V3：AI 陪玩用的 Gemini 金鑰（兩把互為故障備援，不同時使用）。
+      # sync: false = 不在 Blueprint 內提供值，請到 Dashboard 以 Secret 方式填寫。
+      - key: GEMINI_API_KEY_1
+        sync: false
+      - key: GEMINI_API_KEY_2
+        sync: false
+      # V3：永久 IP 黑名單改用免費的 GitHub Contents API 儲存（Free 帳號、不需綁卡）。
+      - key: BAN_STORE
+        value: github
+      - key: BAN_STORE_REPO
+        sync: false
+      - key: BAN_STORE_BRANCH
+        value: main
+      - key: BAN_STORE_TOKEN
+        sync: false

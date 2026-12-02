@@ -10,7 +10,7 @@ import type {
 } from '../shared/types.js';
 import {
   SESSION_COOKIE, SPEECH_THROTTLE_MS, JWT_TTL_SECONDS,
-  IDLE_RESET_MS, WAITING_SEAT_TTL_MS,
+  IDLE_RESET_MS, WAITING_SEAT_TTL_MS, ROLE_BY_ID, configTotal,
 } from '../shared/constants.js';
 import {
   verifyPassword, getClientIpFromRequest, getClientIpFromRaw,
@@ -18,15 +18,21 @@ import {
   createConnLimiter, validateLoginBody,
   bumpSessionEpoch, isSessionRevoked, revokeSession, clearRevokedSessions,
   validatePayload, isBanned, noteFailedLogin, clearFailedLogins, resetBanForTest,
+  loadBannedIps, bannedIpList,
 } from './security.js';
+import { createBanStore, isValidIp } from './banStore.js';
 import {
   getState, resetState, findSeatByPlayerId, findSeatByNickname, seatedPlayers,
-  nicknameOf, pushMessage, canStartGame, cloneConfig, releaseSeat, assignHostIfNeeded,
+  livingPlayers, nicknameOf, pushMessage, canStartGame, cloneConfig, releaseSeat, assignHostIfNeeded,
 } from './state.js';
 import { createBroadcaster } from './broadcast.js';
 import { withGuard, assertSpeakAllowed, assertDeadChatAllowed, assertLobbyChatAllowed, assertGhostChatAllowed } from './middleware.js';
 import { GodEngine } from './engine.js';
 import { roleCanAct } from './roleHandlers.js';
+import {
+  isAiPlayer, fillWithAi, clearAiSeats, aiSpeakText, aiVoteTarget, aiNightTarget,
+  aiShouldActNow, publicAiRoster, seatedAiPersonaIds,
+} from './ai.js';
 
 interface SocketData {
   playerId?: string;
@@ -52,14 +58,69 @@ if (IS_PROD && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16)) 
 
 const app = express();
 
-// express 最前層：被封鎖 IP 直接摧毀底層 socket，不呼叫 next()、不回應。
-app.use((req, res, next) => {
-  if (isBanned(getClientIpFromRaw(req))) {
-    req.socket.destroy();
-    res.destroy();
-    return;
+// ---- V3 永久 IP 黑名單 ----
+const banStore = createBanStore();
+let banSaveQueued = false;
+
+/** 封鎖時把完整名單寫回外部免費儲存；失敗仍保留本 process 的封鎖（fail-closed）。 */
+function persistBan(): void {
+  if (banSaveQueued) return;
+  banSaveQueued = true;
+  void (async () => {
+    try {
+      await banStore.save(bannedIpList());
+    } catch (e) {
+      console.error('[bucktooth] 永久黑名單寫入失敗（記憶體封鎖仍生效）:', e instanceof Error ? e.message : String(e));
+    } finally {
+      banSaveQueued = false;
+    }
+  })();
+}
+
+// 啟動即載入外部永久名單，讓 Render Free 重啟後舊 Ban 依舊有效。
+void (async () => {
+  try {
+    const ips = await banStore.load();
+    loadBannedIps(ips.filter(isValidIp));
+    if (ips.length) console.log(`[bucktooth] 已載入 ${ips.length} 筆永久黑名單`);
+  } catch (e) {
+    console.error('[bucktooth] 永久黑名單載入失敗（不誤放行既有封鎖）:', e instanceof Error ? e.message : String(e));
   }
-  next();
+})();
+
+// 被封鎖的 IP 開啟網頁時，直接回一個不可快取的「已被封鎖」頁。
+// 這是伺服器對每個 HTML 請求即時判定，前端快取／Service Worker／重整／
+// localStorage 都無法繞過；no-store + no-cache + must-revalidate 三道保險。
+const BAN_PAGE = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>暴牙狼人殺・已被封鎖</title>
+<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;
+background:#0b0d0c;color:#d8d9cf;font:clamp(18px,2vw,24px) system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
+div{max-width:32rem;padding:2rem;border:1px solid #2b332d;border-radius:14px;background:#171c19;text-align:center;line-height:1.8}
+h1{font-size:1.4rem;color:#b07a72;margin:0 0 .8rem}p{color:#8a9087;margin:.4rem 0;font-size:.9rem}</style></head>
+<body><div><h1>已被封鎖</h1><p>你的 IP 已因密碼錯誤次數過多被永久封鎖，無法進入暴牙狼人殺。</p>
+<p>此判定由伺服器即時執行，重新整理或清除快取都不會改變。</p></div></body></html>`;
+
+function sendBanPage(res: import('express').Response): void {
+  res.status(403);
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Clear-Site-Data', '"cache", "storage"');
+  res.type('html').send(BAN_PAGE);
+}
+
+// express 最前層：命中黑名單的「網頁導覽」回 Ban 頁；其餘請求直接中止 TCP。
+app.use((req, res, next) => {
+  if (!isBanned(getClientIpFromRaw(req))) { next(); return; }
+  const accept = String(req.headers.accept ?? '');
+  const isHtmlNav = (req.method === 'GET' || req.method === 'HEAD')
+    && accept.includes('text/html')
+    && !req.path.startsWith('/api/')
+    && !req.path.startsWith('/socket.io/');
+  if (isHtmlNav) { sendBanPage(res); return; }
+  req.socket.destroy();
+  res.destroy();
 });
 
 app.use(express.json({ limit: '16kb' }));
@@ -80,6 +141,7 @@ app.post('/api/login', (req, res) => {
     // 密碼相關資訊絕不進 log 或回應；錯誤記數，超過門檻即靜默封鎖。
     if (noteFailedLogin(ip)) {
       dropBannedSockets(ip);
+      persistBan(); // 寫入永久免費儲存，跨重啟仍生效
       req.socket.destroy();
       res.destroy();
       return;
@@ -185,8 +247,102 @@ const engine = new GodEngine({
   sendSpeakerChanged: (id, nickname, deadline) => broadcaster.sendSpeakerChanged(id, nickname, deadline),
   sendYourTurn: (playerId, phase, deadline) => broadcaster.sendYourTurn(playerId, phase, deadline),
   sendGameOver: (winner, roles) => broadcaster.sendGameOver(winner, roles),
+  onPhaseEntered: (phase) => driveAi(phase),
 });
 const guardDeps = { io, engine };
+
+// ---------------------------------------------------------------------------
+// V3 / 第 20 項：AI 陪玩驅動
+// AI 只是座位上的玩家：輪到它發言就送一則，投票與夜間行動由伺服端代為送出。
+// 所有動作仍走同一套 transition，維持「伺服器唯一權威」。
+// ---------------------------------------------------------------------------
+const aiTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function later(fn: () => void, ms: number): void {
+  const t = setTimeout(() => { aiTimers.delete(t); fn(); }, ms);
+  aiTimers.add(t);
+}
+
+function clearAiTimers(): void {
+  for (const t of aiTimers) clearTimeout(t);
+  aiTimers.clear();
+}
+
+function driveAi(phase: Phase): void {
+  const state = getState();
+  if (!state.started) return;
+  const token = state.phaseToken;
+
+  const guard = (fn: () => void, ms: number) => later(() => {
+    const cur = getState();
+    // 相位已變（例如有人提早結束）就丟棄，避免重放。
+    if (cur.phaseToken !== token || cur.phase !== phase) return;
+    fn();
+  }, ms);
+
+  if (phase === 'DAY_SPEECH' || phase === 'LAST_WORDS') {
+    const speaker = state.currentSpeakerId;
+    if (!isAiPlayer(speaker)) return;
+    guard(() => {
+      const cur = getState();
+      const who = cur.currentSpeakerId;
+      if (!isAiPlayer(who)) return;
+      void aiSpeakText(cur, who!).then((text) => {
+        const now = getState();
+        if (now.phaseToken !== token) return;
+        const msg: ChatMessage = {
+          channel: 'public_speech',
+          senderId: who,
+          nickname: nicknameOf(now, who),
+          text,
+          ts: Date.now(),
+        };
+        pushMessage(now, msg);
+        broadcaster.broadcast();
+        // 與真人發言一致：送 message 事件，前端才會顯示並播音效。
+        broadcaster.broadcastMessage(msg);
+        engine.apply({ type: now.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
+      });
+    }, 900 + Math.floor(Math.random() * 900));
+    return;
+  }
+
+  if (phase === 'DAY_VOTE' || phase === 'EXILE_PK') {
+    const voters = livingPlayers(state)
+      .map((s) => s.playerId!)
+      .filter((pid) => isAiPlayer(pid) && !(pid in state.votes));
+    voters.forEach((pid, i) => {
+      guard(() => {
+        const cur = getState();
+        if (pid in cur.votes) return;
+        const target = aiVoteTarget(cur, pid);
+        engine.apply(cur.phase === 'EXILE_PK'
+          ? { type: 'PK_VOTE', voterId: pid, targetId: target }
+          : { type: 'VOTE', voterId: pid, targetId: target });
+        engine.onActionComplete();
+      }, 700 + i * 420);
+    });
+    return;
+  }
+
+  // 夜間行動階段：讓符合條件的 AI 依序提交
+  const actors = livingPlayers(state)
+    .map((s) => s.playerId!)
+    .filter((pid) => isAiPlayer(pid) && aiShouldActNow(state, pid));
+  actors.forEach((pid, i) => {
+    guard(() => {
+      const cur = getState();
+      if (!aiShouldActNow(cur, pid)) return;
+      const seat = cur.seats.find((s) => s.playerId === pid);
+      const role = seat?.role;
+      if (!role) return;
+      const targetId = aiNightTarget(cur, pid);
+      engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId });
+      // 與真人路徑一致：提交後檢查是否全員已行動，是就提前推進夜晚。
+      engine.onActionComplete();
+    }, 700 + i * 420);
+  });
+}
 
 // ---------------------------------------------------------------------------
 // 全域計時器：閒置清空、WAITING 座位 TTL、關房後的延遲斷線
@@ -423,6 +579,7 @@ io.on('connection', (socket) => {
         // 密碼相關資訊絕不進 log 或回應；與 /api/login 共用同一組記數。
         if (noteFailedLogin(limIp)) {
           dropBannedSockets(limIp);
+          persistBan(); // socket join 路徑也寫入永久名單
           return;
         }
         reject('BAD_PASSWORD', '密碼錯誤');
@@ -855,6 +1012,70 @@ io.on('connection', (socket) => {
   // ---- v3：大廳聊天室（WAITING）----
   // chat_lobby 協定無 ack，沿用既有 `on + g` 組合：on 提供 try/catch，
   // g（withGuard）負責 validatePayload 白名單與 NO_SESSION 檢查。
+  // ---- V3 第 20/21 項：主持人加入／移除 AI 陪玩 ----
+  on('fill_ai', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
+    const state = getState();
+    const me = socket.data.playerId ? findSeatByPlayerId(state, socket.data.playerId) : undefined;
+    if (!me?.isHost) {
+      replyAck(ack, { ok: false, error: { code: 'NOT_HOST', message: '僅主持人可加入 AI' } });
+      return;
+    }
+    if (state.phase !== 'WAITING') {
+      replyAck(ack, { ok: false, error: { code: 'PHASE_NOT_ALLOWED', message: '僅等待大廳可加入 AI' } });
+      return;
+    }
+    const requested: string[] = Array.isArray(payload?.personaIds) ? payload.personaIds : [];
+    // 未指定就依序把 9 位角色補滿空位。
+    const ids = requested.length > 0 ? requested : publicAiRoster().map((p) => p.id);
+    const added = fillWithAi(state, ids);
+    if (added === 0) {
+      replyAck(ack, { ok: false, error: { code: 'INVALID_TARGET', message: '沒有可加入的 AI 或座位已滿' } });
+      return;
+    }
+    // 加了 AI 後自動把板子人數對齊座位數，主持人不必再手動改配置就能開局。
+    // 補齊規則：至少 1 狼、不可全狼（第 9 項）；其餘缺口補村民。
+    const n = seatedPlayers(state).length;
+    const cfg = state.configDraft;
+    let total = configTotal(cfg);
+    if (total < n) {
+      const wolves = cfg.roles.filter((r) => ROLE_BY_ID[r.roleId]?.camp === 'wolf')
+        .reduce((a, r) => a + r.count, 0);
+      if (wolves === 0) {
+        const w = cfg.roles.find((r) => r.roleId === 'werewolf');
+        if (w) w.count += 1; else cfg.roles.push({ roleId: 'werewolf', count: 1 });
+        total += 1;
+      }
+      const v = cfg.roles.find((r) => r.roleId === 'villager');
+      const need = n - total;
+      if (need > 0) {
+        if (v) v.count += need; else cfg.roles.push({ roleId: 'villager', count: need });
+      }
+    }
+    // 註：只在「人數不足」時自動補齊，不主動縮減既有配置。
+    // 原因是 AI 可能分次加入，中途縮減會讓主持人已設好的板子被反覆改動；
+    // 人數超出時由主持人自行調整（前端會提示總數不符）。
+    broadcaster.broadcast();
+    replyAck(ack, { ok: true });
+  });
+
+  on('clear_ai', (...args: any[]) => {
+    const { ack } = splitArgs(args);
+    const state = getState();
+    const me = socket.data.playerId ? findSeatByPlayerId(state, socket.data.playerId) : undefined;
+    if (!me?.isHost) {
+      replyAck(ack, { ok: false, error: { code: 'NOT_HOST', message: '僅主持人可移除 AI' } });
+      return;
+    }
+    if (state.phase !== 'WAITING') {
+      replyAck(ack, { ok: false, error: { code: 'PHASE_NOT_ALLOWED', message: '僅等待大廳可移除 AI' } });
+      return;
+    }
+    const removed = clearAiSeats(state);
+    broadcaster.broadcast();
+    replyAck(ack, removed > 0 ? { ok: true } : { ok: false, error: { code: 'INVALID_TARGET', message: '目前沒有 AI 座位' } });
+  });
+
   on('chat_lobby', g('chat_lobby', ({ playerId }, data) => {
     const state = getState();
     const allowed = assertLobbyChatAllowed(state, playerId);

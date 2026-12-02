@@ -278,6 +278,7 @@ function resolveDawn(state: RoomState): void {
 }
 
 function setupSpeech(state: RoomState): void {
+  state.dayPhaseDoneThisRound = true; // 本輪已進入白天發言（供 CHECK_WIN 判斷）
   // 禁言：本輪被指定者跳過發言（伺服端權威，不靠前端）。不公開禁言來源（技能名／發起者）。
   state.silencedThisDay = state.silencedNextDay;
   state.silencedNextDay = null;
@@ -364,6 +365,7 @@ function startNewRound(state: RoomState): void {
   state.speakerIndex = 0;
   state.currentSpeakerId = null;
   state.crowCurseForVote = null; // 詛咒只影響當輪投票
+  state.dayPhaseDoneThisRound = false; // 新的一輪尚未進入白天
   clearNightForNewRound(state); // 保留 lastGuardTarget / lastJailTarget 與女巫已用藥標記／魅惑目標
   // 新輪開始屬流程雜訊，依規則 2.3 不進 system_log。
   enter(state, 'NIGHT_JAIL');
@@ -375,6 +377,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       if (state.phase !== 'WAITING') return state;
       state.config = cloneConfig(state.configDraft);
       state.started = true;
+      state.dayPhaseDoneThisRound = false;
       state.winner = null;
       state.revealedRoles = null;
       state.seerHistory = {}; // 新的一局：清空上一局查驗歷史
@@ -568,6 +571,10 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
         state.revealedRoles = rolesOfAll(state);
         pushSystemLog(state, `遊戲結束：${state.winner === 'wolf' ? '狼陣營' : '好人陣營'}獲勝！所有人身分已公開。`);
         enter(state, 'GAME_OVER');
+      } else if (!state.dayPhaseDoneThisRound) {
+        // 夜晚死者遺言結束後回到白天：先討論、再投票，不可直接跳回夜晚。
+        enter(state, 'DAY_SPEECH');
+        setupSpeech(state);
       } else {
         startNewRound(state);
       }

@@ -55,10 +55,11 @@ export function verifyPassword(input: string): boolean {
 }
 
 // ---------- 14.2 登入失敗永久封鎖（IP ban） ----------
-// 同一 IP 累計 MAX_ATTEMPTS 次密碼錯誤即永久列入黑名單（本 process 記憶體）。
-// 被封鎖的 IP：HTTP 請求在 express 最前層直接中止 TCP、Socket.IO handshake
-// 在 engine.io allowRequest 直接中止且「不呼叫 fn」（不回 403／不建立連線），
-// 既有連線由入口層一併關閉。全程不回狀態碼、不回 body、不新增任何提示訊息。
+// 同一 IP 密碼錯誤「超過」MAX_ATTEMPTS（第 6 次）即永久列入黑名單。
+// V3：黑名單由外部免費儲存（GitHub Contents API）跨重啟保存；本 process
+// 另存一份 Set 供即時判定。被封鎖的 IP：
+//   - 瀏覽器導覽（HTML）→ 回 no-store 的「已被封鎖」頁，重整／快取都躲不掉；
+//   - 其餘 HTTP／Socket.IO handshake → 直接中止 TCP，不服務、不回狀態碼。
 // 無 15 分鐘視窗、無 429、無 RATE_LIMITED。成功登入只清除失敗計數。
 
 const failedLogins = new Map<string, number>();
@@ -66,6 +67,16 @@ const bannedIps = new Set<string>();
 
 export function isBanned(ip: string): boolean {
   return bannedIps.has(ip);
+}
+
+/** 載入外部永久名單（啟動時呼叫）；與既有記憶體名單聯集，不清除任何既有封鎖。 */
+export function loadBannedIps(ips: string[]): void {
+  for (const ip of ips) if (typeof ip === 'string' && ip) bannedIps.add(ip);
+}
+
+/** 目前完整黑名單（供寫回外部儲存）。 */
+export function bannedIpList(): string[] {
+  return [...bannedIps].sort();
 }
 
 /** 記錄一次密碼錯誤；錯誤次數「超過」MAX_ATTEMPTS（第 6 次）時封鎖，回傳是否剛觸發。 */
@@ -346,6 +357,19 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
       if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
       return { ok: true, value: d };
     }
+    case 'fill_ai': {
+      const ids = d.personaIds;
+      if (ids === undefined) return { ok: true, value: { personaIds: [] } };
+      if (!Array.isArray(ids)) return { ok: false, reason: 'personaIds 必須為陣列' };
+      if (ids.length > 9) return { ok: false, reason: 'AI 最多 9 位' };
+      for (const id of ids) {
+        if (typeof id !== 'string' || id.length === 0 || id.length > 64) {
+          return { ok: false, reason: 'personaId 必須為 1..64 字元的非空字串' };
+        }
+      }
+      return { ok: true, value: { personaIds: ids as string[] } };
+    }
+    case 'clear_ai':
     case 'stand':
     case 'claim_host':
     case 'start_game':

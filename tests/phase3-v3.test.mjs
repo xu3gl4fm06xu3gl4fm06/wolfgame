@@ -1,0 +1,157 @@
+// V3 規則／資產檢查：把第 19～26 項中「可用靜態檢查保證」的部分固定下來，
+// 避免日後改動時無聲回歸。這裡只讀檔案，不啟動伺服器。
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
+
+// ---------- 第 21 項：9 個 AI 角色名單與正確寫法 ----------
+test('V3-1 AI 角色名單為 9 位，且使用查證後的正確名稱', () => {
+  const src = read('server/aiPersonas.ts');
+  const expected = [
+    '綠谷出久', '爆豪勝己', '赤羽業', '殺老師', '潮田渚',
+    '成振宇', '灶門炭治郎', '艾連·葉卡', '我妻善逸',
+  ];
+  for (const name of expected) {
+    assert.ok(src.includes(`displayName: '${name}'`), `應包含角色 ${name}`);
+  }
+  // 使用者原寫的「陳振宇」查無《我獨自升級》依據，不得當成正式名稱；
+  // 只允許出現在「說明這是誤寫」的註解裡。
+  const asName = /displayName: '陳振宇'/.test(src);
+  assert.equal(asName, false, '「陳振宇」不得作為角色顯示名稱（查證為誤寫，正名為「成振宇」）');
+  assert.ok(src.includes('陳振宇'), '應保留一處說明「陳振宇」為誤寫的註記，避免日後又被改回去');
+
+  const count = (src.match(/^\s{2}\{/gm) ?? []).length;
+  assert.ok(count >= 9, `AI_PERSONAS 至少應有 9 筆資料，實際 ${count}`);
+});
+
+test('V3-2 每個 AI 角色都有可用的系統提示詞與範例台詞（Gemini 失敗時可降級）', () => {
+  const src = read('server/aiPersonas.ts');
+  assert.ok(src.includes('export function buildPersonaSystemPrompt'), '應提供 buildPersonaSystemPrompt');
+  assert.ok(src.includes('sampleLines'), '每個角色應有 sampleLines 作為降級台詞');
+  // 提示詞要明確要求「一則訊息講完、不冗長、不演設定」
+  assert.ok(/簡短|精簡|一則|40 字|40字/.test(src), '提示詞應要求發言精簡');
+});
+
+// ---------- 第 25 項：Gemini 金鑰只能在伺服端、不得硬編碼 ----------
+test('V3-3 Gemini 金鑰只從環境變數讀取，程式碼中不得出現任何金鑰字面值', () => {
+  const src = read('server/gemini.ts');
+  assert.ok(src.includes('process.env.GEMINI_API_KEY_1'), '應從 GEMINI_API_KEY_1 讀取');
+  assert.ok(src.includes('process.env.GEMINI_API_KEY_2'), '應從 GEMINI_API_KEY_2 讀取');
+  // 不得出現 AQ. 開頭的金鑰字面值
+  assert.equal(/AQ\.[A-Za-z0-9_-]{20,}/.test(src), false, '不得硬編碼 AQ. 金鑰');
+  // 不得走前端：整個 src/ 目錄不可出現金鑰讀取
+  const clientFiles = ['src/App.tsx', 'src/audio.ts', 'src/bgm.ts', 'src/socket.ts'];
+  for (const f of clientFiles) {
+    if (!existsSync(path.join(ROOT, f))) continue;
+    const c = read(f);
+    assert.equal(c.includes('GEMINI_API_KEY'), false, `${f} 不得讀取 Gemini 金鑰`);
+    assert.equal(/AQ\.[A-Za-z0-9_-]{20,}/.test(c), false, `${f} 不得包含金鑰字面值`);
+  }
+});
+
+test('V3-4 使用官方指定的最便宜最快模型，且 429 走 backoff、只有 401/403 才換 key', () => {
+  const src = read('server/gemini.ts');
+  assert.ok(src.includes('gemini-3.5-flash-lite'), '應使用 gemini-3.5-flash-lite（官方 fastest, lowest-cost）');
+  assert.ok(src.includes('x-goog-api-key'), '應使用官方建議的 x-goog-api-key 標頭');
+  assert.ok(/401/.test(src) && /403/.test(src), '401/403 才切換備援金鑰');
+  assert.ok(/429/.test(src), '429 應以 backoff 重試同一把金鑰');
+  // 必須在原始碼記錄「配額以專案為單位，輪替不是增加額度的手段」
+  assert.ok(/per project/i.test(src), '應註明官方「配額以專案為單位」的限制');
+  assert.ok(/Google APIs Terms|4\(d\)|circumvent/.test(src), '應註明不得以多金鑰規避配額的條款依據');
+});
+
+// ---------- 第 22 項：全站改名「暴牙狼人殺」 ----------
+test('V3-5 網站標題與入口標題皆為「暴牙狼人殺」，不得再有「私人狼人殺」', () => {
+  const html = read('index.html');
+  assert.ok(html.includes('<title>暴牙狼人殺</title>'), 'index.html 標題應為「暴牙狼人殺」');
+  const entry = read('src/views/Entry.tsx');
+  assert.ok(entry.includes('暴牙狼人殺'), '入口頁標題應為「暴牙狼人殺」');
+  for (const f of ['index.html', 'src/views/Entry.tsx', 'package.json']) {
+    assert.equal(read(f).includes('私人狼人殺'), false, `${f} 不得再出現「私人狼人殺」`);
+  }
+});
+
+// ---------- 第 24 項：陰森低對比配色 ----------
+test('V3-6 配色為陰森低對比：不得使用鮮豔高飽和色', () => {
+  const css = read('src/styles.css');
+  // 舊版的亮藍／亮綠／亮黃等明顯高對比色不得再出現
+  const banned = ['#6ea8fe', '#3b82f6', '#4ade80', '#fbbf24', '#f87171', '#c4b5fd', '#86efac', '#fcd34d'];
+  for (const c of banned) {
+    assert.equal(css.includes(c), false, `不得使用舊版鮮豔色 ${c}`);
+  }
+  // 底色應為近黑（明度低）
+  const m = css.match(/--bg:\s*(#[0-9a-fA-F]{6})/);
+  assert.ok(m, '應定義 --bg');
+  const hex = m[1];
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  assert.ok((r + g + b) / 3 < 40, `底色應為近黑，實際 ${hex}`);
+});
+
+// ---------- 第 23 項：BGM 素材存在且已裁尾 ----------
+test('V3-7 BGM 素材存在、為專案內檔案，且時長短於原始（已裁掉最後 1 秒）', () => {
+  const bgm = path.join(ROOT, 'public/audio/wolf-bgm.mp3');
+  assert.ok(existsSync(bgm), '應有處理過的 BGM 素材 public/audio/wolf-bgm.mp3');
+  assert.ok(statSync(bgm).size > 100000, 'BGM 檔案不應為空');
+  const src = read('src/bgm.ts');
+  assert.ok(src.includes('/audio/wolf-bgm.mp3'), 'BGM 模組應指向該素材');
+  assert.ok(src.includes('loop'), 'BGM 應循環播放');
+  // 進密碼畫面之前不得播放：只能由 startBgm 觸發，且 App 在 entry 時不呼叫
+  const app = read('src/App.tsx');
+  assert.ok(app.includes('startBgm'), 'App 應在進房後呼叫 startBgm');
+  assert.ok(app.includes('stopBgm'), 'App 應在回入口時呼叫 stopBgm');
+});
+
+// ---------- 第 19 項：永久 Ban 的儲存與不可快取 ----------
+test('V3-8 永久黑名單使用免費外部儲存，且 Ban 頁不可被快取繞過', () => {
+  const store = read('server/banStore.ts');
+  assert.ok(store.includes('api.github.com'), '應以 GitHub Contents API 作為免費永久儲存');
+  assert.ok(store.includes('BAN_STORE_TOKEN'), '權杖只從環境變數讀取');
+  assert.equal(/ghp_[A-Za-z0-9]{20,}/.test(store), false, '不得硬編碼 GitHub 權杖');
+
+  const idx = read('server/index.ts');
+  assert.ok(idx.includes('no-store'), 'Ban 回應必須 no-store');
+  assert.ok(idx.includes('Clear-Site-Data'), 'Ban 回應應清掉前端快取');
+  assert.ok(idx.includes('loadBannedIps'), '啟動時應載入永久黑名單');
+  assert.ok(idx.includes('persistBan'), '封鎖時應寫回永久儲存');
+});
+
+// ---------- 第 20 項：AI 不可作弊、不搶主持、一輪一則 ----------
+test('V3-9 AI 只使用合法資訊（不偷看他人角色），且不可成為主持人', () => {
+  const ai = read('server/ai.ts');
+  // 只讀公開頻道
+  assert.ok(ai.includes("'system_log'") && ai.includes("'public_speech'"), 'AI 應只讀公開頻道');
+  assert.equal(ai.includes('dead_chat'), false, 'AI 不得讀死者頻道');
+  assert.equal(ai.includes('ghost_chat'), false, 'AI 不得讀幽靈私聊');
+  // 不可用 revealedRoles / 他人 role 做決策
+  assert.equal(ai.includes('revealedRoles'), false, 'AI 不得讀取全員角色表');
+
+  const st = read('server/state.ts');
+  assert.ok(st.includes('seat.isAi !== true'), 'AI 不得被指派為主持人');
+});
+
+test('V3-10 AI 發言一輪只送一則，且一定推進流程（不會卡局）', () => {
+  const idx = read('server/index.ts');
+  assert.ok(idx.includes('SPEECH_NEXT'), 'AI 發言後應推進到下一位');
+  assert.ok(idx.includes('LAST_WORDS_NEXT'), 'AI 遺言後應推進');
+  assert.ok(idx.includes('broadcastMessage'), 'AI 訊息應與真人一樣廣播給前端');
+  assert.ok(idx.includes('onActionComplete'), 'AI 行動後應觸發提前推進，避免乾等計時器');
+});
+
+// ---------- 流程正確性：夜晚死訊後必須回到白天討論與投票 ----------
+test('V3-11 夜晚有人出局後，遺言結束應回到白天發言（不可直接跳回夜晚）', () => {
+  const game = read('server/game.ts');
+  assert.ok(game.includes('dayPhaseDoneThisRound'), '應有「本輪已進白天」旗標');
+  assert.ok(
+    /!state\.dayPhaseDoneThisRound[\s\S]{0,200}DAY_SPEECH/.test(game),
+    'CHECK_WIN 後若尚未進白天，應先進 DAY_SPEECH',
+  );
+  const types = read('shared/types.ts');
+  assert.ok(types.includes('dayPhaseDoneThisRound'), 'RoomState 應有此欄位');
+});

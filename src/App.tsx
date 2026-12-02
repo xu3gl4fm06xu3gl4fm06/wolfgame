@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket, typedSocket } from './socket.js';
 import { useMuted, setMuted, playSfx } from './audio.js';
+import { startBgm, stopBgm } from './bgm.js';
 import type {
   ChatMessage,
   PublicState,
@@ -86,6 +87,7 @@ export default function App() {
       setErrorMsg(null);
       setAuth('idle');
       setEntryKey((k) => k + 1);
+      stopBgm(); // 回到輸入密碼畫面：BGM 立即停止，進場前不播。
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: message, ts: Date.now() });
       void fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
       typedSocket.disconnect();
@@ -200,6 +202,7 @@ export default function App() {
       setJoined(false);
       setState(null);
       setView('entry');
+      stopBgm();
       setAuth('idle');
       setErrorMsg(p.message || '尚未登入，請輸入密碼與暱稱');
       // 欄位保留：不遞增 entryKey，Entry 不清空輸入。
@@ -211,6 +214,7 @@ export default function App() {
       if (joinedRef.current || p.phase !== 'WAITING') {
         setView(p.phase === 'WAITING' ? 'lobby' : 'game');
         setAuth('idle'); // 進房後結束登入／加入中的忙碌
+        startBgm(); // 已登入進房才開始播放主要 BGM（循環）。
       }
     };
 
@@ -324,14 +328,14 @@ export default function App() {
   // 頂部固定列：全域靜音開關，大廳／遊戲皆可一鍵關閉，預設靜音。
   const audioBar = (
     <div className="global-audio-bar">
-      <span className="global-audio-label">音效</span>
+      <span className="global-audio-label">音效／BGM</span>
       <button
         type="button"
         className={muted ? 'btn btn-small btn-ghost' : 'btn btn-small btn-primary'}
         aria-pressed={!muted}
         onClick={() => setMuted(!muted)}
       >
-        {muted ? '🔇 已靜音（點擊開啟）' : '🔊 音效開啟（點擊靜音）'}
+        {muted ? '🔇 全部靜音（點擊開啟）' : '🔊 音效開啟（點擊全部靜音）'}
       </button>
     </div>
   );

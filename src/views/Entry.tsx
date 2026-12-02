@@ -43,7 +43,7 @@ export default function Entry({ errorMsg, busy, onSubmit }: Props) {
   return (
     <div className="entry-wrap">
       <form className="entry-card panel" onSubmit={submit} autoComplete="off">
-        <h1 className="entry-title">私人狼人殺</h1>
+        <h1 className="entry-title">暴牙狼人殺</h1>
         <p className="entry-sub">請輸入密碼與暱稱</p>
 
         <label className="field-label" htmlFor="entry-nickname">暱稱</label>

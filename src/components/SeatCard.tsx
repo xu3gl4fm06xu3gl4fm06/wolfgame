@@ -32,6 +32,7 @@ export default function SeatCard({
   const status = empty
     ? '空位'
     : [
+        seat.isAi ? 'AI' : '',
         seat.isHost ? '主持人' : '',
         seat.ready ? '已準備' : '未準備',
         seat.alive === false ? '已出局' : seat.alive === true ? '存活' : '',
@@ -58,6 +59,7 @@ export default function SeatCard({
       <span className="seat-index">{seat.index}</span>
       <span className="seat-name">{label}</span>
       <span className="seat-status">{status}</span>
+      {seat.isAi && <span className="seat-ai-tag">AI</span>}
       {voted && <span className="seat-voted">已投票</span>}
       {isSelf && <span className="seat-self-tag">我</span>}
     </button>

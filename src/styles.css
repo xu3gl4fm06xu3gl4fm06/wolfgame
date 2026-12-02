@@ -1,21 +1,24 @@
 :root {
   color-scheme: dark;
-  --bg: #0e1116;
-  --bg-2: #151b24;
-  --panel: #1a222e;
-  --panel-2: #212b38;
-  --border: #2c3949;
-  --text: #e6edf5;
-  --muted: #8b9bb0;
-  --accent: #6ea8fe;
-  --accent-2: #3b82f6;
-  --good: #4ade80;
-  --warn: #fbbf24;
-  --bad: #f87171;
-  --wolf: #f87171;
-  --god: #c4b5fd;
-  --villager: #86efac;
-  --third: #fcd34d;
+  /* V3 陰森低對比色系：墨綠炭黑為底，去飽和的暗磚紅／暗金／灰紫點綴，
+     不用鮮豔高對比色，呼應 BGM 的陰森感。 */
+  --bg: #0b0d0c;
+  --bg-2: #121614;
+  --panel: #171c19;
+  --panel-2: #1e2420;
+  --border: #2b332d;
+  --text: #d8d9cf;
+  --muted: #8a9087;
+  --accent: #7c9a86;
+  --accent-2: #4a6b58;
+  --good: #86a88c;
+  --warn: #b6a066;
+  --bad: #b07a72;
+  --wolf: #b07a72;
+  --god: #9a92a8;
+  --villager: #8fae90;
+  --third: #b0a06a;
+  --on-accent: #eceee4;
   font-family: system-ui, -apple-system, "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
 }
 
@@ -80,10 +83,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 }
 .btn:hover:not(:disabled) { border-color: var(--accent); }
 .btn:disabled { opacity: 0.42; cursor: not-allowed; }
-.btn-primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+.btn-primary { background: var(--accent-2); border-color: var(--accent-2); color: var(--on-accent); }
 .btn-primary:hover:not(:disabled) { background: var(--accent); }
-.btn-danger { background: #7f1d1d; border-color: #b91c1c; color: #fff; }
-.btn-danger:hover:not(:disabled) { background: #b91c1c; border-color: var(--bad); }
+.btn-danger { background: #4a2421; border-color: #6b3531; color: var(--on-accent); }
+.btn-danger:hover:not(:disabled) { background: #6b3531; border-color: var(--bad); }
 .btn-ghost { background: transparent; }
 .btn-block { width: 100%; }
 .btn-small { padding: 7px 12px; font-size: clamp(0.85rem, 0.2vw + 0.8rem, 0.95rem); }
@@ -119,17 +122,17 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .waiting-hint { color: var(--muted); padding: 10px 0; }
 
 .conn-banner, .error-banner {
-  background: #3a2a12; color: var(--warn);
+  background: #2c281c; color: var(--warn);
   text-align: center; padding: 6px; font-size: 0.85rem;
 }
-.error-banner { background: #3a1c1c; color: var(--bad); }
+.error-banner { background: #33201e; color: var(--bad); }
 .loading-view { margin: auto; color: var(--muted); }
 
 /* ---------- 頂部即時通知 ---------- */
 .toast {
   position: sticky; top: 8px; z-index: 20;
   margin: 0 auto 8px; max-width: 640px; width: calc(100% - 24px);
-  background: #243043; border: 1px solid var(--accent);
+  background: #1d2822; border: 1px solid var(--accent);
   border-radius: 10px; padding: 8px 12px; font-size: 0.88rem;
   cursor: pointer; text-align: center;
 }
@@ -143,7 +146,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .entry-title { font-size: 1.6rem; text-align: center; }
 .entry-sub { text-align: center; color: var(--muted); margin-bottom: 8px; }
 .entry-error {
-  background: #3a1c1c; color: var(--bad); border-radius: 8px;
+  background: #33201e; color: var(--bad); border-radius: 8px;
   padding: 8px 10px; margin-top: 12px; font-size: 0.88rem;
 }
 .entry-foot { margin-top: 14px; text-align: center; color: var(--muted); font-size: 0.78rem; }
@@ -178,7 +181,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .seat-name { font-weight: 600; padding-right: 26px; }
 .seat-status { font-size: 0.78rem; color: var(--muted); }
 .seat-self-tag, .host-tag, .me-tag {
-  display: inline-block; background: var(--accent-2); color: #fff;
+  display: inline-block; background: var(--accent-2); color: var(--on-accent);
   border-radius: 6px; padding: 0 6px; font-size: 0.72rem; margin-left: 6px;
 }
 .seat-voted { font-size: 0.75rem; color: var(--warn); }
@@ -218,10 +221,10 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .role-lib-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .role-lib-name { font-weight: 600; }
 .camp-badge { font-size: 0.7rem; border-radius: 5px; padding: 0 6px; }
-.camp-wolf { background: #4a1d1d; color: var(--wolf); }
-.camp-god { background: #2d2350; color: var(--god); }
-.camp-villager { background: #173a24; color: var(--villager); }
-.camp-third { background: #4a3a12; color: var(--third); }
+.camp-wolf { background: #33201e; color: var(--wolf); }
+.camp-god { background: #262330; color: var(--god); }
+.camp-villager { background: #1e2f22; color: var(--villager); }
+.camp-third { background: #2c281c; color: var(--third); }
 .phase2-tag { font-size: 0.7rem; color: var(--warn); }
 .role-lib-desc { font-size: 0.78rem; color: var(--muted); margin: 4px 0 6px; }
 .selected-list { display: flex; flex-direction: column; gap: 8px; }
@@ -294,7 +297,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
   display: flex; align-items: center; gap: 6px;
   border-radius: 6px; padding: 4px 6px; font-size: 0.85rem;
 }
-.player-me { background: #1d2c44; }
+.player-me { background: #1c2721; }
 .player-dead { opacity: 0.55; text-decoration: line-through; }
 .player-seat { width: 20px; color: var(--accent); font-weight: 700; text-align: center; }
 .player-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -302,10 +305,10 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .flag-host, .flag-dead, .flag-alive, .flag-voted {
   font-size: 0.68rem; border-radius: 4px; padding: 0 4px;
 }
-.flag-host { background: #2d2350; color: var(--god); }
-.flag-dead { background: #4a1d1d; color: var(--bad); }
-.flag-alive { background: #173a24; color: var(--good); }
-.flag-voted { background: #4a3a12; color: var(--warn); }
+.flag-host { background: #262330; color: var(--god); }
+.flag-dead { background: #33201e; color: var(--bad); }
+.flag-alive { background: #1e2f22; color: var(--good); }
+.flag-voted { background: #2c281c; color: var(--warn); }
 
 .role-card {
   display: flex; flex-direction: column; gap: 4px;
@@ -325,7 +328,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 /* 訊息列共用樣式（上帝公告／發言紀錄） */
 .log-row {
   display: flex; gap: 6px; flex-wrap: wrap;
-  padding: 3px 4px; border-bottom: 1px solid #212b38;
+  padding: 3px 4px; border-bottom: 1px solid #232b25;
 }
 .log-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .log-tag { color: var(--accent); min-width: 64px; }
@@ -348,7 +351,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 
 .target-grid, .vote-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 8px 0; }
 .btn-target { font-size: 0.82rem; padding: 6px 8px; }
-.btn-target-active { border-color: var(--accent); background: #1d2c44; }
+.btn-target-active { border-color: var(--accent); background: #1c2721; }
 .night-actions, .witch-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .wolf-info { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 0.85rem; margin-bottom: 8px; }
 .wolf-info .mini-label { display: block; width: 100%; }
@@ -363,7 +366,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
   display: flex; align-items: center; gap: 8px;
   border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; font-size: 0.85rem;
 }
-.reveal-me { background: #1d2c44; }
+.reveal-me { background: #1c2721; }
 .reveal-seat { width: 20px; color: var(--accent); font-weight: 700; }
 .reveal-name { flex: 1; }
 .reveal-role { color: var(--god); font-weight: 600; }
@@ -416,3 +419,44 @@ textarea.text-input { resize: vertical; min-height: 84px; }
   .game-head { flex-wrap: wrap; }
   .seat-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ---------- V3：AI 陪玩面板與座位標記（沿用陰森低對比色系） ---------- */
+.lobby-right { display: flex; flex-direction: column; gap: 12px; }
+
+.ai-panel .panel-sub { color: var(--muted); }
+
+.ai-roster {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px;
+}
+.ai-chip {
+  appearance: none;
+  background: var(--bg-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: clamp(0.85rem, 0.2vw + 0.8rem, 0.95rem);
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.ai-chip:hover:not(:disabled) { border-color: var(--accent); }
+.ai-chip:disabled { opacity: 0.45; cursor: not-allowed; }
+.ai-chip-on {
+  background: var(--accent-2);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.seat-ai-tag {
+  font-size: 0.72rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--god);
+  border: 1px solid var(--border);
+}
+
+/* 座位卡在窄螢幕也要好讀：AI 標記不換行擠壓名字 */
+.seat-card { min-width: 0; }
+.seat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

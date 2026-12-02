@@ -4,6 +4,7 @@ import { MAX_MESSAGE } from '../../shared/constants.js';
 import type { GameConfig, PublicSeat, PublicState, SkillAck } from '../../shared/types.js';
 import SeatCard from '../components/SeatCard.js';
 import ConfigPanel from '../components/ConfigPanel.js';
+import AiPanel from '../components/AiPanel.js';
 import { seatCount, totalOf } from '../helpers.js';
 import { formatClock } from '../labels.js';
 
@@ -252,13 +253,16 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
           </section>
         </section>
 
-        <ConfigPanel
-          configDraft={state.configDraft}
-          seatedCount={seated}
-          frozen={frozen}
-          onChange={changeConfig}
-          readOnly={!iAmHost}
-        />
+        <div className="lobby-right">
+          <AiPanel state={state} readOnly={!iAmHost} />
+          <ConfigPanel
+            configDraft={state.configDraft}
+            seatedCount={seated}
+            frozen={frozen}
+            onChange={changeConfig}
+            readOnly={!iAmHost}
+          />
+        </div>
       </div>
     </div>
   );
