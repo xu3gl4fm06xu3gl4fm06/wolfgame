@@ -43,34 +43,40 @@ async function waitFor(predicate, timeoutMs = 3000) {
 }
 
 async function startServer(timers = {}) {
-  const port = allocPort();
-  const base = `http://127.0.0.1:${port}`;
-  const proc = spawn(process.execPath, [SERVER], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      NODE_ENV: 'development',
-      PORT: String(port),
-      JWT_SECRET: 'integration_test_secret_32chars_min',
-      TEST_PASSWORD: '',
+  // 撞埠（EADDRINUSE）就換埠重試：多個測試檔連續 spawn 時常見。
+  let lastErr = '';
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const port = allocPort();
+    const base = `http://127.0.0.1:${port}`;
+    const proc = spawn(process.execPath, [SERVER], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        NODE_ENV: 'development',
+        PORT: String(port),
+        JWT_SECRET: 'integration_test_secret_32chars_min',
+        TEST_PASSWORD: '',
         BAN_STORE: 'file',
         BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
-      IDLE_RESET_MS: String(timers.IDLE_RESET_MS ?? 60000),
-      WAITING_SEAT_TTL_MS: String(timers.WAITING_SEAT_TTL_MS ?? 60000),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let err = '';
-  proc.stderr.on('data', (d) => { err += String(d); });
-  for (let i = 0; i < 50; i += 1) {
-    try {
-      const r = await fetch(`${base}/api/health`);
-      if (r.status === 200) return { proc, base };
-    } catch { /* 尚未起來 */ }
-    await sleep(100);
+        IDLE_RESET_MS: String(timers.IDLE_RESET_MS ?? 60000),
+        WAITING_SEAT_TTL_MS: String(timers.WAITING_SEAT_TTL_MS ?? 60000),
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let err = '';
+    proc.stderr.on('data', (d) => { err += String(d); });
+    for (let i = 0; i < 50; i += 1) {
+      try {
+        const r = await fetch(`${base}/api/health`);
+        if (r.status === 200) return { proc, base };
+      } catch { /* 尚未起來 */ }
+      await sleep(100);
+    }
+    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+    lastErr = err;
+    if (!err.includes('EADDRINUSE')) break;
   }
-  proc.kill('SIGKILL');
-  throw new Error(`伺服器未啟動：${err}`);
+  throw new Error(`伺服器未啟動：${lastErr}`);
 }
 
 function cleanup(proc, conns) {
