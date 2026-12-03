@@ -278,6 +278,11 @@ function clearLobbyChat(state: RoomState): void {
   state.messages = state.messages.filter((m) => m.channel !== 'lobby_chat');
 }
 
+/** V4：開新局／回大廳時清空所有聊天紀錄（不把上一局的對話帶進下一局）。 */
+function clearAllChat(state: RoomState): void {
+  state.messages = [];
+}
+
 /**
  * 產生本局公開的角色配置（規則第 1 節）：
  * 用 state.config.roles 中 count>0 的 ROLE_BY_ID[roleId].name 組成 {roleId,name,count}[]，
@@ -621,7 +626,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.ghostUsed = {};
       state.ghostPair = null;
       state.ghostChatOpen = false;
-      clearLobbyChat(state); // 規則第 7 節：開局時清空大廳聊天
+      clearAllChat(state); // V4：開局清空所有聊天（含上一局的發言／死者頻道）
       buildPublicRoleConfig(state); // 規則第 1 節：公開本局具體角色配置
       state.round = 1;
       state.votes = {};
@@ -717,8 +722,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
         // 換人也要讓 phaseToken 遞增，否則 engine 的舊 timer token 仍相符、
         // 但 enterPhase 未被呼叫，下一位持麥者永遠等不到逾時（卡局）。
         state.phaseToken += 1;
-        // 「換 X 發言」不含角色 → 可保留（規則 2.2）。
-        pushSystemLog(state, `換 ${nicknameOf(state, state.currentSpeakerId)} 發言。`);
+        // V4：不再寫「換 X 發言」——前端已顯示持麥者，寫進上帝日誌只會洗版。
       }
       return state;
     }
@@ -978,7 +982,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.ghostUsed = {};
       state.ghostPair = null;
       state.ghostChatOpen = false;
-      clearLobbyChat(state);
+      clearAllChat(state); // V4：回大廳清空聊天紀錄
       // 「回到等待大廳」為流程雜訊，依規則 2.3 不進 system_log。
       return state;
     }

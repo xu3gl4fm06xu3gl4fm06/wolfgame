@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import { ROLE_BY_ID } from '../../shared/constants.js';
@@ -17,10 +17,11 @@ interface Props {
   toast: ChatMessage | null; // message 事件即時通知（不進聊天列表）
   onDismissToast: () => void;
   onCloseRoom: () => void;
+  muteButton?: ReactNode;
 }
 
 // 對局頁：上方狀態列 + 中間兩欄（玩家／行動）+ 下方訊息列（上帝公告／發言紀錄分離）。
-export default function Game({ state, toast, onDismissToast, onCloseRoom }: Props) {
+export default function Game({ state, toast, onDismissToast, onCloseRoom, muteButton }: Props) {
   const { self, phase, privateInfo } = state;
   const isDead = self.alive === false;
   const isGameOver = phase === 'GAME_OVER';
@@ -45,6 +46,9 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
   const [tab, setTab] = useState<'action' | 'players' | 'chat'>('action');
   const [dockTab, setDockTab] = useState<'speech' | 'log'>('speech');
   const [seenChat, setSeenChat] = useState(0);
+  // V4：死亡／放逐／平安夜的全局提示（不用自己翻日誌）
+  const [announcement, setAnnouncement] = useState<string | null>(null);
+  const lastAnnounceTs = useRef(0);
 
   // 換 phaseToken 時清空輸入與各種「已送出」鎖（發言可多則，故不在此鎖發言）。
   useEffect(() => {
@@ -206,6 +210,19 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
   const chatMessages = state.messages.filter(
     (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat',
   );
+  // V4：新出現的「出局／放逐／平安夜／遊戲結束」用大字提示，5 秒後自動消失。
+  useEffect(() => {
+    const logs = state.messages.filter((m) => m.channel === 'system_log');
+    const newest = logs[logs.length - 1];
+    if (!newest || newest.ts === lastAnnounceTs.current) return;
+    lastAnnounceTs.current = newest.ts;
+    if (/出局|遭放逐|平安夜|遊戲結束|自爆/.test(newest.text)) {
+      setAnnouncement(newest.text);
+      const timer = window.setTimeout(() => setAnnouncement(null), 5000);
+      return () => window.clearTimeout(timer);
+    }
+  }, [state.messages]);
+
   // 發言訊息自動捲到最新（傳完訊息不必自己往下滑）。
   const chatRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -226,17 +243,24 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
 
   return (
     <div className="view view-game">
+      {announcement && (
+        <div className="announce-overlay" role="alert" aria-live="assertive">
+          <div className="announce-card">{announcement}</div>
+        </div>
+      )}
       <header className="view-head game-head">
-        <h1 className="game-phase">
-          {state.mode === 'small' ? '輕量模式・' : ''}
-          {PHASE_LABELS[phase]}
-          <span className="game-round">第 {state.round} 輪</span>
-        </h1>
-        <div className="game-head-right">
-          {!isGameOver && <Countdown deadline={state.deadline} suffix=" 後自動推進" />}
+        <div className="view-head-main">
+          <h1>{PHASE_LABELS[phase]}</h1>
+          <span className="view-sub">
+            {state.mode === 'small' ? '輕量模式・' : ''}第 {state.round} 輪
+            {!isGameOver && <>・<Countdown deadline={state.deadline} suffix=" 後推進" /></>}
+          </span>
+        </div>
+        <div className="view-head-actions">
+          {muteButton}
           {self.isHost && (
             <button type="button" className="btn btn-danger btn-small" onClick={confirmClose}>
-              關閉房間
+              關房
             </button>
           )}
         </div>

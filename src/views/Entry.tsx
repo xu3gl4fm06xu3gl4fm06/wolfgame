@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { MAX_PASSWORD_INPUT, MAX_NICKNAME } from '../../shared/constants.js';
 import Logo from '../components/Logo.js';
 import DocOverlay from '../components/DocOverlay.js';
@@ -13,11 +13,12 @@ interface Props {
   errorMsg: string | null; // 由 App 帶入（連線錯誤、伺服端錯誤、加入失敗）
   busy: boolean; // authPhase !== 'idle'（由 App 的登入狀態機反映）
   onSubmit: (nickname: string, password: string) => Promise<LoginResult | void>;
+  muteButton?: ReactNode;
 }
 
 // 入口視圖：受控表單。暱稱／密碼由本元件持有，登入成功進房前不清空（元件卸載才消失）。
 // 不自己碰 socket；/api/login 與重連順序由 App 的 handleLogin 統一處理。
-export default function Entry({ errorMsg, busy, onSubmit }: Props) {
+export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
   const [password, setPassword] = useState('');
   const [nickname, setNickname] = useState('');
   const [err, setErr] = useState<string | null>(null);
@@ -46,6 +47,7 @@ export default function Entry({ errorMsg, busy, onSubmit }: Props) {
 
   return (
     <div className="entry-wrap">
+      {muteButton && <div className="entry-mute">{muteButton}</div>}
       <form className="entry-card panel" onSubmit={submit} autoComplete="off">
         <Logo size={104} className="entry-logo" />
         <h1 className="entry-title">暴牙狼人殺</h1>

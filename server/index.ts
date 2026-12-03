@@ -798,6 +798,7 @@ io.on('connection', (socket) => {
     target.nickname = socket.data.nickname ?? nicknameOf(state, playerId) ?? '玩家';
     target.online = true;
     target.ready = false;
+    target.isAi = false; // V4：真人入座不得沿用上一個 AI 的標記
     if (wasHost && !target.isHost) target.isHost = true; // Bug 7：主持人換座位不掉主持
     socketIds.set(playerId, socket.id);
     clearSeatTtl(playerId);

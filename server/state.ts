@@ -149,6 +149,8 @@ export function releaseSeat(seat: Seat): void {
   seat.role = null;
   seat.alive = null;
   seat.isHost = false;
+  // V4：真人接手／離座時一定要清掉 AI 標記，否則真人會被顯示成 AI。
+  seat.isAi = false;
 }
 
 /** 若目前沒有任何主持人，把第一個在座者設為主持人。 */

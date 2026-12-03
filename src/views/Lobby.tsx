@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import type { GameConfig, PublicSeat, PublicState, SkillAck } from '../../shared/types.js';
 import ConfigPanel from '../components/ConfigPanel.js';
 import AiPanel from '../components/AiPanel.js';
-import Logo from '../components/Logo.js';
 import DocOverlay from '../components/DocOverlay.js';
 import manualMd from '../content/manual.md?raw';
 import { cls, seatCount, totalOf } from '../helpers.js';
@@ -15,6 +14,7 @@ interface Props {
   onCloseRoom: () => void;
   onLeaveRoom: () => void;
   onKickPlayer: (playerId: string) => void;
+  muteButton?: ReactNode;
 }
 
 type LobbyTab = 'players' | 'settings' | 'chat';
@@ -23,7 +23,7 @@ type LobbyTab = 'players' | 'settings' | 'chat';
 // - 只顯示已入座的玩家，不再畫 10 個空位；加入就是自動坐進下一個位置。
 // - 桌機三欄（玩家／設定／聊天）、手機分頁；整個頁面不滾動，只有面板內部必要時才滾。
 // - 聊天訊息自動捲到最新。
-export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }: Props) {
+export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, muteButton }: Props) {
   const { self, seats } = state;
   const seated = seatCount(state);
   const seatedPlayers = seats.filter((s) => s.playerId !== null);
@@ -118,15 +118,13 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
     <div className="view view-lobby">
       <header className="view-head">
         <div className="view-head-main">
-          <Logo size={34} />
-          <div className="view-head-text">
-            <h1>等待大廳</h1>
-            <span className="view-sub">
-              {smallMode ? '輕量模式' : '派對模式'}・已入座 {seated} / {seats.length} 人
-            </span>
-          </div>
+          <h1>等待大廳</h1>
+          <span className="view-sub">
+            {smallMode ? '輕量模式' : '派對模式'}・{seated} / {seats.length} 人
+          </span>
         </div>
         <div className="view-head-actions">
+          {muteButton}
           <button type="button" className="icon-btn" title="遊玩說明" aria-label="遊玩說明" onClick={() => setShowManual(true)}>📖</button>
           <button type="button" className="btn btn-small btn-ghost" onClick={confirmLeave}>離開</button>
           {iAmHost && <button type="button" className="btn btn-small btn-danger" onClick={confirmClose}>關房</button>}

@@ -373,8 +373,8 @@ export default function App() {
     </div>
   );
 
-  // 頂部固定列：只留喇叭圖示，不加文字（🔊 開／🔇 靜音）。
-  const audioBar = (
+  // 靜音鈕：直接放進各頁頁首（不再單獨佔一列）。
+  const muteButton = (
     <button
       type="button"
       className="icon-btn mute-btn"
@@ -392,7 +392,6 @@ export default function App() {
     const busy = authPhase !== 'idle';
     return (
       <div className="app-root">
-        <div className="topbar">{audioBar}</div>
         {busy ? (
           <div className="conn-banner">登入中…</div>
         ) : !connected ? (
@@ -404,6 +403,7 @@ export default function App() {
           errorMsg={errorMsg}
           busy={busy}
           onSubmit={handleLogin}
+          muteButton={muteButton}
         />
       </div>
     );
@@ -412,7 +412,6 @@ export default function App() {
   if (!state) {
     return (
       <div className="app-root">
-        <div className="topbar">{audioBar}</div>
         <div className="loading-view">載入遊戲狀態…</div>
         {errorMsg && <div className="conn-banner">{errorMsg}</div>}
       </div>
@@ -421,7 +420,6 @@ export default function App() {
 
   return (
     <div className="app-root">
-      <div className="topbar">{audioBar}</div>
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
       <div className="view-slot">
         {view === 'lobby' ? (
@@ -430,6 +428,7 @@ export default function App() {
             onCloseRoom={handleCloseRoom}
             onLeaveRoom={handleLeaveRoom}
             onKickPlayer={handleKickPlayer}
+            muteButton={muteButton}
           />
         ) : (
           <Game
@@ -437,6 +436,7 @@ export default function App() {
             toast={toast}
             onDismissToast={() => setToast(null)}
             onCloseRoom={handleCloseRoom}
+            muteButton={muteButton}
           />
         )}
       </div>

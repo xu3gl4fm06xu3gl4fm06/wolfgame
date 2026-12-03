@@ -25,6 +25,8 @@ const FADE_IN_MS = 700;
 const FADE_STEP_MS = 40;
 
 let scene: BgmScene = 'none';
+// V4：分頁切到背景／最小化時暫停 BGM，回到前景自動恢復。
+let pageHidden = false;
 let current: HTMLAudioElement | null = null;
 let currentKey: 'main' | 'partyLobby' | null = null;
 let fadeTimer: ReturnType<typeof setInterval> | null = null;
@@ -75,7 +77,7 @@ function fade(from: number, to: number, ms: number, onDone?: () => void): void {
 function apply(): void {
   if (typeof window === 'undefined') return;
   const muted = getMuted();
-  if (scene === 'none' || muted) {
+  if (scene === 'none' || muted || pageHidden) {
     if (current && !current.paused) {
       fade(current.volume, 0, FADE_OUT_MS, () => { current?.pause(); });
     }
@@ -119,9 +121,21 @@ function bindMute(): void {
   unsub = subscribeMuted(() => apply());
 }
 
+/** V4：切到背景就暫停，回前景再恢復（不影響目前場景設定）。 */
+function bindVisibility(): void {
+  if (typeof document === 'undefined' || visibilityBound) return;
+  visibilityBound = true;
+  document.addEventListener('visibilitychange', () => {
+    pageHidden = document.hidden;
+    apply();
+  });
+}
+let visibilityBound = false;
+
 /** 切換 BGM 場景（已登入時由 App 依模式與相位呼叫）。 */
 export function setBgmScene(next: BgmScene): void {
   bindMute();
+  bindVisibility();
   if (next === scene) {
     // 同一場景：若曾因 autoplay 被擋，補一次播放嘗試（例如登入後第一次點擊）。
     if (next !== 'none' && autoplayBlocked) apply();

@@ -13,12 +13,20 @@ const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
 test('V3-1 AI 角色名單為 9 位，且使用查證後的正確名稱', () => {
   const src = read('server/aiPersonas.ts');
   const expected = [
-    '綠谷出久', '爆豪勝己', '赤羽業', '殺老師', '潮田渚',
-    '成振宇', '灶門炭治郎', '艾連·葉卡', '我妻善逸',
+    '綠谷出久', '爆豪勝己', '殺老師', '赤羽業', '潮田渚',
+    '竈門炭治郎', '我妻善逸', '艾連·葉卡', '成振宇',
   ];
   for (const name of expected) {
     assert.ok(src.includes(`displayName: '${name}'`), `應包含角色 ${name}`);
   }
+  // V4：名稱必須是「竈門炭治郎」，不是「灶門」
+  assert.equal(src.includes('灶門'), false, '不得使用錯誤的「灶門」');
+  // V4：依原作分組排序（MHA → 暗殺教室 → 鬼滅 → 進巨 → 我獨自升級）
+  const order = expected.map((n) => src.indexOf(`displayName: '${n}'`));
+  assert.deepEqual(order.slice().sort((a, b) => a - b), order, '角色必須依原作分組排序');
+  const works = ['我的英雄學院', '暗殺教室', '鬼滅之刃', '進擊的巨人', '我獨自升級'];
+  const workPos = works.map((w) => src.indexOf(`work: '${w}'`));
+  assert.deepEqual(workPos.slice().sort((a, b) => a - b), workPos, '作品分組順序：MHA→暗殺教室→鬼滅→進巨→我獨自升級');
   // 使用者原寫的「陳振宇」查無《我獨自升級》依據，不得當成正式名稱；
   // 只允許出現在「說明這是誤寫」的註解裡。
   const asName = /displayName: '陳振宇'/.test(src);

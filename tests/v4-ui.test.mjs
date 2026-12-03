@@ -150,14 +150,15 @@ test('V4U-9 建置產物包含新入口（若已 build）', () => {
   assert.ok(js.includes('派對模式') && js.includes('輕量模式'), '前端 bundle 應使用新模式名稱');
 });
 
-test('V4U-10 角色圖示全部改成表情符號（不再用 SVG 線稿）', () => {
+test('V4U-10 角色立繪：以程式碼 SVG 繪製（不使用 AI 圖、不使用圖片檔）', () => {
   const avatar = read('src/components/RoleAvatar.tsx');
-  assert.ok(avatar.includes("werewolf: '🐺'"), '狼人應為 🐺');
-  assert.ok(avatar.includes("seer: '🔮'"), '預言家應為 🔮');
-  assert.ok(avatar.includes("villager: '🌾'"), '村民應為 🌾');
-  assert.ok(avatar.includes('emoji'), '應以 emoji 呈現');
-  assert.equal(avatar.includes('<svg'), false, '不應再用 SVG 線稿');
-  assert.equal(avatar.includes('<path'), false, '不應再用 SVG 路徑');
+  assert.ok(avatar.includes('<svg'), '角色立繪應為 SVG');
+  assert.ok(avatar.includes('GLYPHS'), '每個角色都應有自己的符號');
+  assert.ok(avatar.includes("werewolf:"), '應包含狼人立繪');
+  assert.ok(avatar.includes("seer:"), '應包含預言家立繪');
+  assert.ok(avatar.includes('viewBox="0 0 64 64"'), '應為統一尺寸的符號美學');
+  assert.equal(avatar.includes('emoji'), false, '不使用 emoji 當角色圖');
+  assert.equal(avatar.includes('.png'), false, '不使用圖片檔');
   assert.equal(existsSync(path.join(ROOT, 'src/components/SeatCard.tsx')), false, '舊座位卡應移除');
 });
 
