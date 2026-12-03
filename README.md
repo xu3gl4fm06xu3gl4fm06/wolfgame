@@ -882,7 +882,13 @@ DevTools 無法被網站禁止，但已確認：
 | `npm run acceptance` | PASS 13 / FAIL 0 / SKIP 52 / TOTAL 65 |
 | `npm run audit` | 0 弱點 |
 
-### 19.5 部署（需要手機操作）
+### 19.5 部署（已完成）
 
-本輪先完成所有不需要手機的部分（程式、測試、文件）。
-Render 只能手動按「Deploy latest commit」，需要手機操作；下一輪再部署。
+- **2026-12-03 19:30（UTC+8）**：推送 commit `afdbe7d`，於手機 Render Dashboard
+  按 Manual Deploy → Deploy latest commit。
+- 部署 ID `dep-dc8l5lvf3r2c73f88vs0`，狀態 **Deploy succeeded | Live**，耗時 1 分鐘。
+- 線上驗證：`/api/health` 200；bundle `index-s2TNDBjm.js`／`index-Cv7nUehA.css`
+  與本機建置一致；`latest-line`、兩列頁首 CSS、grid 列高修正都在；
+  `/audio/bgm-main.mp3`（4,278,416 bytes）與 `/audio/bgm-party-lobby.mp3`（5,373,312 bytes）
+  皆 200，且大小符合第 1／第 2 首對調後的正確版本。
+- 先前的 `c03b7a7`（重連、BGM 對調、聊天高度修正）也是實際部署過的版本。
