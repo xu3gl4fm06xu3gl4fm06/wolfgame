@@ -823,3 +823,35 @@ body {
 @media (max-width: 1024px) {
   .latest-line { display: block; flex: none; }
 }
+
+/* V4.2：手機窄螢幕的頁首與名單（避免擠壓、重疊） */
+@media (max-width: 600px) {
+  .view-head { flex-wrap: wrap; row-gap: 6px; padding: 8px 10px; }
+  .view-head-main { flex: 1 1 auto; gap: 8px; }
+  .view-head-text h1 { font-size: 1rem; }
+  .view-sub { font-size: .7rem; }
+  .view-head-actions { gap: 6px; }
+  .view-head-actions .btn { padding: 5px 9px; font-size: .82rem; }
+  .game-head { flex-direction: column; align-items: stretch; gap: 4px; }
+  .game-head-right { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: .8rem; }
+  .game-phase { flex-wrap: wrap; gap: 8px; }
+  .game-round { font-size: .8rem; }
+  .roster-name { min-width: 3.2em; }
+  .roster-row { padding: 7px 8px; gap: 6px; }
+  .badge { font-size: .64rem; padding: 1px 5px; }
+  .icon-btn.icon-sm { width: 26px; height: 26px; }
+  .mobile-tabs { padding: 6px 10px; }
+  .tab-btn { padding: 8px 6px; font-size: .82rem; }
+  .app-copyright { padding: 2px 8px calc(4px + env(safe-area-inset-bottom)); }
+}
+
+/* V4.2：窄螢幕頁首改兩列（標題一列、按鈕一列），避免互相擠壓 */
+@media (max-width: 600px) {
+  .view-head { flex-wrap: wrap; row-gap: 6px; }
+  .view-head-main { flex: 1 1 100%; }
+  .view-head-actions { flex: 1 1 100%; justify-content: flex-end; }
+  .game-head .view-head-actions { display: none; }
+  .game-head .game-head-right { display: flex; }
+  .roster-name { flex: 1 1 auto; min-width: 0; }
+  .roster-badges { flex: 0 0 auto; flex-wrap: nowrap; }
+}

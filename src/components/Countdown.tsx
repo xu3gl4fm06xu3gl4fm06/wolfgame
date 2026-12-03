@@ -17,7 +17,8 @@ export default function Countdown({ deadline, suffix }: Props) {
   }, [deadline]);
 
   if (deadline === 0) {
-    return <span className="countdown" aria-live="off">不限時{suffix ?? ''}</span>;
+    // 不限時就不需要再接「後自動推進」之類的後綴，避免出現「不限時 後自動推進」。
+    return <span className="countdown" aria-live="off">不限時</span>;
   }
 
   const left = Math.max(0, Math.ceil((deadline - now) / 1000));
