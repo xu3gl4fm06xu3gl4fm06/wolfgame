@@ -1,8 +1,8 @@
 // V4 BGM：兩首專案素材，皆已由 ffmpeg 裁掉結尾並加上尾部漸弱（見 docs/phase4-rules.md 第 7 節）。
 //   - main        ：狼人殺BGM-2.mp3 → 裁掉最後 1 秒、尾端 3 秒漸弱；循環。
-//                   用於「輕量模式全程」與「派對模式開局後」。
+//                   用於「進入對局後」（派對模式與輕量模式都一樣）。
 //   - partyLobby  ：狼人殺BGM.mp3   → 裁掉最後 9 秒、尾端 3 秒漸弱；循環。
-//                   只用於「派對模式的大廳（WAITING）」。
+//                   用於「兩個模式的大廳（WAITING）」。
 // 登入進房後才播；回到輸入密碼畫面立即停止；與全域靜音共用同一個開關。
 // 不引入新依賴，直接用瀏覽器 HTMLAudioElement；切換曲目時做短交叉淡入淡出。
 import { subscribeMuted, getMuted } from './audio.js';
@@ -15,8 +15,8 @@ interface TrackDef {
 }
 
 const TRACKS: Record<'main' | 'partyLobby', TrackDef> = {
-  main: { url: '/audio/bgm-main.mp3', volume: 0.34 },
-  partyLobby: { url: '/audio/bgm-party-lobby.mp3', volume: 0.30 },
+  main: { url: '/audio/bgm-main.mp3', volume: 0.46 },
+  partyLobby: { url: '/audio/bgm-party-lobby.mp3', volume: 0.40 },
 };
 
 const FADE_OUT_MS = 420;

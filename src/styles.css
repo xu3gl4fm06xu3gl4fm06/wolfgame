@@ -380,7 +380,16 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 }
 .global-audio-label { color: var(--muted); font-size: 0.9rem; }
 
-.role-avatar { flex: none; display: block; }
+.role-avatar {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+  line-height: 1;
+  user-select: none;
+}
 .self-role-body { display: flex; align-items: center; gap: 12px; }
 .self-role-body .role-card { flex: 1; min-width: 0; }
 
@@ -584,4 +593,138 @@ textarea.text-input { resize: vertical; min-height: 84px; }
   .doc-panel { width: 100%; max-height: 100%; height: 100%; border-radius: 0; border: none; }
   .doc-body { padding: 14px 14px 40px; }
   .md-table { min-width: 380px; }
+}
+
+/* =========================================================
+   V4 第三輪：不滾動的介面（固定高度、面板內必要時才滾）
+   ========================================================= */
+.app-root { height: 100dvh; min-height: 0; overflow: hidden; }
+.topbar { flex: none; display: flex; justify-content: flex-end; padding: 2px 8px 0; }
+.view-slot { flex: 1; min-height: 0; display: flex; }
+.view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+
+/* 只顯示圖示的按鈕（靜音、說明、踢人） */
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 38px; height: 38px; padding: 0;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel-2); color: var(--text);
+  font-size: 1.1rem; line-height: 1; cursor: pointer;
+}
+.icon-btn:hover { border-color: var(--accent-2); }
+.icon-btn.icon-sm { width: 28px; height: 28px; font-size: .85rem; border-radius: 8px; }
+.mute-btn { font-size: 1.2rem; }
+
+/* 頁首 */
+.view-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel);
+}
+.view-head-main { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.view-head-text h1 { font-size: 1.05rem; white-space: nowrap; }
+.view-sub { font-size: .78rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.view-head-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.game-head { margin: 0; padding: 8px 14px; }
+
+/* 手機分頁（桌機隱藏） */
+.mobile-tabs { display: none; }
+.tab-btn {
+  flex: 1; padding: 8px 6px; border-radius: 9px; border: 1px solid var(--border);
+  background: transparent; color: var(--muted); font-size: .86rem; cursor: pointer;
+}
+.tab-btn.is-active { background: var(--accent-2); border-color: var(--accent-2); color: var(--on-accent); }
+.tab-count { font-size: .72rem; opacity: .8; }
+.tab-dot {
+  display: inline-block; min-width: 16px; padding: 0 4px; margin-left: 4px;
+  border-radius: 999px; background: var(--bad); color: #fff; font-size: .68rem; line-height: 16px;
+}
+
+/* 共用面板 */
+.pane {
+  min-height: 0; display: flex; flex-direction: column;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+}
+.pane-head {
+  flex: none; display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border);
+}
+.pane-head h2 { font-size: .95rem; }
+.pane-sub { font-size: .76rem; color: var(--muted); }
+
+/* 大廳：三欄（玩家／設定／聊天） */
+.lobby-grid {
+  flex: 1; min-height: 0; display: grid;
+  grid-template-columns: 290px minmax(0, 1fr) 330px; gap: 10px; padding: 10px;
+}
+.roster { flex: 1; min-height: 0; overflow-y: auto; margin: 0; padding: 6px; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.roster-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--panel-2); }
+.roster-row.is-me { outline: 1px solid var(--accent-2); }
+.roster-seat { width: 1.5em; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.roster-avatar { font-size: 1.05rem; flex: none; }
+.roster-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roster-badges { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.badge { font-size: .68rem; padding: 1px 6px; border-radius: 999px; background: rgba(124, 154, 134, .12); color: var(--muted); white-space: nowrap; }
+.badge-ok { color: var(--good); background: rgba(134, 168, 140, .16); }
+.badge-wait { color: var(--warn); background: rgba(182, 160, 102, .14); }
+.badge-host { color: var(--accent); }
+.roster-empty { color: var(--muted); text-align: center; padding: 20px; }
+.pane-actions { flex: none; padding: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.pane-hint { margin: 0; font-size: .78rem; color: var(--muted); line-height: 1.5; }
+.pane-settings { overflow-y: auto; padding: 8px; gap: 8px; }
+.pane-settings .panel { background: transparent; border: none; padding: 0; }
+.pane-chat .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px; }
+.chat-line { display: flex; gap: 6px; padding: 3px 0; font-size: .87rem; line-height: 1.5; }
+.chat-time { color: #666; font-variant-numeric: tabular-nums; flex: none; }
+.chat-tag { color: var(--muted); flex: none; }
+.chat-nick { color: var(--accent); flex: none; }
+.chat-text { min-width: 0; word-break: break-word; }
+.chat-form { flex: none; display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--border); }
+.chat-form .text-input { flex: 1; min-width: 0; }
+.tool-row { display: flex; gap: 6px; }
+.tool-row .text-input { flex: 1; min-width: 0; }
+
+/* 對局：三欄（玩家／行動／訊息） */
+.game-grid {
+  flex: 1; min-height: 0; display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 320px; gap: 10px; padding: 10px;
+}
+.game-left { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+.game-right { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.game-messages { min-height: 0; }
+.dock-tabs { flex: none; display: flex; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); }
+.dock-tab {
+  flex: 1; padding: 6px; border-radius: 8px; border: 1px solid transparent;
+  background: transparent; color: var(--muted); font-size: .85rem; cursor: pointer;
+}
+.dock-tab.is-active { background: var(--panel-2); color: var(--text); border-color: var(--border); }
+.game-messages .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px; }
+.game-messages .announcement-board { border: none; background: transparent; padding: 0; height: 100%; display: flex; flex-direction: column; }
+.game-messages .announcement-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 10px; }
+.player-avatar { flex: none; font-size: 1rem; }
+
+/* 彈窗（踢人） */
+.modal { position: fixed; inset: 0; z-index: 95; display: flex; align-items: center; justify-content: center; background: rgba(5, 7, 6, .7); padding: 16px; }
+.modal-card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px; max-width: 360px; width: 100%; }
+.modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+
+/* 登入頁填滿、必要時才滾 */
+.entry-wrap { flex: 1; min-height: 0; overflow-y: auto; }
+
+/* 手機：分頁顯示，一次只顯示一個面板 */
+@media (max-width: 900px) {
+  .mobile-tabs {
+    display: flex; flex: none; gap: 6px; padding: 6px 10px;
+    border-bottom: 1px solid var(--border); background: var(--bg-2);
+  }
+  .lobby-grid, .game-grid { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+  .pane, .game-left, .game-right, .game-messages { display: none; flex: 1; min-height: 0; }
+  .pane.is-active, .game-left.is-active, .game-right.is-active, .game-messages.is-active { display: flex; }
+  .view-head { padding: 6px 10px; }
+  .view-head-actions .btn { padding: 4px 8px; }
+  .game-messages .chat-scroll { padding: 6px 8px; }
+  .app-copyright { padding: 2px 8px 6px; }
+}
+
+@media (min-width: 901px) {
+  .pane, .game-left, .game-right, .game-messages { display: flex; }
 }

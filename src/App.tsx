@@ -54,6 +54,10 @@ export default function App() {
   // 進房後（或 room_closed/kicked/leave 後）遞增，強制重掛 Entry，讓表單回到空白。
   const [entryKey, setEntryKey] = useState(0);
 
+  // V4：進房就自動入座＋準備，少按幾個按鈕就能開局。
+  const autoSeatedRef = useRef(false);
+  const autoReadyRef = useRef(false);
+
   const stateRef = useRef<PublicState | null>(null);
   stateRef.current = state;
   const joinedRef = useRef(false);
@@ -91,6 +95,8 @@ export default function App() {
       setErrorMsg(null);
       setAuth('idle');
       setEntryKey((k) => k + 1);
+      autoSeatedRef.current = false;
+      autoReadyRef.current = false;
       stopBgm(); // 回到輸入密碼畫面：BGM 立即停止，進場前不播。
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: message, ts: Date.now() });
       void fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
@@ -331,18 +337,35 @@ export default function App() {
   const [muted] = useMuted();
   const [showCopyright, setShowCopyright] = useState(false);
 
-  // V4 BGM 場景：
-  //   輕量模式 → 第一首（main）全程循環；
-  //   派對模式大廳（WAITING）→ 第二首（partyLobby）；
-  //   派對模式開局後 → 換回第一首（main）。
+  // V4：加入房間後自動入座（坐進下一個空位）並自動準備，一進來就能玩。
   useEffect(() => {
-    if (!joined || !state) {
-      if (!joined) stopBgm();
+    if (!joined || !state || state.phase !== 'WAITING') return;
+    const me = state.seats.find((s) => s.playerId === state.self.playerId);
+    if (me) {
+      if (!autoReadyRef.current && !me.ready) {
+        autoReadyRef.current = true;
+        typedSocket.emit('ready', { ready: true });
+      }
       return;
     }
-    if (state.mode === 'small') setBgmScene('main');
-    else setBgmScene(state.phase === 'WAITING' ? 'partyLobby' : 'main');
-  }, [joined, state?.mode, state?.phase]);
+    if (!autoSeatedRef.current) {
+      autoSeatedRef.current = true;
+      const empty = state.seats.find((s) => s.playerId === null);
+      if (empty) typedSocket.emit('sit', { seatIndex: empty.index });
+    }
+  }, [joined, state]);
+
+  // V4 BGM 場景（第二輪修正）：
+  //   兩個模式的大廳（WAITING）→ 一律第二首（partyLobby）；
+  //   進入對局（任何模式、任何相位）→ 一律第一首（main），不再隨模式切換。
+  useEffect(() => {
+    if (!joined) {
+      stopBgm();
+      return;
+    }
+    if (!state) return;
+    setBgmScene(state.phase === 'WAITING' ? 'partyLobby' : 'main');
+  }, [joined, state?.phase]);
 
   const renderToast = toast && (
     <div className="toast" role="status" onClick={() => setToast(null)}>
@@ -350,19 +373,18 @@ export default function App() {
     </div>
   );
 
-  // 頂部固定列：全域靜音開關，大廳／遊戲皆可一鍵關閉，預設靜音。
+  // 頂部固定列：只留喇叭圖示，不加文字（🔊 開／🔇 靜音）。
   const audioBar = (
-    <div className="global-audio-bar">
-      <span className="global-audio-label">音效／BGM</span>
-      <button
-        type="button"
-        className={muted ? 'btn btn-small btn-ghost' : 'btn btn-small btn-primary'}
-        aria-pressed={!muted}
-        onClick={() => setMuted(!muted)}
-      >
-        {muted ? '🔇 全部靜音（點擊開啟）' : '🔊 音效開啟（點擊全部靜音）'}
-      </button>
-    </div>
+    <button
+      type="button"
+      className="icon-btn mute-btn"
+      aria-pressed={!muted}
+      aria-label={muted ? '目前靜音，點擊開啟聲音' : '目前有聲音，點擊全部靜音'}
+      title={muted ? '開啟聲音' : '全部靜音'}
+      onClick={() => setMuted(!muted)}
+    >
+      {muted ? '🔇' : '🔊'}
+    </button>
   );
 
   // 純資料渲染：依 view 切換三視圖。
@@ -370,7 +392,7 @@ export default function App() {
     const busy = authPhase !== 'idle';
     return (
       <div className="app-root">
-        {audioBar}
+        <div className="topbar">{audioBar}</div>
         {busy ? (
           <div className="conn-banner">登入中…</div>
         ) : !connected ? (
@@ -390,7 +412,7 @@ export default function App() {
   if (!state) {
     return (
       <div className="app-root">
-        {audioBar}
+        <div className="topbar">{audioBar}</div>
         <div className="loading-view">載入遊戲狀態…</div>
         {errorMsg && <div className="conn-banner">{errorMsg}</div>}
       </div>
@@ -399,23 +421,25 @@ export default function App() {
 
   return (
     <div className="app-root">
-      {audioBar}
+      <div className="topbar">{audioBar}</div>
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
-      {view === 'lobby' ? (
-        <Lobby
-          state={state}
-          onCloseRoom={handleCloseRoom}
-          onLeaveRoom={handleLeaveRoom}
-          onKickPlayer={handleKickPlayer}
-        />
-      ) : (
-        <Game
-          state={state}
-          toast={toast}
-          onDismissToast={() => setToast(null)}
-          onCloseRoom={handleCloseRoom}
-        />
-      )}
+      <div className="view-slot">
+        {view === 'lobby' ? (
+          <Lobby
+            state={state}
+            onCloseRoom={handleCloseRoom}
+            onLeaveRoom={handleLeaveRoom}
+            onKickPlayer={handleKickPlayer}
+          />
+        ) : (
+          <Game
+            state={state}
+            toast={toast}
+            onDismissToast={() => setToast(null)}
+            onCloseRoom={handleCloseRoom}
+          />
+        )}
+      </div>
       <span className="sr-only" aria-hidden="true">{joined ? '已加入' : '未加入'}</span>
       {joined && (
         <footer className="app-copyright">

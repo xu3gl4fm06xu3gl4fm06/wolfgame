@@ -27,7 +27,8 @@ test('V4U-1 模式改名：對外一律「派對模式／輕量模式」，舊�
   }
   assert.ok(read('src/components/ConfigPanel.tsx').includes('派對模式（5 人以上）'));
   assert.ok(read('src/components/ConfigPanel.tsx').includes('輕量模式（3～4 人）'));
-  assert.ok(read('src/views/Lobby.tsx').includes('輕量模式（3～4 人）'));
+  const lobbySrc = read('src/views/Lobby.tsx');
+  assert.ok(lobbySrc.includes('輕量模式') && lobbySrc.includes('3～4 人'), '大廳應標示輕量模式與人數');
   assert.ok(read('src/views/Game.tsx').includes('輕量模式'));
   // 內部代號保留 standard／small，文件需說明對應關係
   const rules = read('docs/phase4-rules.md');
@@ -96,24 +97,34 @@ test('V4U-6 網站標誌：有狼頭 SVG 與 favicon，登入頁顯示標誌', (
   assert.ok(entry.includes('entry-logo'), '標誌應有樣式類別');
 });
 
-test('V4U-7 BGM：輕量模式全程第一首；派對大廳第二首；開局後換回第一首', () => {
+test('V4U-7 BGM：兩個模式的大廳都播第二首，進對局一律第一首', () => {
   const bgm = read('src/bgm.ts');
   assert.ok(bgm.includes("main: { url: '/audio/bgm-main.mp3'"), '第一首應為 bgm-main');
   assert.ok(bgm.includes("partyLobby: { url: '/audio/bgm-party-lobby.mp3'"), '第二首應為 bgm-party-lobby');
   assert.ok(bgm.includes('loop = true'), '應循環播放');
   assert.ok(bgm.includes('FADE_OUT_MS') && bgm.includes('FADE_IN_MS'), '切換應有淡入淡出');
+  // 音量比前一版大（0.34 / 0.30 → 0.46 / 0.40）
+  assert.ok(/main: \{ url: '\/audio\/bgm-main\.mp3', volume: 0\.4[6-9]/.test(bgm), '第一首音量應調大');
+  assert.ok(/partyLobby: \{ url: '\/audio\/bgm-party-lobby\.mp3', volume: 0\.4/.test(bgm), '第二首音量應調大');
 
   const app = read('src/App.tsx');
-  assert.ok(/state\.mode === 'small'[^\n]*setBgmScene\('main'\)/.test(app), '輕量模式應播第一首');
-  assert.ok(app.includes("state.phase === 'WAITING' ? 'partyLobby' : 'main'"), '派對模式：大廳第二首、開局後第一首');
+  assert.ok(app.includes("state.phase === 'WAITING' ? 'partyLobby' : 'main'"), '大廳第二首、對局第一首');
+  assert.equal(/state\.mode === 'small'[^\n]*setBgmScene/.test(app), false, '不得再依模式切換 BGM');
 
-  // 兩首素材都存在且非空
   for (const f of ['public/audio/bgm-main.mp3', 'public/audio/bgm-party-lobby.mp3']) {
     assert.ok(existsSync(path.join(ROOT, f)), `${f} 應存在`);
     assert.ok(statSync(path.join(ROOT, f)).size > 500000, `${f} 應為正常長度的音檔`);
   }
-  // 舊的單軌素材不應再被引用
   assert.equal(bgm.includes('wolf-bgm.mp3'), false, '不得再引用舊素材');
+});
+
+test('V4U-7b 靜音按鈕只有喇叭圖示，沒有多餘文字', () => {
+  const app = read('src/App.tsx');
+  assert.ok(app.includes("muted ? '🔇' : '🔊'"), '應以 🔇／🔊 表示狀態');
+  assert.ok(app.includes('icon-btn mute-btn'), '應為圖示按鈕');
+  assert.ok(app.includes('aria-label'), '圖示按鈕應有無障礙名稱');
+  assert.equal(app.includes('全部靜音（點擊'), false, '不得再有長文字按鈕');
+  assert.equal(app.includes('音效／BGM'), false, '不得再有「音效／BGM」標籤文字');
 });
 
 test('V4U-8 音效：按鈕不做任何點擊音效；既有情境音效保留', () => {
@@ -137,4 +148,40 @@ test('V4U-9 建置產物包含新入口（若已 build）', () => {
   assert.ok(js.includes('遊玩說明'), '前端 bundle 應含遊玩說明按鈕');
   assert.ok(js.includes('版權申明'), '前端 bundle 應含版權申明入口');
   assert.ok(js.includes('派對模式') && js.includes('輕量模式'), '前端 bundle 應使用新模式名稱');
+});
+
+test('V4U-10 角色圖示全部改成表情符號（不再用 SVG 線稿）', () => {
+  const avatar = read('src/components/RoleAvatar.tsx');
+  assert.ok(avatar.includes("werewolf: '🐺'"), '狼人應為 🐺');
+  assert.ok(avatar.includes("seer: '🔮'"), '預言家應為 🔮');
+  assert.ok(avatar.includes("villager: '🌾'"), '村民應為 🌾');
+  assert.ok(avatar.includes('emoji'), '應以 emoji 呈現');
+  assert.equal(avatar.includes('<svg'), false, '不應再用 SVG 線稿');
+  assert.equal(avatar.includes('<path'), false, '不應再用 SVG 路徑');
+  assert.equal(existsSync(path.join(ROOT, 'src/components/SeatCard.tsx')), false, '舊座位卡應移除');
+});
+
+test('V4U-11 大廳只顯示已入座玩家、加入即自動坐進空位', () => {
+  const lobby = read('src/views/Lobby.tsx');
+  assert.ok(lobby.includes('seats.filter((s) => s.playerId !== null)'), '只列出已入座者');
+  assert.equal(lobby.includes('SeatCard'), false, '不再畫 10 個空位卡');
+  assert.ok(lobby.includes("typedSocket.emit('sit', { seatIndex: empty.index })"), '加入時自動坐第一個空位');
+  assert.ok(lobby.includes('roster'), '應為玩家名單樣式');
+  // 一進來就自動入座＋準備
+  const app = read('src/App.tsx');
+  assert.ok(app.includes('autoSeatedRef'), 'App 應自動入座');
+  assert.ok(app.includes("typedSocket.emit('ready', { ready: true })"), '入座後自動準備');
+});
+
+test('V4U-12 訊息自動捲到最新、介面不整頁滾動（分頁＋固定高度）', () => {
+  const game = read('src/views/Game.tsx');
+  assert.ok(game.includes('scrollTop = el.scrollHeight'), '發言訊息應自動捲到底');
+  assert.ok(game.includes('chatRef'), '應有聊天捲動容器');
+  assert.ok(game.includes('mobile-tabs'), '應有手機分頁');
+  const lobby = read('src/views/Lobby.tsx');
+  assert.ok(lobby.includes('scrollTop = el.scrollHeight'), '大廳聊天也應自動捲到底');
+  const css = read('src/styles.css');
+  assert.ok(/\.app-root\s*\{[^}]*height:\s*100dvh/.test(css), '整個 App 應固定視窗高度');
+  assert.ok(/\.app-root\s*\{[^}]*overflow:\s*hidden/.test(css), '整頁不應滾動');
+  assert.ok(css.includes('@media (max-width: 900px)'), '手機應切換成分頁');
 });

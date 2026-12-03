@@ -32,7 +32,7 @@ import { GodEngine } from './engine.js';
 import { roleCanAct } from './roleHandlers.js';
 import {
   isAiPlayer, fillWithAi, clearAiSeats, aiSpeakText, aiVoteTarget, aiNightTarget,
-  aiShouldActNow, publicAiRoster, seatedAiPersonaIds,
+  aiShouldActNow, publicAiRoster, seatedAiPersonaIds, resetAiMemory,
 } from './ai.js';
 
 interface SocketData {
@@ -494,6 +494,7 @@ function hardResetRoom(reason: 'host_closed' | 'idle_reset'): void {
   clearAllTimers();
   bumpSessionEpoch();
   clearRevokedSessions();
+  resetAiMemory();
   resetState();
   socketIds.clear();
   const message = reason === 'host_closed'
@@ -516,6 +517,7 @@ if (!IS_PROD) {
     clearAllTimers();
     clearRevokedSessions();
     resetState();
+    resetAiMemory();
     resetBanForTest();
     socketIds.clear();
     res.status(200).json({ ok: true });
@@ -873,6 +875,7 @@ io.on('connection', (socket) => {
       socket.emit('error', { code: 'NOT_READY', message: check.reason ?? '尚不符合開局條件' });
       return;
     }
+    resetAiMemory(); // 新的一局：清空上一局的 AI 推理記憶
     engine.startFromWaiting(); // 自己做 config 快照、發牌、進 NIGHT_GUARD
   }));
 
@@ -883,6 +886,7 @@ io.on('connection', (socket) => {
     }
     const me = findSeatByPlayerId(state, playerId);
     if (!me) { socket.emit('error', { code: 'NOT_SEATED', message: '尚未入座' }); return; }
+    resetAiMemory(); // 回到大廳：清空 AI 推理記憶
     engine.apply({ type: 'RESET_GAME' });
   }));
 

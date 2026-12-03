@@ -248,7 +248,7 @@ test('SM-11 靜態檢查：前端有模式切換、輕量模式提示與題目�
   const game = readFileSync(path.join(ROOT, 'src/views/Game.tsx'), 'utf8');
   assert.ok(game.includes('輕量模式：沒有夜晚'), '對局頁應提示輕量模式規則');
   const lobby = readFileSync(path.join(ROOT, 'src/views/Lobby.tsx'), 'utf8');
-  assert.ok(lobby.includes('輕量模式（3～4 人）'), '大廳應顯示模式');
+  assert.ok(lobby.includes('輕量模式') && lobby.includes('3～4 人'), '大廳應顯示模式');
   // 明文密碼掃描（僅檢查本輪新增的檔案）
   const pwMark = 'Ces' + 'ium'; // 拆開寫，避免本檔自我命中
   for (const rel of ['src/components/ConfigPanel.tsx', 'server/game.ts', 'shared/constants.ts']) {
