@@ -818,6 +818,15 @@ DevTools 無法被網站禁止，但已確認：
 | `npm run audit` | 0 弱點 |
 | SSR 實際渲染 | Entry／Lobby／Game 三個畫面皆正常，大廳只渲染已入座玩家 |
 
-### 18.6 部署與手機
+### 18.6 部署（已完成）
 
-**本輪不部署、不操作手機**：只交付 `wolfgame_V4` 檔案與測試結果。
+- **2026-12-03 17:23（UTC+8）**：推送 commit `6cf1c26` 到 GitHub `main`，
+  於 Render Dashboard 按 **Manual Deploy → Deploy latest commit**。
+- 部署 ID `dep-dc8ja56q1p3s738a8kl0`，建置 **31.9 秒**，狀態 **Deploy succeeded | Live**。
+- 線上驗證（實際請求）：
+  - `GET /api/health` → 200 `{"ok":true}`
+  - 前端 bundle `index-PeLquVGT.js` 含新字串（遊玩說明／版權申明／派對模式／輕量模式／mobile-tabs／🔊／🐺…）
+  - `GET /audio/bgm-main.mp3`、`/audio/bgm-party-lobby.mp3` → 200；舊 `/audio/wolf-bgm.mp3` → 404
+  - `POST /api/login` → 200；Socket `join` → `joined` + `state_update`；
+    `mode: standard`、`phase: WAITING`、`seats` 不含 `role`；開局提示為新文案
+- 提醒：Render Free 15 分鐘無流量會休眠，冷啟動約 1 分鐘。
