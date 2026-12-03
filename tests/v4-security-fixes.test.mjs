@@ -203,7 +203,7 @@ test('V4S-8 未登入訪客收不到任何對局事件（phase／speaker／game_
   }
 });
 
-test('V4S-9 遊戲中不得用同暱稱接管離線座位', { skip: PW ? false : 'TEST_PASSWORD 未設定' }, async () => {
+test('V4S-9 遊戲中同暱稱可接回離線座位（V4.1 修正：關分頁不再永久鎖死）', { skip: PW ? false : 'TEST_PASSWORD 未設定' }, async () => {
   const { proc, base: b } = await startServer();
   const sts = [];
   try {
@@ -220,12 +220,22 @@ test('V4S-9 遊戲中不得用同暱稱接管離線座位', { skip: PW ? false :
     await waitFor(() => A.state?.canStart === true, 3000);
     A.s.emit('start_game');
     await waitFor(() => A.state?.phase === 'DAY_SPEECH', 5000);
-    A.s.close(); // 主持人在遊戲中離線
-    await sleep(500);
+    const hostRole = A.state.self.role;
+    A.s.close(); // 主持人在遊戲中關掉分頁
+    await sleep(600);
+    // 同暱稱重新登入：應接回原座位、原角色，且主持人身分保留
     const X = await connect(b, (await login(b, '接A', '198.51.100.24')).cookie, '198.51.100.24');
     sts.push(X);
     await sleep(500);
-    assert.equal(X.joinFailed?.code, 'NICKNAME_TAKEN', `遊戲中同暱稱接管應被拒：${JSON.stringify(X.joinFailed)}`);
+    assert.equal(X.joinFailed, null, `同暱稱應可接回：${JSON.stringify(X.joinFailed)}`);
+    assert.equal(X.state.self.seatIndex, 1, '應回到原本座位');
+    assert.equal(X.state.self.role, hostRole, '角色必須保留');
+    assert.equal(X.state.self.isHost, true, '遊戲中接回應保留主持人');
+    // 陌生人仍不得加入進行中的遊戲
+    const Y = await connect(b, (await login(b, '路人丁', '198.51.100.25')).cookie, '198.51.100.25');
+    sts.push(Y);
+    await sleep(300);
+    assert.equal(Y.joinFailed?.code, 'GAME_IN_PROGRESS', `陌生人仍應被擋：${JSON.stringify(Y.joinFailed)}`);
   } finally {
     for (const st of sts) { try { st.s.close(); } catch { /* ignore */ } }
     try { proc.kill('SIGKILL'); } catch { /* ignore */ }

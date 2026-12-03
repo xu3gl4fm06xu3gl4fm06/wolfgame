@@ -329,6 +329,13 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom }: Prop
 
         {/* 右欄：行動面板 */}
         <aside className={cls('game-right', 'pane', tab === 'action' && 'is-active')}>
+          {/* 手機：行動分頁也看得到最新一則發言，不用切來切去 */}
+          {chatMessages.length > 0 && (
+            <button type="button" className="latest-line" onClick={() => setTab('chat')} title="打開訊息分頁">
+              <span className="latest-nick">{chatMessages[chatMessages.length - 1]!.nickname ?? '玩家'}：</span>
+              <span className="latest-text">{chatMessages[chatMessages.length - 1]!.text}</span>
+            </button>
+          )}
           {/* 發言區（可連續多則） */}
           {SPEECH_PHASES.includes(phase) && (
             <section className={cls('panel', 'speech-panel', speechActive && 'speech-active')}>

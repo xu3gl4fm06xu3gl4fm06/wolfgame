@@ -183,5 +183,34 @@ test('V4U-12 訊息自動捲到最新、介面不整頁滾動（分頁＋固定�
   const css = read('src/styles.css');
   assert.ok(/\.app-root\s*\{[^}]*height:\s*100dvh/.test(css), '整個 App 應固定視窗高度');
   assert.ok(/\.app-root\s*\{[^}]*overflow:\s*hidden/.test(css), '整頁不應滾動');
-  assert.ok(css.includes('@media (max-width: 900px)'), '手機應切換成分頁');
+  assert.ok(css.includes('@media (max-width: 1024px)'), '手機／平板應切換成分頁');
+});
+
+test('V4U-13 版面骨架：網格列高固定、對齊 stretch，訊息不會被壓成 0 高', () => {
+  const css = read('src/styles.css');
+  assert.ok(/\.game-grid\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/.test(css), '對局網格要有明確列高');
+  assert.ok(/\.lobby-grid\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/.test(css), '大廳網格要有明確列高');
+  assert.ok(/\.game-grid\s*\{[^}]*align-items:\s*stretch/.test(css), '對局網格要 stretch（避免舊 align-items:start 壓扁）');
+  assert.ok(/\.lobby-grid\s*\{[^}]*align-items:\s*stretch/.test(css), '大廳網格要 stretch');
+  assert.ok(css.includes('.chat-scroll { flex: 1; min-height: 0; overflow-y: auto'), '聊天區要能撐滿並內部滾動');
+  assert.ok(css.includes('@media (max-width: 1024px)'), '手機／平板分頁斷點');
+});
+
+test('V4U-14 手機行動分頁可看到最新一則發言（AI 發言不會看不到）', () => {
+  const game = read('src/views/Game.tsx');
+  assert.ok(game.includes('latest-line'), '行動分頁應有最新發言條');
+  assert.ok(game.includes('chatMessages[chatMessages.length - 1]'), '要取最後一則訊息');
+  assert.ok(game.includes("setTab('chat')"), '點擊可跳到訊息分頁');
+  const css = read('src/styles.css');
+  assert.ok(/\.latest-line\s*\{[^}]*display:\s*none/.test(css), '桌機隱藏（桌機三欄已看得到）');
+  assert.ok(/@media \(max-width: 1024px\)[\s\S]*\.latest-line\s*\{\s*display:\s*block/.test(css), '手機顯示');
+});
+
+test('V4U-15 BGM 兩首沒有再顛倒：第一首較短（182 秒）、第二首較長（218 秒）', () => {
+  const main = statSync(path.join(ROOT, 'public/audio/bgm-main.mp3')).size;
+  const lobby = statSync(path.join(ROOT, 'public/audio/bgm-party-lobby.mp3')).size;
+  // 160kbps：182 秒 ≈ 4.27MB、218 秒 ≈ 5.37MB
+  assert.ok(main > 3.9e6 && main < 4.7e6, `第一首大小應約 4.2MB，實際 ${main}`);
+  assert.ok(lobby > 4.9e6 && lobby < 5.8e6, `第二首大小應約 5.3MB，實際 ${lobby}`);
+  assert.ok(lobby > main, '第二首（218 秒）應比第一首（182 秒）長');
 });

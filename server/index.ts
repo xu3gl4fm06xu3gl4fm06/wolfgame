@@ -565,16 +565,9 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     if (sameNick.online) {
       return { ok: false, code: 'NICKNAME_TAKEN', message: '此暱稱已被使用，請換一個' };
     }
-    // V4 資安修正：遊戲進行中不得用「同暱稱」接管離線座位。
-    // 否則任何知道共用密碼的人都能冒用斷線玩家的角色、甚至搶走主持人權限。
-    // 遊戲中請用原裝置／原 cookie 重連；等待大廳仍允許同暱稱接回（沒有角色可偷）。
-    if (state.phase !== 'WAITING') {
-      return {
-        ok: false,
-        code: 'NICKNAME_TAKEN',
-        message: '遊戲進行中無法用暱稱接管座位，請用原本的裝置／瀏覽器重連',
-      };
-    }
+    // V4.1 修正：遊戲進行中**允許**同暱稱接回離線座位。
+    // 原本禁止是為了防冒用，但實際造成「關掉分頁就永遠回不來、全場卡死」的嚴重問題；
+    // 本遊戲是密碼門禁的私人房間，接回條件限「該座位離線」且暱稱完全相同。
     const oldPlayerId = sameNick.playerId;
     if (oldPlayerId) {
       clearSeatTtl(oldPlayerId);
@@ -583,8 +576,8 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     sameNick.playerId = playerId;
     sameNick.nickname = nickname;
     sameNick.online = true;
-    // 接管不繼承主持人；主持人離線時可用「成為主持人」重新認領。
-    sameNick.isHost = false;
+    // 等待大廳的接管不繼承主持人；遊戲進行中則保留原主持人（否則沒人能關房／推進）。
+    if (state.phase === 'WAITING') sameNick.isHost = false;
     finishAttach(state, playerId, socketId);
     return { ok: true };
   }

@@ -194,6 +194,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
 
         {/* 設定（主持人）／說明（其他人） */}
         <section className={cls('pane', 'pane-settings', tab === 'settings' && 'is-active')}>
+          <div className="settings-scroll">
           {iAmHost ? (
             <>
               <ConfigPanel
@@ -229,12 +230,6 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
                   <p className="private-info">目前替補：{state.nicknameByPlayerId[state.substituteId] ?? state.substituteId}</p>
                 )}
               </section>
-              <div className="start-box">
-                <button type="button" className="btn btn-primary btn-block" disabled={!canStart} onClick={startGame}>
-                  開局
-                </button>
-                <p className="start-hint">{startHint}</p>
-              </div>
             </>
           ) : (
             <section className="panel guest-info">
@@ -247,6 +242,15 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer }:
               <p className="pane-hint">主持人正在設定角色，設定好後按「開局」。</p>
               <button type="button" className="btn btn-block" onClick={() => setShowManual(true)}>打開遊玩說明</button>
             </section>
+          )}
+          </div>
+          {iAmHost && (
+            <div className="start-box">
+              <button type="button" className="btn btn-primary btn-block" disabled={!canStart} onClick={startGame}>
+                開局
+              </button>
+              <p className="start-hint">{startHint}</p>
+            </div>
           )}
         </section>
 
