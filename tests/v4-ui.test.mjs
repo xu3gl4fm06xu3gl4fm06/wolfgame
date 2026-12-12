@@ -103,8 +103,8 @@ test('V4U-7 BGM：兩個模式的大廳都播第二首，進對局一律第一�
   assert.ok(bgm.includes("partyLobby: { url: '/audio/bgm-party-lobby.mp3'"), '第二首應為 bgm-party-lobby');
   assert.ok(bgm.includes('loop = true'), '應循環播放');
   assert.ok(bgm.includes('FADE_OUT_MS') && bgm.includes('FADE_IN_MS'), '切換應有淡入淡出');
-  // 音量比前一版大（0.34 / 0.30 → 0.46 / 0.40）
-  assert.ok(/main: \{ url: '\/audio\/bgm-main\.mp3', volume: 0\.4[6-9]/.test(bgm), '第一首音量應調大');
+  // 音量比前一版大（V6 調整為 0.52 / 0.48）
+  assert.ok(/main: \{ url: '\/audio\/bgm-main\.mp3', volume: 0\.[4-5][0-9]/.test(bgm), '第一首音量應調大');
   assert.ok(/partyLobby: \{ url: '\/audio\/bgm-party-lobby\.mp3', volume: 0\.4/.test(bgm), '第二首音量應調大');
 
   const app = read('src/App.tsx');

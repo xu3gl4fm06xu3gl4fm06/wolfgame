@@ -15,8 +15,10 @@ export default function GodLog({ state }: Props) {
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [announcements.length]);
+    if (!el) return;
+    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    return () => window.cancelAnimationFrame(raf);
+  }, [announcements]);
 
   return (
     <section className="announcement-board panel">

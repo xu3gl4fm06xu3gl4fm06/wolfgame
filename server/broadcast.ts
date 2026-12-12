@@ -18,13 +18,14 @@ export interface Broadcaster {
 
 export function createBroadcaster(
   io: Server,
-  getSocketIds: () => Map<string, string>,
+  getSocketIds: () => Map<string, Set<string>>,
 ): Broadcaster {
   return {
     broadcast() {
       const state = getState();
-      for (const [playerId, socketId] of getSocketIds()) {
-        io.to(socketId).emit('state_update', projectStateFor(state, playerId));
+      for (const [playerId, socketIds] of getSocketIds()) {
+        const projected = projectStateFor(state, playerId);
+        for (const socketId of socketIds) io.to(socketId).emit('state_update', projected);
       }
     },
     /** 單點回覆該連線的裁剪後全量狀態（resume / request_state 用）。 */
@@ -41,7 +42,7 @@ export function createBroadcaster(
      */
     broadcastMessage(msg) {
       const state = getState();
-      for (const [playerId, socketId] of getSocketIds()) {
+      for (const [playerId, socketIds] of getSocketIds()) {
         const seat = findSeatByPlayerId(state, playerId);
         if (msg.channel === 'dead_chat' && seat?.alive !== false) continue;
         if (msg.channel === 'ghost_chat') {
@@ -49,30 +50,30 @@ export function createBroadcaster(
           // 沒有 ghostViewers 或不是這兩人 → 不投遞（雙重裁剪：projectStateFor 亦過濾）。
           if (!viewers || (viewers[0] !== playerId && viewers[1] !== playerId)) continue;
         }
-        io.to(socketId).emit('message', msg);
+        for (const socketId of socketIds) io.to(socketId).emit('message', msg);
       }
     },
     sendPhaseChanged(phase, deadline) {
       // V4 資安修正：只發給已加入房間的玩家，未登入訪客不應看到任何對局事件。
-      for (const [, socketId] of getSocketIds()) {
-        io.to(socketId).emit('phase_changed', { phase, deadline });
+      for (const socketIds of getSocketIds().values()) {
+        for (const socketId of socketIds) io.to(socketId).emit('phase_changed', { phase, deadline });
       }
     },
     sendSpeakerChanged(currentSpeakerId, nickname, deadline) {
-      for (const [, socketId] of getSocketIds()) {
-        io.to(socketId).emit('speaker_changed', { currentSpeakerId, nickname, deadline });
+      for (const socketIds of getSocketIds().values()) {
+        for (const socketId of socketIds) io.to(socketId).emit('speaker_changed', { currentSpeakerId, nickname, deadline });
       }
     },
     sendYourTurn(playerId, phase, deadline) {
-      const socketId = getSocketIds().get(playerId);
-      if (!socketId) return;
-      io.to(socketId).emit('your_turn', { phase, deadline });
+      const socketIds = getSocketIds().get(playerId);
+      if (!socketIds) return;
+      for (const socketId of socketIds) io.to(socketId).emit('your_turn', { phase, deadline });
     },
     sendGameOver(winner, roles) {
       // 只發給已入房玩家；角色表絕不可外流給未登入的連線。
       const payload: GameOverPayload = { winner, roles };
-      for (const [, socketId] of getSocketIds()) {
-        io.to(socketId).emit('game_over', payload);
+      for (const socketIds of getSocketIds().values()) {
+        for (const socketId of socketIds) io.to(socketId).emit('game_over', payload);
       }
     },
     /** 房間關閉／閒置清空：對所有連線公告，讓前端回到登入頁並清 cookie。 */

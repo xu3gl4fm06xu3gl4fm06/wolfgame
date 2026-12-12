@@ -61,7 +61,7 @@ export default function AiPanel({ state, readOnly }: Props) {
       ) : (
         <>
           <p className="mini-desc">
-            找不滿人時可以補 AI，最多把座位補到 10 人。AI 與真人一起抽角色，不知道誰是 AI。
+            找不滿人時可以補 AI，最多把座位補到 10 人。AI 與真人一起抽角色，發言時只依公開對話與自己的角色判斷。
           </p>
           <div className="ai-roster">
             {roster.map((p) => {

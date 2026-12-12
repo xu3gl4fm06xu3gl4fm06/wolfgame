@@ -16,8 +16,8 @@ interface TrackDef {
 }
 
 const TRACKS: Record<'main' | 'partyLobby', TrackDef> = {
-  main: { url: '/audio/bgm-main.mp3', volume: 0.46 },
-  partyLobby: { url: '/audio/bgm-party-lobby.mp3', volume: 0.40 },
+  main: { url: '/audio/bgm-main.mp3', volume: 0.52 },
+  partyLobby: { url: '/audio/bgm-party-lobby.mp3', volume: 0.48 },
 };
 
 const FADE_OUT_MS = 420;
@@ -32,6 +32,7 @@ let currentKey: 'main' | 'partyLobby' | null = null;
 let fadeTimer: ReturnType<typeof setInterval> | null = null;
 let unsub: (() => void) | null = null;
 let autoplayBlocked = false;
+let transitionId = 0;
 
 function clearFade(): void {
   if (fadeTimer !== null) {
@@ -43,6 +44,7 @@ function clearFade(): void {
 function ensureEl(key: 'main' | 'partyLobby'): HTMLAudioElement | null {
   if (typeof window === 'undefined') return null;
   if (current && currentKey === key) return current;
+  if (current) { current.pause(); current.currentTime = 0; }
   try {
     const a = new Audio(TRACKS[key].url);
     a.loop = true;
@@ -56,9 +58,9 @@ function ensureEl(key: 'main' | 'partyLobby'): HTMLAudioElement | null {
   return current;
 }
 
-function fade(from: number, to: number, ms: number, onDone?: () => void): void {
+function fade(from: number, to: number, ms: number, onDone?: () => void, el: HTMLAudioElement | null = current): void {
   clearFade();
-  const a = current;
+  const a = el;
   if (!a) { onDone?.(); return; }
   const steps = Math.max(1, Math.round(ms / FADE_STEP_MS));
   let i = 0;
@@ -78,8 +80,9 @@ function apply(): void {
   if (typeof window === 'undefined') return;
   const muted = getMuted();
   if (scene === 'none' || muted || pageHidden) {
-    if (current && !current.paused) {
-      fade(current.volume, 0, FADE_OUT_MS, () => { current?.pause(); });
+    const el = current;
+    if (el && !el.paused) {
+      fade(el.volume, 0, FADE_OUT_MS, () => { el.pause(); }, el);
     }
     return;
   }
@@ -142,18 +145,21 @@ export function setBgmScene(next: BgmScene): void {
     return;
   }
   // 換曲：先把舊曲淡出並暫停，再開始新曲（避免兩首同時響）。
+  // transitionId 防止快速切換場景時，舊淡出回呼把已切換的新場景又啟動一次。
+  transitionId += 1;
+  const id = transitionId;
+  scene = next;
   if (current && !current.paused && currentKey !== (next === 'none' ? null : next)) {
     const old = current;
     fade(old.volume, 0, FADE_OUT_MS, () => {
       old.pause();
       old.currentTime = 0;
-      scene = next;
+      if (current === old) { current = null; currentKey = null; }
+      if (id !== transitionId) return;
       apply();
-    });
-    scene = next;
+    }, old);
     return;
   }
-  scene = next;
   apply();
 }
 

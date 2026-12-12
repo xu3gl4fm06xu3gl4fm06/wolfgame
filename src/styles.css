@@ -792,6 +792,530 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 /* 角色立繪尺寸 */
 .role-avatar { flex: none; display: block; }
 
-/* V5：全域字體放大與加粗（最後覆蓋） */
-body { font-size: clamp(17px, 0.55vw + 15px, 21px); font-weight: 600; }
-h1, h2, h3, .panel-head h2, .pane-head h2 { font-weight: 800; }
+
+/* =========================================================
+   V6 UI 修復：降低全域粗體與字級、提高對比、壓縮設定欄、
+   避免名字截斷與提示遮擋。只覆蓋版面，不改遊戲規則。
+   ========================================================= */
+:root {
+  --bg: #0b0e0c;
+  --bg-2: #101511;
+  --panel: #151a16;
+  --panel-2: #1c231d;
+  --border: #2c362d;
+  --text: #f0f2ec;
+  --muted: #aeb8aa;
+  --accent: #9bc3a7;
+  --accent-2: #5d8269;
+  --on-accent: #0d1510;
+}
+body {
+  font-size: clamp(16px, 0.35vw + 14.5px, 18px);
+  font-weight: 450;
+  line-height: 1.55;
+}
+h1, h2, h3, .panel-head h2, .pane-head h2 { font-weight: 750; }
+.mini-desc, .pane-hint, .muted, .role-lib-desc {
+  font-size: 0.86rem;
+  font-weight: 400;
+  line-height: 1.55;
+}
+.panel { border-radius: 16px; padding: 14px; }
+.panel-head { margin-bottom: 10px; padding-bottom: 8px; }
+.btn { min-height: 42px; font-weight: 650; }
+.btn-small { min-height: 38px; }
+.btn-tiny { min-height: 34px; }
+.text-input { font-size: 16px; font-weight: 450; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.md-h1 { color: var(--text); }
+
+/* 頁首與提示：提示浮在上方，不再佔一列或遮住行動按鈕 */
+.view-head { min-height: 54px; padding: 8px 16px; }
+.view-head-main h1 { font-size: 1.08rem; }
+.toast {
+  position: fixed;
+  top: 62px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 85;
+  margin: 0;
+  width: min(560px, calc(100% - 24px));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+.announce-overlay { align-items: flex-start; padding: 72px 16px 16px; }
+.announce-card {
+  max-width: min(520px, 92vw);
+  padding: 16px 22px;
+  font-size: clamp(1.05rem, 2vw, 1.3rem);
+}
+.public-flags {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  margin: 0;
+  padding: 8px 14px 0;
+  scrollbar-width: none;
+}
+.public-flags::-webkit-scrollbar { display: none; }
+.public-flag { flex: none; font-size: 0.82rem; padding: 4px 10px; border-radius: 999px; }
+
+/* 大廳：玩家名優先顯示，設定欄不再被長說明與大卡片塞滿 */
+.lobby-grid {
+  grid-template-columns: 300px minmax(540px, 1fr) 350px;
+  gap: 12px;
+  padding: 12px;
+}
+.roster { padding: 8px; gap: 6px; }
+.roster-row { gap: 8px; padding: 10px 11px; border-radius: 12px; }
+.roster-seat { width: 1.25em; font-size: 0.92rem; }
+.roster-avatar { width: 27px; height: 27px; font-size: 0.95rem; }
+.roster-name { font-size: 0.98rem; font-weight: 650; }
+.roster-badges { gap: 4px; flex: none; }
+.badge { font-size: 0.68rem; padding: 2px 7px; font-weight: 650; }
+.pane-head { padding: 12px 16px; }
+.pane-actions { padding: 10px 12px 12px; }
+.settings-scroll { padding: 10px; gap: 10px; }
+.pane-settings .panel { padding: 14px; }
+.config-mode, .config-speech, .config-soulswap, .config-smalltopic { margin-bottom: 10px; }
+.mode-row .btn { flex: 1 1 180px; }
+.config-speech {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 118px;
+  align-items: center;
+  gap: 4px 12px;
+}
+.config-speech .field-label { margin: 0; }
+.config-speech .mini-desc { grid-column: 1 / -1; margin: 0; }
+.speech-seconds-input { max-width: none; width: 118px; }
+.config-soulswap { padding: 10px 12px; }
+.config-presets { gap: 6px; margin-bottom: 8px; }
+.config-presets .btn { font-size: 0.82rem; padding: 7px 11px; }
+.pane-settings .config-columns {
+  grid-template-columns: minmax(230px, 0.9fr) minmax(280px, 1.1fr);
+  gap: 14px;
+  align-items: start;
+}
+.role-selected { order: -1; }
+.role-library { order: 1; }
+.mini-title { font-size: 0.95rem; margin: 2px 0 8px; }
+.pane-settings .role-list { max-height: 330px; gap: 6px; padding-right: 2px; }
+.role-lib-item { padding: 9px 10px; border-radius: 12px; }
+.role-lib-name { font-size: 0.98rem; font-weight: 700; }
+.role-lib-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 3px 0 7px;
+}
+.selected-list { gap: 6px; }
+.selected-item { padding: 7px 9px; border-radius: 12px; }
+.selected-name { font-size: 0.95rem; font-weight: 650; }
+.config-total, .config-ratio { margin-top: 10px; padding-top: 8px; font-size: 0.9rem; }
+.ai-roster { gap: 6px; }
+.ai-chip { padding: 7px 11px; font-size: 0.88rem; font-weight: 600; }
+.start-box { padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); }
+
+/* 聊天：時間、暱稱、內容對齊，長訊息不擠壓暱稱 */
+.chat-line {
+  display: grid;
+  grid-template-columns: 42px auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 7px;
+  padding: 6px 0;
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+.chat-tag { font-size: 0.74rem; }
+.chat-nick { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-text { overflow-wrap: anywhere; }
+.log-row { align-items: baseline; padding: 6px 4px; line-height: 1.55; }
+.log-tag { min-width: 0; font-size: 0.78rem; }
+
+/* 對局：行動欄是主角，玩家欄只列實際玩家 */
+.game-grid {
+  grid-template-columns: 248px minmax(480px, 1fr) 360px;
+  gap: 12px;
+  padding: 12px;
+}
+.game-left, .game-right { gap: 12px; }
+.game-right { padding: 12px; }
+.game-right > .panel { flex: none; }
+.player-list-panel, .self-role-panel { padding: 12px; }
+.player-row { gap: 6px; padding: 6px 5px; font-size: 0.92rem; }
+.player-seat { width: 18px; flex: none; }
+.player-avatar { width: 24px; text-align: center; }
+.player-name { font-weight: 600; }
+.player-flags { flex: none; }
+.flag-host, .flag-dead, .flag-alive, .flag-voted { font-size: 0.66rem; padding: 1px 5px; }
+.self-role-body { gap: 10px; }
+.role-card-title { font-size: 1.05rem; }
+.turn-big { font-size: 1.2rem; }
+.speech-input { min-height: 96px; }
+.target-grid, .vote-grid {
+  grid-template-columns: repeat(auto-fit, minmax(138px, 1fr));
+  gap: 8px;
+}
+.btn-target {
+  min-height: 46px;
+  padding: 9px 10px;
+  font-size: 0.92rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.latest-line { margin-bottom: 0; white-space: normal; }
+.dock-tabs { padding: 8px 10px; }
+.game-messages .chat-scroll, .game-messages .announcement-body { padding: 10px 14px; }
+
+/* 登入頁 */
+.entry-wrap { padding: 24px 16px; }
+.entry-card { max-width: 400px; padding: 28px 24px; }
+.entry-logo { width: 88px; height: 88px; margin-bottom: 8px; }
+.entry-title { font-size: 1.75rem; }
+.entry-sub { margin-bottom: 18px; }
+
+@media (max-width: 1280px) {
+  .lobby-grid { grid-template-columns: 262px minmax(460px, 1fr) 322px; }
+  .game-grid { grid-template-columns: 224px minmax(420px, 1fr) 330px; }
+  .pane-settings .config-columns { grid-template-columns: 1fr; }
+  .pane-settings .role-list { max-height: 250px; }
+}
+
+@media (max-width: 1024px) {
+  body { font-size: 16px; }
+  .mobile-tabs { padding: 8px 10px; gap: 6px; }
+  .tab-btn { padding: 8px 6px; font-size: 0.92rem; }
+  .lobby-grid, .game-grid { gap: 8px; padding: 8px; }
+  .view-head { min-height: 50px; padding: 7px 10px; }
+  .toast { top: 56px; }
+  .announce-overlay { padding-top: 62px; }
+  .public-flags { padding: 7px 10px 0; }
+  .settings-scroll { padding: 8px; }
+  .pane-settings .panel { padding: 13px; }
+  .config-speech { grid-template-columns: minmax(0, 1fr) 104px; }
+  .speech-seconds-input { width: 104px; }
+  .pane-settings .role-list { max-height: 270px; }
+  .game-right { padding: 10px; }
+  .chat-line { grid-template-columns: 40px auto minmax(0, 1fr); font-size: 0.94rem; }
+  .chat-tag { display: none; }
+  .chat-nick { max-width: 7.5em; }
+  .target-grid, .vote-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 420px) {
+  .view-head-actions { gap: 5px; }
+  .view-head-actions .btn { padding: 6px 9px; font-size: 0.82rem; }
+  .roster-row { padding: 9px; }
+  .roster-avatar { display: none; }
+  .badge { padding: 2px 6px; }
+  .mode-row .btn { flex-basis: 100%; }
+  .config-presets .btn { flex: 1 1 46%; }
+  .entry-card { padding: 24px 20px; }
+}
+
+@media (max-height: 760px) and (min-width: 1025px) {
+  .pane-head { padding: 10px 14px; }
+  .roster-row { padding: 8px 10px; }
+  .settings-scroll { padding: 8px; }
+  .entry-card { padding: 22px; }
+  .entry-logo { width: 72px; height: 72px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* V6 第二輪截圖修正 */
+.roster-name, .player-name {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.config-details { margin-top: 6px; }
+.config-details summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 0.86rem;
+  font-weight: 650;
+  padding: 4px 0;
+}
+.game-left, .game-right {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  overflow-y: auto;
+}
+.game-right > .panel, .game-left > .panel { width: 100%; }
+.wolf-info {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.wolf-info .mini-label { width: auto; }
+@media (max-width: 1024px) {
+  .game-right { padding: 0; }
+}
+
+/* =========================================================
+   V7 重新設計：夜晚村莊海報 × 紙色桌遊
+   原則（參考 flat design / paper-on-night 設計）：
+   - 顏色即結構：實色面區分層級，不用線條描邊包卡片或按鈕
+   - 深夜藍綠場域 + 紙色面板 + 月亮黃主行動 + 餘燼紅危險
+   - 大標題襯線字、玩家像座位牌、聊天像紙條、階段像舞台指示
+   ========================================================= */
+:root {
+  color-scheme: light;
+  --night: #102e3a;
+  --night-deep: #0a1f29;
+  --night-card: #1d4152;
+  --paper: #f3ead2;
+  --paper-2: #e7d9b8;
+  --paper-3: #fff6dd;
+  --ink: #1d2a2e;
+  --ink-soft: #52615f;
+  --marigold: #f2b33d;
+  --ember: #c6452c;
+  --sage: #5f8266;
+  --mist: #b9cdc9;
+  --bg: var(--night-deep);
+  --bg-2: var(--night-card);
+  --panel: var(--paper);
+  --panel-2: var(--paper-2);
+  --border: transparent;
+  --text: var(--ink);
+  --muted: var(--ink-soft);
+  --accent: #14665a;
+  --accent-2: var(--sage);
+  --good: #2e6b3e;
+  --warn: #9a6508;
+  --bad: var(--ember);
+  --wolf: var(--ember);
+  --god: #5b4a8a;
+  --villager: #2e6b3e;
+  --third: #9a6508;
+  --on-accent: var(--ink);
+}
+body {
+  background:
+    radial-gradient(circle at 88% -6%, var(--marigold) 0 92px, transparent 93px),
+    radial-gradient(circle at -8% 108%, var(--night-card) 0 240px, transparent 241px),
+    var(--night-deep);
+  color: var(--paper);
+  font-weight: 450;
+}
+h1, h2, h3, .entry-title, .winner-line, .turn-big {
+  font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+  letter-spacing: .01em;
+}
+
+/* 全面去描邊：卡片、按鈕、輸入、徽章、座位、角色卡、聊天一律實色填滿 */
+.panel, .pane, .btn, .text-input, .icon-btn, .tab-btn, .dock-tab,
+.roster-row, .seat-card, .role-lib-item, .selected-item, .role-card,
+.ai-chip, .saved-chip, .public-flag, .kick-menu, .config-soulswap,
+.doc-panel, .modal-card, .announce-card, .toast, .latest-line,
+.reveal-row, .player-row, .badge, .camp-badge, .seat-ai-tag,
+.panel-head, .pane-head, .doc-head, .pane-actions, .start-box,
+.chat-form, .dock-tabs, .mobile-tabs, .view-head, .my-actions,
+.config-total, .config-ratio, .seer-history, .log-row, .md-table th,
+.md-table td, .md-quote, .md-h2 {
+  border: none !important;
+}
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--marigold);
+}
+
+/* 面板：紙色實體卡浮在夜幕上，硬陰影像桌遊紙牌 */
+.panel, .pane {
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 18px;
+  box-shadow: 0 10px 0 rgba(0, 0, 0, .22);
+}
+.pane-head, .panel-head { background: transparent; padding-bottom: 4px; }
+.pane-head h2, .panel-head h2 { font-size: 1.18rem; }
+.pane-sub, .panel-sub, .mini-desc, .pane-hint, .muted, .role-lib-desc { color: var(--ink-soft); }
+.mini-label, .field-label { color: var(--ink-soft); font-weight: 700; }
+.mini-title { color: var(--ink); }
+
+/* 按鈕：實色塊、方中帶圓，不再膠囊描邊 */
+.btn {
+  background: var(--paper-2);
+  color: var(--ink);
+  border-radius: 12px;
+  font-weight: 800;
+  box-shadow: 0 4px 0 rgba(29, 42, 46, .28);
+}
+.btn:hover:not(:disabled) { filter: brightness(1.04); }
+.btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 rgba(29, 42, 46, .28); }
+.btn-primary { background: var(--marigold); color: var(--ink); }
+.btn-danger { background: var(--ember); color: var(--paper-3); }
+.btn-ghost { background: var(--paper-2); color: var(--ink); }
+.btn-target-active { background: var(--night); color: var(--paper); }
+.link-btn { color: #14665a; font-weight: 800; }
+.link-danger { color: var(--ember); }
+.icon-btn { background: var(--marigold); color: var(--ink); border-radius: 12px; box-shadow: 0 4px 0 rgba(0,0,0,.3); }
+.icon-btn:hover { background: #ffc65c; }
+
+/* 輸入：奶油實色面 */
+.text-input { background: var(--paper-3); color: var(--ink); border-radius: 12px; }
+.text-input::placeholder { color: #8a7f63; }
+.toggle-row input[type='checkbox'] { accent-color: var(--ember); }
+
+/* 頁首：夜幕實色帶，紙色大字 */
+.view-head { background: var(--night); color: var(--paper); box-shadow: none; }
+.view-head-main h1 { font-size: 1.35rem; color: var(--paper); }
+.view-sub { color: var(--mist); font-weight: 700; }
+.view-head-actions .btn { background: var(--paper); }
+.view-head-actions .btn-danger { background: var(--ember); color: var(--paper-3); }
+.mobile-tabs { background: var(--night); }
+.tab-btn { background: var(--night-card); color: var(--mist); border-radius: 12px; }
+.tab-btn.is-active { background: var(--marigold); color: var(--ink); }
+.tab-dot { background: var(--ember); color: #fff; }
+.public-flag { background: var(--marigold); color: var(--ink); border-radius: 10px; font-weight: 800; }
+.public-flag-soul, .public-role-config { background: var(--paper); color: var(--ink); }
+.countdown { color: var(--marigold); }
+
+/* 玩家座位牌 */
+.roster-row, .player-row, .seat-card { background: var(--paper-2); color: var(--ink); border-radius: 14px; }
+.roster-row.is-me, .player-me, .reveal-me { background: var(--marigold); color: var(--ink); }
+.roster-seat, .player-seat, .reveal-seat { color: var(--ember); font-weight: 900; }
+.roster-avatar { background: var(--night); color: var(--paper); border-radius: 10px; }
+.badge { background: var(--night); color: var(--paper); }
+.badge-ok { background: var(--sage); color: #fff; }
+.badge-wait { background: var(--marigold); color: var(--ink); }
+.badge-host { background: var(--ember); color: #fff; }
+.flag-host { background: #5b4a8a; color: #fff; }
+.flag-dead { background: var(--ember); color: #fff; }
+.flag-alive { background: var(--sage); color: #fff; }
+.flag-voted { background: var(--marigold); color: var(--ink); }
+.seat-ai-tag, .seat-self-tag, .host-tag, .me-tag { background: var(--night); color: var(--paper); border-radius: 8px; }
+
+/* 角色配置：已選是墨色牌，角色庫是紙色牌 */
+.role-lib-item { background: var(--paper-3); border-radius: 14px; }
+.selected-item { background: var(--night); color: var(--paper); border-radius: 14px; }
+.selected-item .btn { background: var(--paper); }
+.camp-badge { border-radius: 8px; font-weight: 900; }
+.camp-wolf { background: var(--ember); color: #fff; }
+.camp-god { background: #5b4a8a; color: #fff; }
+.camp-villager { background: var(--sage); color: #fff; }
+.camp-third { background: var(--marigold); color: var(--ink); }
+.config-soulswap { background: var(--paper-3); border-radius: 14px; }
+.config-details summary { color: #14665a; }
+.ai-chip { background: var(--paper-3); color: var(--ink); border-radius: 12px; font-weight: 800; box-shadow: 0 3px 0 rgba(29,42,46,.25); }
+.ai-chip-on { background: var(--night); color: var(--marigold); }
+.saved-chip { background: var(--paper-3); border-radius: 10px; }
+.kick-menu { background: #f6d9d2; border-radius: 14px; }
+
+/* 聊天紙條與上帝公告 */
+.chat-line { background: var(--paper-3); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
+.chat-time { color: #8a7f63; }
+.chat-nick { color: var(--ember); }
+.chat-tag { color: var(--ink-soft); }
+.log-row { background: var(--paper-3); border-radius: 12px; padding: 8px 10px; margin: 6px 0; }
+.log-system_log { background: #f7df9f; border-radius: 12px; }
+.log-system_log .log-tag { color: #9a6508; }
+.log-system_log .log-text { color: var(--ink); }
+.log-nick { color: var(--ember); }
+.log-tag { color: #14665a; font-weight: 800; }
+.chat-form { background: var(--paper); }
+.dock-tabs { background: var(--paper); }
+.dock-tab { background: var(--paper-2); color: var(--ink-soft); border-radius: 12px; }
+.dock-tab.is-active { background: var(--night); color: var(--paper); }
+.latest-line { background: var(--marigold); color: var(--ink); border-radius: 14px; box-shadow: 0 4px 0 rgba(0,0,0,.3); }
+.latest-nick { color: var(--ember); }
+.latest-text { color: var(--ink); }
+
+/* 對局行動與身分 */
+.role-card { background: var(--night); color: var(--paper); border-radius: 16px; }
+.role-card-title { color: var(--marigold); font-family: "Noto Serif TC", "Songti TC", serif; }
+.role-card-camp { color: var(--mist); }
+.role-card-desc { color: var(--paper); }
+.turn-big { color: var(--ember); }
+.private-info { color: #14665a; font-weight: 800; }
+.winner-wolf { color: var(--ember); }
+.winner-good { color: var(--good); }
+.reveal-row { background: var(--paper-2); border-radius: 12px; }
+.reveal-role { color: #5b4a8a; }
+.hint-ok { color: var(--good); font-weight: 800; }
+.hint-bad, .dead-badge { color: var(--ember); font-weight: 800; }
+.ratio-warning { color: #9a6508; font-weight: 800; }
+
+/* 登入海報 */
+.entry-card {
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 24px;
+  box-shadow: 0 14px 0 rgba(0, 0, 0, .28);
+}
+.entry-title { font-size: 2.3rem; color: var(--night); }
+.entry-sub { color: var(--ink-soft); font-weight: 700; }
+.entry-error { background: #f6d9d2; color: #8f2d1b; border-radius: 12px; font-weight: 700; }
+.entry-foot { color: var(--ink-soft); }
+.entry-logo { filter: none; }
+
+/* 提示、公告、彈窗、說明書 */
+.toast { background: var(--marigold); color: var(--ink); border-radius: 14px; font-weight: 800; box-shadow: 0 8px 0 rgba(0,0,0,.25); }
+.announce-card { background: var(--ember); color: var(--paper-3); border-radius: 20px; box-shadow: 0 12px 0 rgba(0,0,0,.3); }
+.conn-banner { background: var(--marigold); color: var(--ink); font-weight: 800; }
+.error-banner { background: var(--ember); color: #fff; font-weight: 800; }
+.modal-card, .doc-panel { background: var(--paper); color: var(--ink); border-radius: 20px; box-shadow: 0 14px 0 rgba(0,0,0,.3); }
+.doc-head { background: var(--night); color: var(--paper); }
+.doc-title { color: var(--paper); font-family: "Noto Serif TC", "Songti TC", serif; }
+.md-h1 { color: var(--night); }
+.md-h2 { color: var(--ember); background: var(--paper-3); border-radius: 10px; padding: 6px 10px; }
+.md-h3 { color: #14665a; }
+.md-h4 { color: var(--ink-soft); }
+.md-quote { background: var(--paper-3); color: var(--ink); border-radius: 12px; }
+.md-hr { border: none; height: 6px; background: var(--paper-2); border-radius: 999px; }
+.md code { background: var(--paper-2); color: var(--ink); }
+.md a { color: #14665a; font-weight: 800; }
+.md-table th { background: var(--night); color: var(--paper); }
+.md-table td { background: var(--paper-3); }
+.md-table tr:nth-child(even) td { background: var(--paper-2); }
+.app-copyright { background: transparent; }
+.copyright-link { color: var(--mist); }
+.copyright-link:hover { color: var(--paper); }
+.loading-view { color: var(--paper); font-weight: 800; }
+
+* { scrollbar-color: var(--marigold) transparent; }
+*::-webkit-scrollbar-thumb { background: var(--marigold); border-radius: 8px; }
+
+@media (max-width: 1024px) {
+  .view-head-main h1 { font-size: 1.18rem; }
+  .entry-title { font-size: 2rem; }
+}
+
+/* V7 round2 fixes from screenshot review */
+.roster-name{min-width:3.6em}
+.roster-badges{flex-wrap:wrap;justify-content:flex-end}
+.announce{top:8.2rem!important;z-index:55}
+.toast{z-index:70}
+.role-avatar{border:none!important;background:var(--night)!important;color:var(--marigold)!important}
+.btn:disabled{opacity:1;background:var(--paper-2);color:var(--ink-soft);box-shadow:none}
+.btn-primary:disabled{background:#e8cf9a;color:#7a6a45}
+
+/* V7 round3: chat notes must not squeeze text into a column; floating layers stack cleanly */
+.chat-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 7px}
+.chat-text{flex:1 1 11em;min-width:0}
+.toast{top:auto!important;bottom:1.1rem}
+.announce{top:6.6rem!important}
+@media (max-width:700px){
+  .latest-line{display:none}
+  .announce{top:7.4rem!important;width:calc(100vw - 24px)}
+  .toast{width:calc(100vw - 24px)}
+}
+.role-avatar{background:transparent!important}
+.announce{top:auto!important;bottom:4.8rem}

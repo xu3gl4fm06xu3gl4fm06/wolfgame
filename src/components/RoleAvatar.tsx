@@ -121,7 +121,7 @@ export default function RoleAvatar({ roleId, size = 56, title }: Props) {
       aria-label={label}
       style={{ color: glyph?.color ?? '#8b9bb0' }}
     >
-      <circle cx="32" cy="32" r="30" fill="#151b24" stroke={glyph?.color ?? '#2c3949'} strokeWidth="2" />
+      <circle cx="32" cy="32" r="30" fill="#102e3a" />
       {glyph ? glyph.shape : (
         <text x="32" y="42" textAnchor="middle" fontSize="26" fill="currentColor" fontWeight="700">?</text>
       )}

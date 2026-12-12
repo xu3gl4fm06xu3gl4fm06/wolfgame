@@ -32,7 +32,7 @@ import { GodEngine } from './engine.js';
 import { roleCanAct } from './roleHandlers.js';
 import {
   isAiPlayer, fillWithAi, clearAiSeats, aiSpeakText, aiVoteTarget, aiNightTarget,
-  aiShouldActNow, publicAiRoster, seatedAiPersonaIds, resetAiMemory,
+  aiShouldActNow, publicAiRoster, seatedAiPersonaIds, resetAiMemory, aiWitchAction, aiDaySkill,
 } from './ai.js';
 
 interface SocketData {
@@ -244,7 +244,32 @@ function dropBannedSockets(ip: string): void {
   }
 }
 
-const socketIds = new Map<string, string>(); // playerId -> socketId
+const socketIds = new Map<string, Set<string>>(); // playerId -> 所有分頁 socketId
+
+function addSocketId(playerId: string, socketId: string): void {
+  let set = socketIds.get(playerId);
+  if (!set) { set = new Set(); socketIds.set(playerId, set); }
+  set.add(socketId);
+}
+
+function removeSocketId(playerId: string, socketId: string): number {
+  const set = socketIds.get(playerId);
+  if (!set) return 0;
+  set.delete(socketId);
+  if (set.size === 0) socketIds.delete(playerId);
+  return set.size;
+}
+
+function hasLiveSocket(playerId: string | null | undefined): boolean {
+  if (!playerId) return false;
+  const set = socketIds.get(playerId);
+  if (!set) return false;
+  for (const id of set) {
+    const s = io.sockets.sockets.get(id);
+    if (s?.connected && s.data.playerId === playerId) return true;
+  }
+  return false;
+}
 const connLimiter = createConnLimiter(() => io.engine.clientsCount);
 
 // 只在 handshake 讀一次 cookie；無有效 cookie 仍允許連線，由 join 判定 NO_SESSION。
@@ -321,6 +346,19 @@ function driveAi(phase: Phase): void {
       const cur = getState();
       const who = cur.currentSpeakerId;
       if (!isAiPlayer(who)) return;
+      // V7：AI 白天技能（騎士／長老／幽靈／白狼王），證據夠強才用。
+      if (cur.phase === 'DAY_SPEECH') {
+        const skill = aiDaySkill(cur, who!);
+        if (skill?.type === 'GHOST_TALK') {
+          cur.ghostUsed[who!] = true;
+          cur.ghostPair = [who!, skill.targetId];
+          cur.ghostChatOpen = true;
+          broadcaster.broadcast();
+        } else if (skill) {
+          engine.apply(skill);
+          return; // 決鬥／自爆會換相位；禁言不換相位但本輪發言到此為止
+        }
+      }
       void aiSpeakText(cur, who!).then((text) => {
         const now = getState();
         if (now.phaseToken !== token) return;
@@ -396,19 +434,13 @@ function driveAi(phase: Phase): void {
         }
         return;
       }
-      // AI 女巫：原本永遠送「不用藥」，兩瓶藥整局不會使用。
+      // AI 女巫：解藥救自己／跳神職／第一夜受害者；毒藥只毒被多人指控者。
       if (role === 'witch') {
-        const na = cur.nightActions;
-        const victim = na.wolfTarget;
-        const canSave = !na.witchSaveUsed && !!victim;
-        const canPoison = !na.witchPoisonUsed;
-        if (canSave && Math.random() < 0.7) {
-          engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId: victim, action: 'save' });
-        } else if (canPoison && Math.random() < 0.35) {
-          engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId: aiNightTarget(cur, pid), action: 'poison' });
-        } else {
-          engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId: null, action: 'skip' });
-        }
+        const decision = aiWitchAction(cur, pid);
+        engine.apply({
+          type: 'NIGHT_ACTION', actorId: pid, role,
+          targetId: decision.targetId, action: decision.action,
+        });
         engine.onActionComplete();
         return;
       }
@@ -538,7 +570,7 @@ function cancelSpeakerGrace(playerId: string): void {
 function finishAttach(state: RoomState, playerId: string, socketId: string): void {
   cancelSpeakerGrace(playerId);
   assignHostIfNeeded(state);
-  socketIds.set(playerId, socketId);
+  addSocketId(playerId, socketId);
   clearSeatTtl(playerId);
   cancelIdleTimer();
 }
@@ -562,9 +594,12 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
   // 2. 同暱稱座位：線上者拒絕；離線者視為本人重連，接手該座位
   const sameNick = findSeatByNickname(state, nickname);
   if (sameNick) {
-    if (sameNick.online) {
+    // online 旗標可能因關分頁偵測延遲而殘留；以是否真的還有活連線為準，
+    // 避免「關掉分頁再登入」被誤判暱稱占用或遊戲進行中無法回來。
+    if (sameNick.online && hasLiveSocket(sameNick.playerId)) {
       return { ok: false, code: 'NICKNAME_TAKEN', message: '此暱稱已被使用，請換一個' };
     }
+    sameNick.online = false;
     // V4.1 修正：遊戲進行中**允許**同暱稱接回離線座位。
     // 原本禁止是為了防冒用，但實際造成「關掉分頁就永遠回不來、全場卡死」的嚴重問題；
     // 本遊戲是密碼門禁的私人房間，接回條件限「該座位離線」且暱稱完全相同。
@@ -800,7 +835,7 @@ io.on('connection', (socket) => {
     target.ready = false;
     target.isAi = false; // V4：真人入座不得沿用上一個 AI 的標記
     if (wasHost && !target.isHost) target.isHost = true; // Bug 7：主持人換座位不掉主持
-    socketIds.set(playerId, socket.id);
+    addSocketId(playerId, socket.id);
     clearSeatTtl(playerId);
     cancelIdleTimer();
     broadcaster.broadcast();
@@ -815,9 +850,9 @@ io.on('connection', (socket) => {
       releaseSeat(me); // Bug 6：不清 socket.data.playerId，保留身分才能再 sit
       if (wasHost) assignHostIfNeeded(state);
     }
-    socketIds.delete(playerId);
     broadcaster.broadcast();
-    // 此人仍在線但未入座，不因 stand 啟動 idle；離線殘留座位由 disconnect 的 idle 兜底。
+    // 此人仍在線但未入座，保留 socket 對應才能收到後續 state_update；
+    // 不因 stand 啟動 idle，離線殘留座位由 disconnect 的 idle 兜底。
   }));
 
   on('ready', g('ready', ({ playerId }, data) => {
@@ -1306,8 +1341,15 @@ io.on('connection', (socket) => {
     // connLimiter 自行在 middleware 內掛 disconnect 遞減，這裡不可再呼叫 onDisconnect。
     const playerId = socket.data.playerId;
     if (playerId) {
-      if (socketIds.get(playerId) === socket.id) socketIds.delete(playerId); // Bug 11
+      const remaining = removeSocketId(playerId, socket.id);
       const state = getState();
+      if (remaining > 0) {
+        // 同一玩家還有其他分頁在線：不可標離線，也不可啟動持麥寬限／座位 TTL。
+        const seat = findSeatByPlayerId(state, playerId);
+        if (seat) seat.online = true;
+        broadcaster.broadcast();
+        return;
+      }
       const seat = findSeatByPlayerId(state, playerId);
       if (seat) seat.online = false; // 保留 playerId / role，供重新整理 resume
       if (state.phase === 'WAITING') scheduleSeatTtl(playerId, state.phase);

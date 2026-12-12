@@ -46,8 +46,10 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
   const chatRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = chatRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [lobbyMessages.length, tab]);
+    if (!el) return;
+    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    return () => window.cancelAnimationFrame(raf);
+  }, [lobbyMessages, tab]);
 
   // 新訊息抵達時，若正在看聊天分頁就自動跟著跑；不在聊天分頁則顯示提示數量。
   const [seenChat, setSeenChat] = useState(0);
@@ -156,7 +158,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
               return (
                 <li key={s.index} className={cls('roster-row', isMe && 'is-me')}>
                   <span className="roster-seat">{s.index}</span>
-                  <span className="roster-avatar" aria-hidden="true">{s.isAi ? '🤖' : '🧑'}</span>
+                  <span className="roster-avatar" aria-hidden="true">🧑</span>
                   <span className="roster-name">
                     {s.nickname ?? '玩家'}
                     {isMe && <span className="me-tag">我</span>}

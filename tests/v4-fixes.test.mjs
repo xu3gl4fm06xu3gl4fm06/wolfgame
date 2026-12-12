@@ -91,13 +91,13 @@ test('V4F-6 AI Prompt 要求求勝、欺騙、針對他人發言', () => {
   }
 });
 
-test('V4F-7 UI：靜音鈕整合進頁首、字更大更粗、遊戲內不顯示標誌', () => {
+test('V4F-7 UI：靜音鈕整合進頁首、字級清楚、遊戲內不顯示標誌', () => {
   const css = read('src/styles.css');
   assert.ok(/\.view-head \{[^}]*display: flex/.test(css), '頁首應為單列 flex');
   assert.ok(/\.view-head-actions \{[^}]*display: flex/.test(css), '操作鈕在頁首右側');
-  assert.ok(/body \{[^}]*font-weight: 600/.test(css), '全域字重 600');
-  assert.ok(/body \{[^}]*font-size: clamp\(17px/.test(css), '字體放大到 17px 起');
-  assert.ok(css.includes('h1, h2, h3, .panel-head h2, .pane-head h2 { font-weight: 800; }'), '標題更粗');
+  assert.ok(/body \{[^}]*font-weight: 450/.test(css), 'V6 全域字重 450，不再整頁粗體');
+  assert.ok(/body \{[^}]*font-size: clamp\(16px/.test(css), 'V6 字體 16px 起，避免手機過大擁擠');
+  assert.ok(css.includes('h1, h2, h3, .panel-head h2, .pane-head h2 { font-weight: 750; }'), '標題保持層級但不整頁粗體');
   // 靜音鈕由 App 傳進各頁頁首，不再有獨立 topbar 佔一列
   const app = read('src/App.tsx');
   assert.ok(app.includes('muteButton={muteButton}'), 'App 應把靜音鈕傳給各頁');

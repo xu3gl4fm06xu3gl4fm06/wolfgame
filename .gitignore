@@ -8,3 +8,7 @@ coverage/
 .DS_Store
 # V3：本機開發用的 IP 黑名單（production 用外部免費儲存）
 ban-list.local.json
+
+# 本機開發筆記與截圖（不進版控）
+screenshots/
+V*-PROGRESS.md

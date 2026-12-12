@@ -184,15 +184,18 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           />
           <span>高階玩法：靈魂互換</span>
         </label>
-        <p className="mini-desc">
-          開啟後，第 1 天結束進入第 2 夜前開始抽取：第 1 次 50%、之後每晚 +5%（上限 100%）。
-          <strong>一局只會發動一次</strong>，抽中後當晚起不再抽取。
-          抽中時「所有存活玩家」的角色隨機重新分配，能力與陣營一起改變；已出局者不換。
-        </p>
-        <p className="mini-desc">
-          互換前由其他玩家能力造成的效果（情侶、魅惑、翻牌、禁言、幽靈私聊）跟著「人」留在原玩家身上；
-          角色自身資源與一次性技能（女巫藥水、預言家查驗紀錄、偵探／騎士／長老次數）跟著「角色」轉移。
-        </p>
+        <details className="config-details">
+          <summary>查看靈魂互換規則</summary>
+          <p className="mini-desc">
+            開啟後，第 1 天結束進入第 2 夜前開始抽取：第 1 次 50%、之後每晚 +5%（上限 100%）。
+            <strong>一局只會發動一次</strong>，抽中後當晚起不再抽取。
+            抽中時「所有存活玩家」的角色隨機重新分配，能力與陣營一起改變；已出局者不換。
+          </p>
+          <p className="mini-desc">
+            互換前由其他玩家能力造成的效果（情侶、魅惑、翻牌、禁言、幽靈私聊）跟著「人」留在原玩家身上；
+            角色自身資源與一次性技能（女巫藥水、預言家查驗紀錄、偵探／騎士／長老次數）跟著「角色」轉移。
+          </p>
+        </details>
       </div>
       )}
 

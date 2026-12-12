@@ -227,8 +227,10 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
   const chatRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = chatRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [chatMessages.length, dockTab, tab]);
+    if (!el) return;
+    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    return () => window.cancelAnimationFrame(raf);
+  }, [chatMessages, dockTab, tab]);
   // 未讀提示：不在訊息分頁時顯示新訊息數量。
   useEffect(() => {
     if (tab === 'chat') setSeenChat(chatMessages.length);
@@ -321,13 +323,13 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
           <section className="panel player-list-panel">
             <header className="panel-head"><h2>玩家</h2></header>
             <ul className="player-list">
-              {state.seats.map((s) => {
+              {state.seats.filter((s) => s.playerId !== null).map((s) => {
                 const isMe = s.playerId === self.playerId;
                 const wasVoted = s.playerId !== null && state.lastWordsQueue.includes(s.playerId);
                 return (
                   <li className={cls('player-row', isMe && 'player-me', s.alive === false && 'player-dead')} key={s.index}>
                     <span className="player-seat">{s.index}</span>
-                    <span className="player-avatar" aria-hidden="true">{s.isAi ? '🤖' : '🧑'}</span>
+                    <span className="player-avatar" aria-hidden="true">🧑</span>
                     <span className="player-name">{s.nickname ?? '空位'}{isMe && <span className="me-tag">我</span>}</span>
                     <span className="player-flags">
                       {s.isHost && <span className="flag-host">主持</span>}

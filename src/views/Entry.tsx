@@ -18,7 +18,7 @@ interface Props {
 
 // 入口視圖：受控表單。暱稱／密碼由本元件持有，登入成功進房前不清空（元件卸載才消失）。
 // 不自己碰 socket；/api/login 與重連順序由 App 的 handleLogin 統一處理。
-export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
+export default function Entry({ errorMsg, busy, onSubmit }: Props) {
   const [password, setPassword] = useState('');
   const [nickname, setNickname] = useState('');
   const [err, setErr] = useState<string | null>(null);
@@ -47,7 +47,6 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
 
   return (
     <div className="entry-wrap">
-      {muteButton && <div className="entry-mute">{muteButton}</div>}
       <form className="entry-card panel" onSubmit={submit} autoComplete="off">
         <Logo size={104} className="entry-logo" />
         <h1 className="entry-title">暴牙狼人殺</h1>
