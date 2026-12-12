@@ -11,6 +11,7 @@ import RoleCard from '../components/RoleCard.js';
 import RoleAvatar from '../components/RoleAvatar.js';
 import GodLog from '../components/GodLog.js';
 import NightPanel from '../components/NightPanel.js';
+import { IconWarning, PlayerAvatar } from '../components/Icons.js';
 
 interface Props {
   state: PublicState;
@@ -245,11 +246,6 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
 
   return (
     <div className="view view-game">
-      {announcement && (
-        <div className="announce-overlay" role="alert" aria-live="assertive">
-          <div className="announce-card">{announcement}</div>
-        </div>
-      )}
       <header className="view-head game-head">
         <div className="view-head-main">
           <h1>{PHASE_LABELS[phase]}</h1>
@@ -268,6 +264,10 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
         </div>
       </header>
 
+      {/* V10：公告與 toast 都是版面內橫幅，把內容往下推，不浮蓋分頁/按鈕、無陰影 */}
+      {announcement && (
+        <div className="announce-banner" role="alert" aria-live="assertive">{announcement}</div>
+      )}
       {toast && (
         <div className="toast" role="status" onClick={onDismissToast}>
           [{toast.nickname ?? '上帝'}] {toast.text}
@@ -288,7 +288,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
         <div className="public-flags">
           {state.soulSwapCount > 0 && (
             <span className="public-flag public-flag-soul">
-              ⚠ 靈魂互換已發動 ×{state.soulSwapCount}：角色已改變，請重新確認自己的能力
+              <IconWarning size={16} /> 靈魂互換已發動 ×{state.soulSwapCount}：角色已改變，請重新確認自己的能力
             </span>
           )}
           {state.publicRoleConfig.length > 0 && (
@@ -329,7 +329,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
                 return (
                   <li className={cls('player-row', isMe && 'player-me', s.alive === false && 'player-dead')} key={s.index}>
                     <span className="player-seat">{s.index}</span>
-                    <span className="player-avatar" aria-hidden="true">🧑</span>
+                    <span className="player-avatar" aria-hidden="true"><PlayerAvatar size={26} /></span>
                     <span className="player-name">{s.nickname ?? '空位'}{isMe && <span className="me-tag">我</span>}</span>
                     <span className="player-flags">
                       {s.isHost && <span className="flag-host">主持</span>}

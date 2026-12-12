@@ -1,0 +1,113 @@
+// V10 BGM 控制：最上面喇叭圖示（自繪）點開小面板，靜音切換＋0~100 音量滑桿＋百分比。
+// 滑到 0 等同靜音；取消靜音恢復先前音量。音量與靜音都存 localStorage。
+import { useEffect, useRef, useState } from 'react';
+import { useMuted } from '../audio.js';
+import { getBgmVolume, setBgmVolume, subscribeBgmVolume } from '../bgm.js';
+import { IconSpeaker } from './Icons.js';
+
+const PREV_KEY = 'wolfgame.bgmVolume.prev';
+
+export default function BgmControl() {
+  const [muted, setMuted] = useMuted();
+  const [volume, setVolume] = useState<number>(() => getBgmVolume());
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => subscribeBgmVolume(setVolume), []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onPointer);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onPointer);
+    };
+  }, [open]);
+
+  const percent = Math.round(volume * 100);
+  const silent = muted || volume <= 0;
+
+  const rememberPrev = (v: number) => {
+    if (v > 0) {
+      try { window.localStorage.setItem(PREV_KEY, String(v)); } catch { /* ignore */ }
+    }
+  };
+
+  const onSlide = (next: number) => {
+    rememberPrev(volume);
+    setBgmVolume(next);
+    if (next <= 0) setMuted(true);
+    else if (muted) setMuted(false);
+  };
+
+  const toggleMute = () => {
+    if (silent) {
+      // 取消靜音：音量為 0 時恢復先前音量（沒有紀錄就 50%）。
+      if (volume <= 0) {
+        let prev = 0.5;
+        try {
+          const n = Number(window.localStorage.getItem(PREV_KEY));
+          if (Number.isFinite(n) && n > 0) prev = Math.min(1, n);
+        } catch { /* ignore */ }
+        setBgmVolume(prev);
+      }
+      setMuted(false);
+    } else {
+      rememberPrev(volume);
+      setMuted(true);
+    }
+  };
+
+  return (
+    <div className="bgm-control" ref={wrapRef}>
+      <button
+        type="button"
+        className="icon-btn mute-btn"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={silent ? 'BGM 目前靜音，點擊調整音量' : `BGM 音量 ${percent}%，點擊調整`}
+        title="BGM 音量"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <IconSpeaker size={20} on={!silent} />
+      </button>
+      {open && (
+        <div className="bgm-panel" role="dialog" aria-label="BGM 音量調整">
+          <div className="bgm-panel-head">
+            <span className="bgm-panel-title">BGM 音量</span>
+            <span className="bgm-percent">{silent ? '靜音' : `${percent}%`}</span>
+          </div>
+          <div className="bgm-panel-row">
+            <button
+              type="button"
+              className="icon-btn bgm-mute-toggle"
+              aria-pressed={silent}
+              aria-label={silent ? '取消靜音' : '靜音'}
+              title={silent ? '取消靜音' : '靜音'}
+              onClick={toggleMute}
+            >
+              <IconSpeaker size={18} on={!silent} />
+            </button>
+            <input
+              type="range"
+              className="bgm-slider"
+              min={0}
+              max={100}
+              step={1}
+              value={percent}
+              aria-label="BGM 音量百分比"
+              onChange={(e) => onSlide(Number(e.target.value) / 100)}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

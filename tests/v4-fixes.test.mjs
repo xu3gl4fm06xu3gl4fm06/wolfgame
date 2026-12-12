@@ -77,10 +77,10 @@ test('V4F-4 BGM：切到背景暫停、回前景恢復', () => {
 
 test('V4F-5 死亡／放逐／平安夜有全局大字提示', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('announce-overlay'), '應有全局提示覆蓋層');
+  assert.ok(game.includes('announce-banner'), '應有全局提示橫幅（V10 版面內、不浮蓋）');
   assert.ok(game.includes('出局|遭放逐|平安夜'), '應偵測死亡／放逐／平安夜公告');
   const css = read('src/styles.css');
-  assert.ok(css.includes('.announce-card'), '提示樣式');
+  assert.ok(css.includes('.announce-banner'), '提示樣式');
   assert.ok(css.includes('font-size: clamp(1.15rem'), '提示文字要大');
 });
 

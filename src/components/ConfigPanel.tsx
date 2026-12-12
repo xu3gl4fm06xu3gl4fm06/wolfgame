@@ -3,6 +3,7 @@ import { ROLE_DEFS, PRESET_QUICK_5, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CON
 import type { GameConfig, RoleCount } from '../../shared/types.js';
 import { CAMP_LABELS } from '../labels.js';
 import { cls, countOf, setRoleCount, totalOf, withRoles, wolfGoodRatio } from '../helpers.js';
+import { IconClose, IconMinus, IconPlus, IconWarning } from './Icons.js';
 
 const STORAGE_KEY = 'wolfgame.customPresets.v1';
 
@@ -228,7 +229,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                 {p.name}
               </button>
               <button type="button" className="link-btn link-danger" aria-label="刪除此預設" onClick={() => removeSaved(p.ts)}>
-                ✕
+                <IconClose size={13} />
               </button>
             </span>
           ))}
@@ -276,7 +277,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                   <span className="selected-name">{def?.name ?? r.roleId}</span>
                   <div className="stepper">
                     <button type="button" className="btn btn-tiny" disabled={disabled} onClick={() => adjust(r.roleId, -1)} aria-label="減少">
-                      −
+                      <IconMinus size={14} />
                     </button>
                     <span className="stepper-value">{r.count}</span>
                     <button
@@ -286,7 +287,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                       onClick={() => adjust(r.roleId, 1)}
                       aria-label="增加"
                     >
-                      ＋
+                      <IconPlus size={14} />
                     </button>
                   </div>
                   <button type="button" className="btn btn-tiny btn-ghost" disabled={disabled} onClick={() => emit(setRoleCount(roles, r.roleId, 0))}>
@@ -312,7 +313,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
 
           <div className="config-ratio">
             狼 {ratio.wolves} ・ 好人 {ratio.good}
-            {ratio.warning && <p className="ratio-warning">⚠ {ratio.warning}</p>}
+            {ratio.warning && <p className="ratio-warning"><IconWarning size={15} /> {ratio.warning}</p>}
           </div>
         </div>
       </div>

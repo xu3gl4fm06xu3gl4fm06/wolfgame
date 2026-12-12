@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { socket, typedSocket } from './socket.js';
-import { useMuted, setMuted, playSfx } from './audio.js';
+import { playSfx } from './audio.js';
 import { setBgmScene, stopBgm } from './bgm.js';
 import type {
   ChatMessage,
@@ -11,6 +11,8 @@ import type {
 } from '../shared/types.js';
 import Entry from './views/Entry.js';
 import DocOverlay from './components/DocOverlay.js';
+import ThemePicker from './components/ThemePicker.js';
+import BgmControl from './components/BgmControl.js';
 import copyrightMd from './content/copyright.md?raw';
 import Lobby from './views/Lobby.js';
 import Game from './views/Game.js';
@@ -334,7 +336,6 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [connected, state?.phase]);
 
-  const [muted] = useMuted();
   const [showCopyright, setShowCopyright] = useState(false);
 
   // V4：加入房間後自動入座（坐進下一個空位）並自動準備，一進來就能玩。
@@ -373,18 +374,14 @@ export default function App() {
     </div>
   );
 
-  // 靜音鈕：直接放進各頁頁首（不再單獨佔一列）。
+  // 頁首控制：主題選擇＋BGM 音量（自繪喇叭圖示，點開滑桿面板）。
+  // 登入前不播 BGM，登入畫面只給主題選擇，不給 BGM 控制。
+  const entryControls = <ThemePicker />;
   const muteButton = (
-    <button
-      type="button"
-      className="icon-btn mute-btn"
-      aria-pressed={!muted}
-      aria-label={muted ? '目前靜音，點擊開啟聲音' : '目前有聲音，點擊全部靜音'}
-      title={muted ? '開啟聲音' : '全部靜音'}
-      onClick={() => setMuted(!muted)}
-    >
-      {muted ? '🔇' : '🔊'}
-    </button>
+    <>
+      <ThemePicker />
+      <BgmControl />
+    </>
   );
 
   // 純資料渲染：依 view 切換三視圖。
@@ -403,7 +400,7 @@ export default function App() {
           errorMsg={errorMsg}
           busy={busy}
           onSubmit={handleLogin}
-          muteButton={muteButton}
+          muteButton={entryControls}
         />
       </div>
     );

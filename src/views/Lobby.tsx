@@ -8,6 +8,7 @@ import DocOverlay from '../components/DocOverlay.js';
 import manualMd from '../content/manual.md?raw';
 import { cls, seatCount, totalOf } from '../helpers.js';
 import { formatClock } from '../labels.js';
+import { IconBook, IconClose, PlayerAvatar } from '../components/Icons.js';
 
 interface Props {
   state: PublicState;
@@ -127,7 +128,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
         </div>
         <div className="view-head-actions">
           {muteButton}
-          <button type="button" className="icon-btn" title="遊玩說明" aria-label="遊玩說明" onClick={() => setShowManual(true)}>📖</button>
+          <button type="button" className="icon-btn" title="遊玩說明" aria-label="遊玩說明" onClick={() => setShowManual(true)}><IconBook size={19} /></button>
           <button type="button" className="btn btn-small btn-ghost" onClick={confirmLeave}>離開</button>
           {iAmHost && <button type="button" className="btn btn-small btn-danger" onClick={confirmClose}>關房</button>}
         </div>
@@ -158,7 +159,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
               return (
                 <li key={s.index} className={cls('roster-row', isMe && 'is-me')}>
                   <span className="roster-seat">{s.index}</span>
-                  <span className="roster-avatar" aria-hidden="true">🧑</span>
+                  <span className="roster-avatar" aria-hidden="true"><PlayerAvatar size={28} /></span>
                   <span className="roster-name">
                     {s.nickname ?? '玩家'}
                     {isMe && <span className="me-tag">我</span>}
@@ -169,7 +170,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
                     <span className={cls('badge', s.ready ? 'badge-ok' : 'badge-wait')}>{s.ready ? '已準備' : '未準備'}</span>
                   </span>
                   {iAmHost && !isMe && !frozen && (
-                    <button type="button" className="icon-btn icon-sm" title="踢出" aria-label="踢出" onClick={() => setKickTarget(s)}>✕</button>
+                    <button type="button" className="icon-btn icon-sm" title="踢出" aria-label="踢出" onClick={() => setKickTarget(s)}><IconClose size={14} /></button>
                   )}
                 </li>
               );

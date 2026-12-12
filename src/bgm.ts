@@ -34,6 +34,42 @@ let unsub: (() => void) | null = null;
 let autoplayBlocked = false;
 let transitionId = 0;
 
+// V10 BGM 音量：0~1，使用者滑桿調整，localStorage 記住；實際音量 = 曲目基準 × 使用者音量。
+const VOLUME_KEY = 'wolfgame.bgmVolume.v1';
+const volumeListeners = new Set<(v: number) => void>();
+let userVolume: number | null = null;
+
+export function getBgmVolume(): number {
+  if (userVolume !== null) return userVolume;
+  try {
+    const raw = window.localStorage.getItem(VOLUME_KEY);
+    const n = raw === null ? NaN : Number(raw);
+    userVolume = Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 1;
+  } catch {
+    userVolume = 1;
+  }
+  return userVolume;
+}
+
+export function setBgmVolume(next: number): void {
+  userVolume = Math.max(0, Math.min(1, next));
+  try {
+    window.localStorage.setItem(VOLUME_KEY, String(userVolume));
+  } catch { /* 僅保留記憶體狀態 */ }
+  for (const fn of volumeListeners) fn(userVolume);
+  // 即時套用到正在播放的曲目，不等場景切換。
+  if (current && currentKey && !current.paused) {
+    clearFade();
+    current.volume = TRACKS[currentKey].volume * userVolume;
+  }
+  apply();
+}
+
+export function subscribeBgmVolume(fn: (v: number) => void): () => void {
+  volumeListeners.add(fn);
+  return () => { volumeListeners.delete(fn); };
+}
+
 function clearFade(): void {
   if (fadeTimer !== null) {
     clearInterval(fadeTimer);
@@ -79,7 +115,7 @@ function fade(from: number, to: number, ms: number, onDone?: () => void, el: HTM
 function apply(): void {
   if (typeof window === 'undefined') return;
   const muted = getMuted();
-  if (scene === 'none' || muted || pageHidden) {
+  if (scene === 'none' || muted || pageHidden || getBgmVolume() <= 0) {
     const el = current;
     if (el && !el.paused) {
       fade(el.volume, 0, FADE_OUT_MS, () => { el.pause(); }, el);
@@ -89,7 +125,7 @@ function apply(): void {
   const key = scene;
   const a = ensureEl(key);
   if (!a) return;
-  const target = TRACKS[key].volume;
+  const target = TRACKS[key].volume * getBgmVolume();
   if (a.paused) {
     a.volume = 0;
     void a.play().then(() => {

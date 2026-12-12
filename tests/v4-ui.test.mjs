@@ -120,9 +120,11 @@ test('V4U-7 BGM：兩個模式的大廳都播第二首，進對局一律第一�
 
 test('V4U-7b 靜音按鈕只有喇叭圖示，沒有多餘文字', () => {
   const app = read('src/App.tsx');
-  assert.ok(app.includes("muted ? '🔇' : '🔊'"), '應以 🔇／🔊 表示狀態');
-  assert.ok(app.includes('icon-btn mute-btn'), '應為圖示按鈕');
-  assert.ok(app.includes('aria-label'), '圖示按鈕應有無障礙名稱');
+  assert.ok(app.includes('<BgmControl />'), 'BGM 控制應為自繪喇叭圖示（V10）');
+  const ctl = read('src/components/BgmControl.tsx');
+  assert.ok(ctl.includes('IconSpeaker'), '應以自繪喇叭圖示表示狀態');
+  assert.ok(ctl.includes('icon-btn mute-btn'), '應為圖示按鈕');
+  assert.ok(ctl.includes('aria-label'), '圖示按鈕應有無障礙名稱');
   assert.equal(app.includes('全部靜音（點擊'), false, '不得再有長文字按鈕');
   assert.equal(app.includes('音效／BGM'), false, '不得再有「音效／BGM」標籤文字');
 });
@@ -153,10 +155,10 @@ test('V4U-9 建置產物包含新入口（若已 build）', () => {
 test('V4U-10 角色立繪：以程式碼 SVG 繪製（不使用 AI 圖、不使用圖片檔）', () => {
   const avatar = read('src/components/RoleAvatar.tsx');
   assert.ok(avatar.includes('<svg'), '角色立繪應為 SVG');
-  assert.ok(avatar.includes('GLYPHS'), '每個角色都應有自己的符號');
+  assert.ok(avatar.includes('ART'), '每個角色都應有自己的立繪（V10）');
   assert.ok(avatar.includes("werewolf:"), '應包含狼人立繪');
   assert.ok(avatar.includes("seer:"), '應包含預言家立繪');
-  assert.ok(avatar.includes('viewBox="0 0 64 64"'), '應為統一尺寸的符號美學');
+  assert.ok(avatar.includes('viewBox="0 0 96 96"'), '應為統一尺寸的幾何實色立繪');
   assert.equal(avatar.includes('emoji'), false, '不使用 emoji 當角色圖');
   assert.equal(avatar.includes('.png'), false, '不使用圖片檔');
   assert.equal(existsSync(path.join(ROOT, 'src/components/SeatCard.tsx')), false, '舊座位卡應移除');
