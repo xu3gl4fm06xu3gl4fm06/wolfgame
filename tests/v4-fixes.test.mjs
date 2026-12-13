@@ -75,13 +75,12 @@ test('V4F-4 BGM：切到背景暫停、回前景恢復', () => {
   assert.ok(/scene === 'none' \|\| muted \|\| pageHidden/.test(bgm), '隱藏時不得播放');
 });
 
-test('V4F-5 死亡／放逐／平安夜有全局大字提示', () => {
+test('V4F-5 死亡／放逐／平安夜公告只進訊息流一次（V12）', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('announce-banner'), '應有全局提示橫幅（V10 版面內、不浮蓋）');
-  assert.ok(game.includes('出局|遭放逐|平安夜'), '應偵測死亡／放逐／平安夜公告');
+  assert.ok(game.includes('feed-system'), '公告在訊息流中央顯示');
+  assert.equal(game.includes('announce-banner'), false, '不再重複紅條');
   const css = read('src/styles.css');
-  assert.ok(css.includes('.announce-banner'), '提示樣式');
-  assert.ok(css.includes('font-size: clamp(1.15rem'), '提示文字要大');
+  assert.ok(css.includes('.feed-system'), '系統訊息樣式');
 });
 
 test('V4F-6 AI Prompt 要求求勝、欺騙、針對他人發言', () => {

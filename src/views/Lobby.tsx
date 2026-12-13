@@ -41,6 +41,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   const [substitutePick, setSubstitutePick] = useState('');
   const [substituteError, setSubstituteError] = useState<string | null>(null);
   const [lobbyText, setLobbyText] = useState('');
+  const [showSettings, setShowSettings] = useState(false);
 
   const lobbyMessages = state.messages.filter((m) => m.channel === 'lobby_chat');
   const chatRef = useRef<HTMLDivElement>(null);
@@ -111,16 +112,14 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   const startHint = canStart ? '人數與準備都符合，可以開局。' : (state.startBlockReason ?? blockText);
 
   return (
-    <div className="view view-lobby">
-      <header className="view-head">
-        <div className="view-head-main">
-          <h1>狼人殺大廳</h1>
-          <span className="view-sub">
-            {smallMode ? '輕量模式' : '派對模式'}・{seated} / {seats.length} 人
-          </span>
+    <div className="view view-lobby chatroom">
+      <header className="chatroom-head">
+        <button type="button" className="btn btn-small btn-back-hub" onClick={onBackToHub}>← 遊戲室</button>
+        <div className="chatroom-status">
+          <strong>狼人殺大廳</strong>
+          <span><span className="status-mode">{smallMode ? '輕量模式・' : '派對模式・'}</span>{seated}/{seats.length} 人</span>
         </div>
         <div className="view-head-actions">
-          <button type="button" className="btn btn-small btn-back-hub" onClick={onBackToHub}>← 遊戲室</button>
           {muteButton}
           <button type="button" className="icon-btn" title="遊玩說明" aria-label="遊玩說明" onClick={() => setShowManual(true)}><IconBook size={19} /></button>
           <button type="button" className="btn btn-small btn-ghost" onClick={confirmLeave}>離開</button>
@@ -128,148 +127,114 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
         </div>
       </header>
 
-
-      <div className="lobby-grid">
-        {/* 玩家：只列出已入座者 */}
-        <section className={'pane pane-players'}>
-          <header className="pane-head">
-            <h2>玩家</h2>
-            <span className="pane-sub">{seated} / {seats.length} 人</span>
-          </header>
-          <ul className="roster">
-            {seatedPlayers.map((s) => {
-              const isMe = s.playerId === self.playerId;
-              return (
-                <li key={s.index} className={cls('roster-row', isMe && 'is-me')}>
-                  <span className="roster-seat">{s.index}</span>
-                  <span className="roster-avatar" aria-hidden="true"><PlayerAvatar size={28} /></span>
-                  <span className="roster-name">
-                    {s.nickname ?? '玩家'}
-                    {isMe && <span className="me-tag">我</span>}
-                  </span>
-                  <span className="roster-badges">
-                    {s.isHost && <span className="badge badge-host">主持</span>}
-                    {s.isAi && <span className="badge">AI</span>}
-                    <span className={cls('badge', s.ready ? 'badge-ok' : 'badge-wait')}>{s.ready ? '已準備' : '未準備'}</span>
-                  </span>
-                  {iAmHost && !isMe && !frozen && (
-                    <button type="button" className="icon-btn icon-sm" title="踢出" aria-label="踢出" onClick={() => setKickTarget(s)}><IconClose size={14} /></button>
-                  )}
-                </li>
-              );
-            })}
-            {seatedPlayers.length === 0 && <li className="roster-empty">還沒有人入座。</li>}
-          </ul>
-          <div className="pane-actions">
-            {!mySeat ? (
-              <button type="button" className="btn btn-primary btn-block" onClick={joinRoom} disabled={frozen}>
-                加入房間
-              </button>
-            ) : (
-              <button type="button" className={cls('btn btn-block', mySeat.ready ? 'btn-ghost' : 'btn-primary')} onClick={toggleReady} disabled={frozen}>
-                {mySeat.ready ? '取消準備' : '準備'}
-              </button>
-            )}
-            <p className="pane-hint">
-              {mySeat ? '入座後按「準備」，主持人就能開局。' : '按「加入房間」會自動坐進下一個空位。'}
-            </p>
-          </div>
-        </section>
-
-        {/* 設定（主持人）／說明（其他人） */}
-        <section className={'pane pane-settings'}>
-          <div className="settings-scroll">
-          {iAmHost ? (
-            <>
-              <ConfigPanel
-                configDraft={state.configDraft}
-                seatedCount={seated}
-                frozen={frozen}
-                onChange={changeConfig}
-              />
-              <AiPanel state={state} readOnly={false} />
-              <section className="panel host-tools">
-                <header className="panel-head"><h2>主持人工具</h2></header>
-                <div className="tool-row">
-                  <select
-                    className="text-input"
-                    value={substitutePick}
-                    onChange={(e) => setSubstitutePick(e.target.value)}
-                    disabled={frozen}
-                    aria-label="指定替補村民"
-                  >
-                    <option value="">指定替補村民…</option>
-                    {seatedPlayers.map((s) => (
-                      <option key={s.playerId as string} value={s.playerId as string}>
-                        {s.index} 號 {s.nickname ?? '玩家'}
-                      </option>
-                    ))}
-                  </select>
-                  <button type="button" className="btn btn-small" disabled={frozen || !substitutePick} onClick={designateSubstitute}>
-                    指定
-                  </button>
-                </div>
-                {substituteError && <p className="hint-bad">{substituteError}</p>}
-                {state.substituteId && (
-                  <p className="private-info">目前替補：{state.nicknameByPlayerId[state.substituteId] ?? state.substituteId}</p>
-                )}
-              </section>
-            </>
-          ) : (
-            <section className="panel guest-info">
-              <header className="panel-head"><h2>本局規則</h2></header>
-              <p className="pane-hint">
-                {smallMode
-                  ? '輕量模式：3～4 人、沒有夜晚，討論一輪後只投一次票。'
-                  : '派對模式：5～10 人，有完整夜晚流程與全部角色。'}
-              </p>
-              <p className="pane-hint">主持人正在設定角色，設定好後按「開局」。</p>
-              <button type="button" className="btn btn-block" onClick={() => setShowManual(true)}>打開遊玩說明</button>
-            </section>
-          )}
-          </div>
-          {iAmHost && (
-            <div className="start-box">
-              <button type="button" className="btn btn-primary btn-block" disabled={!canStart} onClick={startGame}>
-                開局
-              </button>
-              <p className="start-hint">{startHint}</p>
+      {/* 玩家頭像列 */}
+      <div className="player-strip" aria-label="玩家列表">
+        {seatedPlayers.map((s) => {
+          const isMe = s.playerId === self.playerId;
+          return (
+            <div key={s.index} className={cls('player-chip', isMe && 'is-me', s.ready && 'is-ready')}>
+              <span className="player-chip-avatar"><PlayerAvatar size={34} /><span className="player-chip-seat">{s.index}</span></span>
+              <span className="player-chip-name">{s.nickname ?? '玩家'}{isMe ? '（我）' : ''}</span>
+              <span className="player-chip-flag">
+                {s.isHost ? '主持・' : ''}{s.isAi ? 'AI・' : ''}{s.ready ? '已準備' : '未準備'}
+              </span>
+              {iAmHost && !isMe && !frozen && (
+                <button type="button" className="chip-kick" title="踢出" aria-label={`踢出 ${s.nickname ?? '玩家'}`} onClick={() => setKickTarget(s)}>
+                  <IconClose size={12} />
+                </button>
+              )}
             </div>
-          )}
-        </section>
+          );
+        })}
+        {seatedPlayers.length === 0 && <p className="roster-empty">還沒有人入座。</p>}
+      </div>
 
-        {/* 聊天 */}
-        <section className={'pane pane-chat lobby-chat-dock'}>
-          <header className="pane-head">
-            <h2>大廳聊天</h2>
-            <span className="pane-sub">開局後清空</span>
-          </header>
-          <div className="chat-scroll" ref={chatRef}>
-            {lobbyMessages.length === 0 ? (
-              <p className="log-empty">尚無聊天訊息，打聲招呼吧。</p>
-            ) : (
-              lobbyMessages.map((m, i) => (
-                <div className={cls('chat-line', m.senderId === self.playerId && 'chat-mine')} key={`${m.ts}-${i}`}>
-                  <span className="chat-time">{formatClock(m.ts)}</span>
-                  <span className="chat-nick">{m.nickname ?? '玩家'}</span>
+      {/* 大廳聊天佔滿主要畫面 */}
+      <div className="feed" ref={chatRef} aria-live="polite">
+        {lobbyMessages.length === 0 ? (
+          <p className="log-empty">尚無聊天訊息，打聲招呼吧。開局後聊天會清空。</p>
+        ) : lobbyMessages.map((m, i) => {
+          const mine = m.senderId === self.playerId;
+          return (
+            <div className={cls('feed-row', mine && 'feed-mine')} key={`${m.ts}-${i}`}>
+              {!mine && <span className="feed-avatar"><PlayerAvatar size={32} /></span>}
+              <div className="feed-bubble-wrap">
+                {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}</span>}
+                <div className={cls('feed-bubble', mine && 'chat-mine')}>
                   <span className="chat-text">{m.text}</span>
+                  <time className="feed-time">{formatClock(m.ts)}</time>
                 </div>
-              ))
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* 底部操作區：準備／設定／開局，輸入框在最底 */}
+      <div className="action-dock">
+        {showSettings && (
+          <div className="dock-sheet">
+            {iAmHost ? (
+              <>
+                <ConfigPanel configDraft={state.configDraft} seatedCount={seated} frozen={frozen} onChange={changeConfig} />
+                <AiPanel state={state} readOnly={false} />
+                <section className="panel host-tools">
+                  <header className="panel-head"><h2>主持人工具</h2></header>
+                  <div className="tool-row">
+                    <select className="text-input" value={substitutePick} onChange={(e) => setSubstitutePick(e.target.value)}
+                      disabled={frozen} aria-label="指定替補村民">
+                      <option value="">指定替補村民…</option>
+                      {seatedPlayers.map((s) => (
+                        <option key={s.playerId as string} value={s.playerId as string}>{s.index} 號 {s.nickname ?? '玩家'}</option>
+                      ))}
+                    </select>
+                    <button type="button" className="btn btn-small" disabled={frozen || !substitutePick} onClick={designateSubstitute}>指定</button>
+                  </div>
+                  {substituteError && <p className="hint-bad">{substituteError}</p>}
+                  {state.substituteId && (
+                    <p className="private-info">目前替補：{state.nicknameByPlayerId[state.substituteId] ?? state.substituteId}</p>
+                  )}
+                </section>
+              </>
+            ) : (
+              <section className="panel guest-info">
+                <header className="panel-head"><h2>本局規則</h2></header>
+                <p className="pane-hint">
+                  {smallMode ? '輕量模式：3～4 人、沒有夜晚，討論一輪後只投一次票。'
+                    : '派對模式：5～10 人，有完整夜晚流程與全部角色。'}
+                </p>
+                <p className="pane-hint">主持人正在設定角色，設定好後按「開局」。</p>
+                <button type="button" className="btn btn-block" onClick={() => setShowManual(true)}>打開遊玩說明</button>
+              </section>
             )}
           </div>
-          <form className="chat-form" onSubmit={sendLobbyChat}>
-            <input
-              className="text-input"
-              type="text"
-              value={lobbyText}
-              maxLength={MAX_MESSAGE}
-              placeholder={frozen ? '遊戲已開始，大廳聊天已關閉' : '輸入訊息…'}
-              onChange={(e) => setLobbyText(e.target.value)}
-              disabled={frozen}
-            />
-            <button type="submit" className="btn btn-primary" disabled={frozen || lobbyText.trim().length === 0}>送出</button>
-          </form>
-        </section>
+        )}
+
+        <p className="dock-prompt">{blockText}</p>
+        <div className="dock-actions dock-main-actions">
+          {!mySeat ? (
+            <button type="button" className="btn btn-primary" onClick={joinRoom} disabled={frozen}>加入房間</button>
+          ) : (
+            <button type="button" className={cls('btn', mySeat.ready ? 'btn-ghost' : 'btn-primary')} onClick={toggleReady} disabled={frozen}>
+              {mySeat.ready ? '取消準備' : '準備'}
+            </button>
+          )}
+          <button type="button" className={cls('btn', showSettings && 'btn-target-active')} aria-expanded={showSettings}
+            onClick={() => setShowSettings((v) => !v)}>
+            {iAmHost ? `設定（${configTotalNum} 張牌）` : '規則'} {showSettings ? '▾' : '▸'}
+          </button>
+          {iAmHost && (
+            <button type="button" className="btn btn-primary btn-start" disabled={!canStart} onClick={startGame}>開局</button>
+          )}
+        </div>
+        {iAmHost && <p className="dock-hint">{startHint}</p>}
+
+        <form className="chat-form composer" onSubmit={sendLobbyChat}>
+          <input className="text-input" type="text" value={lobbyText} maxLength={MAX_MESSAGE}
+            placeholder={frozen ? '遊戲已開始，大廳聊天已關閉' : '輸入訊息…'}
+            onChange={(e) => setLobbyText(e.target.value)} disabled={frozen} />
+          <button type="submit" className="btn btn-primary" disabled={frozen || lobbyText.trim().length === 0}>送出</button>
+        </form>
       </div>
 
       {kickTarget && (

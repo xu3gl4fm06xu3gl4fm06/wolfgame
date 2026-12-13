@@ -255,12 +255,10 @@ export default function App() {
 
     const onError = (p: ErrorPayload) => {
       setErrorMsg(p.message || '發生錯誤');
-      showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message, ts: Date.now() });
     };
 
-    const onMessage = (m: ChatMessage) => {
-      // V11：聊天/發言在訊息流永遠可見，不再跳 toast 重複顯示；只有系統公告跳提示。
-      if (m.channel === 'system_log') showToast(m);
+    const onMessage = (_m: ChatMessage) => {
+      // V12：公告與發言只進訊息流一次，不再跳 toast 重複顯示。
       playSfx('message');
     };
 
@@ -269,28 +267,16 @@ export default function App() {
       // 保留監聽以維持協定，但不再額外彈 toast。
     };
 
-    const onSpeakerChanged = (p: { currentSpeakerId: string | null; nickname: string | null; deadline: number }) => {
-      showToast({
-        channel: 'system_log',
-        senderId: null,
-        nickname: '上帝',
-        text: p.nickname ? `現在輪到 ${p.nickname} 發言` : '發言者已更新',
-        ts: Date.now(),
-      });
+    const onSpeakerChanged = (_p: { currentSpeakerId: string | null; nickname: string | null; deadline: number }) => {
+      // 輪到誰發言已顯示在頂部狀態與底部操作區，不再跳 toast。
     };
 
-    const onGameOver = (p: { winner: 'wolf' | 'good' | 'draw' | null }) => {
-      showToast({
-        channel: 'system_log',
-        senderId: null,
-        nickname: '上帝',
-        text: p.winner === 'wolf' ? '狼人勝' : p.winner === 'good' ? '好人勝' : p.winner === 'draw' ? '平手・無人獲勝' : '遊戲結束',
-        ts: Date.now(),
-      });
+    const onGameOver = (_p: { winner: 'wolf' | 'good' | 'draw' | null }) => {
+      // 勝負已顯示在訊息流與底部操作區，不再跳 toast。
     };
 
     const onYourTurn = () => {
-      showToast({ channel: 'system_log', senderId: null, nickname: '上帝', text: '輪到你行動', ts: Date.now() });
+      // 輪到你已顯示在底部操作區，不再跳 toast。
     };
 
     const onHeartbeatAck = () => {
@@ -446,8 +432,6 @@ export default function App() {
         ) : (
           <Game
             state={state}
-            toast={toast}
-            onDismissToast={() => setToast(null)}
             onCloseRoom={handleCloseRoom}
             onBackToHub={() => { enteredWolfRef.current = false; setEnteredWolf(false); setView('hub'); }}
             muteButton={muteButton}

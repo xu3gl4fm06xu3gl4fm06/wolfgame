@@ -189,23 +189,21 @@ test('V4U-12 訊息自動捲到最新、介面不整頁滾動（分頁＋固定�
   assert.ok(css.includes('@media (max-width: 1024px)'), '手機／平板應切換成分頁');
 });
 
-test('V4U-13 版面骨架：網格列高固定、對齊 stretch，訊息不會被壓成 0 高', () => {
+test('V4U-13 版面骨架：聊天室訊息流撐滿、操作區在底部（V12）', () => {
   const css = read('src/styles.css');
-  assert.ok(/\.game-grid\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/.test(css), '對局網格要有明確列高');
-  assert.ok(/\.lobby-grid\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/.test(css), '大廳網格要有明確列高');
-  assert.ok(/\.game-grid\s*\{[^}]*align-items:\s*stretch/.test(css), '對局網格要 stretch（避免舊 align-items:start 壓扁）');
-  assert.ok(/\.lobby-grid\s*\{[^}]*align-items:\s*stretch/.test(css), '大廳網格要 stretch');
-  assert.ok(css.includes('.chat-scroll { flex: 1; min-height: 0; overflow-y: auto'), '聊天區要能撐滿並內部滾動');
-  assert.ok(css.includes('@media (max-width: 1024px)'), '手機／平板分頁斷點');
+  assert.ok(/\.chatroom \{[^}]*flex-direction: column/.test(css), '聊天室直向骨架');
+  assert.ok(/\.feed \{[^}]*flex: 1; min-height: 0; overflow-y: auto/.test(css), '訊息流撐滿並內部滾動');
+  assert.ok(css.includes('.action-dock'), '底部操作區');
+  assert.ok(/\.app-root\s*\{[^}]*height:\s*100dvh/.test(css), '整個 App 固定視窗高度');
 });
 
-test('V4U-14 V11 訊息流永遠可見（取代手機分頁最新發言條）', () => {
+test('V4U-14 V12 訊息流永遠可見、輸入框在最底', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('game-messages'), '應有常駐訊息流');
-  assert.ok(game.includes('composer'), '輸入框固定在訊息流底部');
-  assert.equal(game.includes('latest-line'), false, '不再需要最新發言條跳分頁');
+  assert.ok(game.includes('className="feed"'), '應有常駐訊息流');
+  assert.ok(game.includes('composer'), '輸入框固定在底部操作區');
+  assert.equal(game.includes('latest-line'), false, '不再需要最新發言條');
   const css = read('src/styles.css');
-  assert.ok(css.includes('.pane-chat, .game-messages'), '手機聊天固定底部同屏');
+  assert.ok(css.includes('.player-strip'), '玩家頭像列');
 });
 
 test('V4U-15 BGM 兩首沒有再顛倒：第一首較短（182 秒）、第二首較長（218 秒）', () => {

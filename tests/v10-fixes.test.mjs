@@ -75,14 +75,11 @@ test('V10-5 BGM 音量：滑桿 0~100、localStorage、靜音連動、即時套�
   assert.ok(ctl.includes('PREV_KEY'), '取消靜音應恢復先前音量');
 });
 
-test('V10-6 公告/toast 無陰影、版面內橫幅不浮蓋', () => {
+test('V10-6 公告不浮蓋（V12 改為只進訊息流一次）', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('announce-banner'), '公告應為版面內橫幅');
-  assert.ok(!game.includes('announce-overlay'), '不應再有浮蓋式公告 overlay');
+  assert.equal(game.includes('announce-banner'), false, '不再有重複公告紅條');
+  assert.equal(game.includes('announce-overlay'), false, '不應有浮蓋式公告 overlay');
+  assert.ok(game.includes('feed-system'), '公告併入訊息流');
   const css = read('src/styles.css');
-  const tail = css.slice(css.lastIndexOf('V10 彈出訊息'));
-  assert.ok(tail.includes('.announce-banner'), '應有公告橫幅樣式');
-  assert.ok(/\.announce-banner \{[^}]*box-shadow: none/.test(tail), '公告無陰影');
-  assert.ok(/\.toast \{[^}]*position: static/.test(tail), 'toast 應為 in-flow，不浮蓋');
-  assert.ok(/\.toast \{[^}]*box-shadow: none/.test(tail), 'toast 無陰影');
+  assert.ok(/\.toast \{[^}]*box-shadow: none/.test(css), 'toast 無陰影');
 });

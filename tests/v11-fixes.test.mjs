@@ -17,6 +17,9 @@ test('V11-1 登入先進暴牙遊戲室，狼人殺卡含 LOGO，其他卡即將
   assert.ok(hub.includes('暴牙遊戲室'));
   assert.ok(hub.includes('game-card-wolf') && hub.includes('<Logo'), '狼人殺卡放自繪狼頭頭像');
   assert.ok(hub.includes('即將推出'), '其他遊戲卡寫即將推出');
+  for (const name of ['骰子王', '你畫我猜', '拆彈專家']) {
+    assert.equal(hub.includes(name), false, `即將推出卡不寫遊戲名字：${name}`);
+  }
   assert.ok(hub.includes('is-shaking') && hub.includes('hub-notice'), '即將推出卡按了有搖晃＋提示');
   assert.equal(hub.includes('disabled'), false, '即將推出卡不可 disabled（要能按出反饋）');
   const css = read('src/styles.css');
@@ -34,7 +37,7 @@ test('V11-2 大廳與遊戲不用分頁藏訊息，聊天固定底部同屏', ()
   assert.ok(game.includes('composer'), '發言輸入框在訊息流底部');
   assert.ok(game.includes('chat-mine'), '自己訊息有明顯標示');
   const css = read('src/styles.css');
-  assert.ok(/\.pane-chat, \.game-messages \{[^}]*height: 34dvh/.test(css), '手機聊天固定底部高度');
+  assert.ok(/\.feed \{[^}]*flex: 1/.test(css), 'V12 訊息流佔滿主要畫面');
 });
 
 test('V11-3 全站所有按鈕都有按下反饋', () => {

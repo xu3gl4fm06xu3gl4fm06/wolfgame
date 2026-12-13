@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import { ROLE_BY_ID } from '../../shared/constants.js';
-import type { PublicState, ChatMessage, Phase, SkillAck } from '../../shared/types.js';
-import { NIGHT_PHASES, SPEECH_PHASES, VOTE_PHASES, PHASE_LABELS, CHANNEL_LABELS, winnerLabel, formatClock } from '../labels.js';
+import type { PublicState, Phase, SkillAck } from '../../shared/types.js';
+import { NIGHT_PHASES, SPEECH_PHASES, VOTE_PHASES, PHASE_LABELS, winnerLabel, formatClock } from '../labels.js';
 import { actionMeta, cls } from '../helpers.js';
 import { playSfx } from '../audio.js';
 import Countdown from '../components/Countdown.js';
@@ -14,15 +14,14 @@ import { IconWarning, PlayerAvatar } from '../components/Icons.js';
 
 interface Props {
   state: PublicState;
-  toast: ChatMessage | null; // message 事件即時通知（不進聊天列表）
-  onDismissToast: () => void;
   onCloseRoom: () => void;
   onBackToHub: () => void;
   muteButton?: ReactNode;
 }
 
-// 對局頁：上方狀態列 + 中間兩欄（玩家／行動）+ 下方訊息列（上帝公告／發言紀錄分離）。
-export default function Game({ state, toast, onDismissToast, onCloseRoom, onBackToHub, muteButton }: Props) {
+// V12 對局頁＝聊天室：頂部一行狀態、玩家頭像列、訊息流佔滿、底部浮動操作區＋輸入框。
+// 公告只進訊息流一次，不再紅條／toast 重複。
+export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Props) {
   const { self, phase, privateInfo } = state;
   const isDead = self.alive === false;
   const isGameOver = phase === 'GAME_OVER';
@@ -43,10 +42,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, onBack
   const [ghostPick, setGhostPick] = useState('');
   const [ghostText, setGhostText] = useState('');
   const [ghostError, setGhostError] = useState<string | null>(null);
-  // V4：死亡／放逐／平安夜的全局提示（不用自己翻日誌）
-  const [announcement, setAnnouncement] = useState<string | null>(null);
-  const lastAnnounceTs = useRef(0);
-
+  const [showRole, setShowRole] = useState(false);
   // 換 phaseToken 時清空輸入與各種「已送出」鎖（發言可多則，故不在此鎖發言）。
   useEffect(() => {
     setSpeechText('');
@@ -207,19 +203,6 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, onBack
   const chatMessages = state.messages.filter(
     (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat' || m.channel === 'system_log',
   );
-  // V4：新出現的「出局／放逐／平安夜／遊戲結束」用大字提示，5 秒後自動消失。
-  useEffect(() => {
-    const logs = state.messages.filter((m) => m.channel === 'system_log');
-    const newest = logs[logs.length - 1];
-    if (!newest || newest.ts === lastAnnounceTs.current) return;
-    lastAnnounceTs.current = newest.ts;
-    if (/出局|遭放逐|平安夜|遊戲結束|自爆/.test(newest.text)) {
-      setAnnouncement(newest.text);
-      const timer = window.setTimeout(() => setAnnouncement(null), 5000);
-      return () => window.clearTimeout(timer);
-    }
-  }, [state.messages]);
-
   // 發言訊息自動捲到最新（傳完訊息不必自己往下滑）。
   const chatRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -229,417 +212,261 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, onBack
     return () => window.cancelAnimationFrame(raf);
   }, [chatMessages]);
 
+  const canVoteNow = VOTE_PHASES.includes(phase) && !isDead && self.seatIndex !== null && votedToken !== state.phaseToken;
+  const canShootNow = phase === 'HUNTER_SHOOT' && iAmHunterShooter && shotToken !== state.phaseToken;
+  const canSkillPick = (privateInfo.canDuel || privateInfo.canSilence || privateInfo.canExplode) && !skillLocked;
+  const stripSelectable = (pid: string, alive: boolean | null) =>
+    (canVoteNow && voteTargets.includes(pid)) ||
+    (canShootNow && alive !== false && pid !== self.playerId) ||
+    (canSkillPick && alive !== false && pid !== self.playerId);
+  const stripClick = (pid: string) => {
+    if (canVoteNow && voteTargets.includes(pid)) vote(pid);
+    else if (canShootNow && pid !== self.playerId) hunterShoot(pid);
+    else if (canSkillPick && pid !== self.playerId) setSkillTarget(pid);
+  };
+  const dockPrompt = isGameOver ? winnerLabel(state.winner)
+    : speechActive ? '輪到你發言'
+    : SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? nameOf(state.currentSpeakerId)} 發言`
+    : canVoteNow ? (phase === 'EXILE_PK' ? '點上方玩家投 PK 票' : '點上方玩家投票放逐')
+    : VOTE_PHASES.includes(phase) ? (isDead ? '你已出局，無法投票' : votedToken === state.phaseToken ? '已送出投票，等待開票' : '投票中…')
+    : canShootNow ? '點上方玩家帶走他，或不帶人'
+    : NIGHT_PHASES.includes(phase) ? PHASE_LABELS[phase]
+    : '等待上帝推進流程…';
+
   return (
-    <div className="view view-game">
-      <header className="view-head game-head">
-        <div className="view-head-main">
-          <h1>{PHASE_LABELS[phase]}</h1>
-          <span className="view-sub">
-            {state.mode === 'small' ? '輕量模式・' : ''}第 {state.round} 輪
-            {!isGameOver && <>・<Countdown deadline={state.deadline} suffix=" 後推進" /></>}
-          </span>
+    <div className="view view-game chatroom">
+      {/* 頂部只留一行：階段／輪次／倒數＋自己角色＋控制 */}
+      <header className="chatroom-head">
+        <div className="chatroom-status">
+          <strong>{PHASE_LABELS[phase]}</strong>
+          <span>第 {state.round} 輪</span>
+          {!isGameOver && <span className="chatroom-count"><Countdown deadline={state.deadline} /></span>}
+          {state.mode === 'small' && <span>輕量模式</span>}
         </div>
+        <button type="button" className={cls('role-chip', isDead && 'role-chip-dead')} onClick={() => setShowRole((v) => !v)} aria-expanded={showRole}>
+          <RoleAvatar roleId={self.role} size={26} />
+          <span>{self.role ? ROLE_BY_ID[self.role].name : '身分'}{isDead ? '・出局' : ''}</span>
+        </button>
         <div className="view-head-actions">
           {muteButton}
           {self.isHost && (
-            <button type="button" className="btn btn-danger btn-small" onClick={confirmClose}>
-              關房
-            </button>
+            <button type="button" className="btn btn-danger btn-small" onClick={confirmClose}>關房</button>
           )}
         </div>
       </header>
 
-      {/* V10：公告與 toast 都是版面內橫幅，把內容往下推，不浮蓋分頁/按鈕、無陰影 */}
-      {announcement && (
-        <div className="announce-banner" role="alert" aria-live="assertive">{announcement}</div>
-      )}
-      {toast && (
-        <div className="toast" role="status" onClick={onDismissToast}>
-          [{toast.nickname ?? '上帝'}] {toast.text}
-        </div>
-      )}
+      {/* 玩家頭像列：清楚可點，投票／開槍／技能直接點人 */}
+      <div className="player-strip" aria-label="玩家列表">
+        {state.seats.filter((s) => s.playerId !== null).map((s) => {
+          const pid = s.playerId as string;
+          const isMe = pid === self.playerId;
+          const selectable = stripSelectable(pid, s.alive);
+          const speaking = state.currentSpeakerId === pid;
+          return (
+            <button
+              type="button"
+              key={s.index}
+              disabled={!selectable}
+              onClick={() => stripClick(pid)}
+              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}${selectable ? '，點選' : ''}`}
+              className={cls('player-chip', isMe && 'is-me', s.alive === false && 'is-dead',
+                speaking && 'is-speaking', selectable && 'is-selectable', skillTarget === pid && 'is-picked')}
+            >
+              <span className="player-chip-avatar"><PlayerAvatar size={34} /><span className="player-chip-seat">{s.index}</span></span>
+              <span className="player-chip-name">{s.nickname ?? '玩家'}{isMe ? '（我）' : ''}</span>
+              <span className="player-chip-flag">
+                {s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : state.lastWordsQueue.includes(pid) ? '被投票' : '存活'}
+              </span>
+            </button>
+          );
+        })}
+      </div>
 
-      {state.mode === 'small' && (
-        <div className="small-mode-bar">
-          <span className="public-flag public-flag-small">
-            輕量模式：沒有夜晚，討論一輪後投票一次即定勝負；角色數量與狼數不公開
-          </span>
-          {state.smallTopic && <span className="public-flag">討論題目：{state.smallTopic}</span>}
-        </div>
-      )}
-
-      {/* 本局公開資訊：具體角色配置（板子組成，不含誰拿到什麼）+ 中性公開標記 */}
-      {(state.publicRoleConfig.length > 0 || revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.hasLovers || state.soulSwapCount > 0) && (
-        <div className="public-flags">
-          {state.soulSwapCount > 0 && (
-            <span className="public-flag public-flag-soul">
-              <IconWarning size={16} /> 靈魂互換已發動 ×{state.soulSwapCount}：角色已改變，請重新確認自己的能力
-            </span>
-          )}
+      {(state.mode === 'small' || state.publicRoleConfig.length > 0 || revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.hasLovers || state.soulSwapCount > 0 || state.smallTopic) && (
+        <div className="flag-row">
+          {state.mode === 'small' && <span className="public-flag">輕量模式：沒有夜晚，討論一輪後投票一次定勝負</span>}
+          {state.smallTopic && <span className="public-flag">題目：{state.smallTopic}</span>}
+          {state.soulSwapCount > 0 && <span className="public-flag public-flag-soul"><IconWarning size={14} /> 靈魂互換 ×{state.soulSwapCount}，重新確認能力</span>}
           {state.publicRoleConfig.length > 0 && (
-            <span className="public-flag public-role-config">
-              本局角色：{state.publicRoleConfig.map((r) => `${r.name} ×${r.count}`).join('、')}
-            </span>
+            <span className="public-flag">本局角色：{state.publicRoleConfig.map((r) => `${r.name} ×${r.count}`).join('、')}</span>
           )}
-          {revealedIds.map((pid) => (
-            <span className="public-flag" key={`reveal-${pid}`}>{seatLabelOf(pid)} 已翻牌</span>
-          ))}
-          {state.silencedThisDay && (
-            <span className="public-flag">本輪跳過發言：{seatLabelOf(state.silencedThisDay)}</span>
-          )}
-          {state.crowCurseForVote && (
-            <span className="public-flag">本輪投票加票對象：{seatLabelOf(state.crowCurseForVote)}</span>
-          )}
-          {state.hasLovers && <span className="public-flag">本局有特殊連結（不公開對象）</span>}
+          {revealedIds.map((pid) => <span className="public-flag" key={`reveal-${pid}`}>{seatLabelOf(pid)} 已翻牌</span>)}
+          {state.silencedThisDay && <span className="public-flag">跳過發言：{seatLabelOf(state.silencedThisDay)}</span>}
+          {state.crowCurseForVote && <span className="public-flag">投票加票：{seatLabelOf(state.crowCurseForVote)}</span>}
+          {state.hasLovers && <span className="public-flag">本局有特殊連結</span>}
         </div>
       )}
 
-
-      <div className="game-grid">
-        {/* 左欄：玩家列表 + 自己的角色卡 */}
-        <aside className={'game-left pane'}>
-          <section className="panel player-list-panel">
-            <header className="panel-head"><h2>玩家</h2></header>
-            <ul className="player-list">
-              {state.seats.filter((s) => s.playerId !== null).map((s) => {
-                const isMe = s.playerId === self.playerId;
-                const wasVoted = s.playerId !== null && state.lastWordsQueue.includes(s.playerId);
-                return (
-                  <li className={cls('player-row', isMe && 'player-me', s.alive === false && 'player-dead')} key={s.index}>
-                    <span className="player-seat">{s.index}</span>
-                    <span className="player-avatar" aria-hidden="true"><PlayerAvatar size={26} /></span>
-                    <span className="player-name">{s.nickname ?? '空位'}{isMe && <span className="me-tag">我</span>}</span>
-                    <span className="player-flags">
-                      {s.isHost && <span className="flag-host">主持</span>}
-                      {s.alive === false && <span className="flag-dead">出局</span>}
-                      {s.alive === true && <span className="flag-alive">存活</span>}
-                      {wasVoted && <span className="flag-voted">被投票</span>}
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-
-          <section className="panel self-role-panel">
-            <header className="panel-head"><h2>我的身分</h2></header>
-            <div className="self-role-body">
-              <RoleAvatar roleId={self.role} size={64} />
-              <RoleCard role={self.role} compact />
-            </div>
-            {self.alive === false && <p className="dead-badge">你已出局</p>}
-          </section>
-        </aside>
-
-        {/* 右欄：行動面板 */}
-        <aside className={'game-right pane'}>
-          {/* 發言區（可連續多則） */}
-          {SPEECH_PHASES.includes(phase) && (
-            <section className={cls('panel', 'speech-panel', speechActive && 'speech-active')}>
-              <header className="panel-head"><h2>發言</h2></header>
-              {speechActive ? (
-                <>
-                  <p className="turn-big">輪到你發言</p>
-                  <p className="turn-sub">剩餘 <Countdown deadline={state.deadline} /></p>
-                  <p className="mini-desc">在下方輸入框打字送出，可連續多則；講完按「結束發言」。</p>
-                  <p className="mini-desc">同一輪可送出多則，按「結束發言」立即換下一位。</p>
-                </>
-              ) : (
-                <>
-                  <p className="turn-wait">
-                    輪到 {state.currentSpeakerNickname ?? nameOf(state.currentSpeakerId)} 發言
-                  </p>
-                  <p className="turn-sub">剩餘 <Countdown deadline={state.deadline} /></p>
-                  <p className="mini-desc">等他講完就輪到你，訊息都在右邊／下方即時更新。</p>
-                </>
-              )}
-            </section>
-          )}
-
-          {/* 夜晚面板（含 NIGHT_JAIL 獄卒） */}
-          {NIGHT_PHASES.includes(phase) && (
-            <NightPanel state={state} onNightAction={nightAction} onCupidLink={cupidLink} />
-          )}
-
-          {/* 白天主動技能 */}
-          {(privateInfo.canDuel || privateInfo.canSilence || privateInfo.canExplode) && (
-            <section className="panel skill-panel">
-              <header className="panel-head"><h2>角色技能</h2></header>
-              <p className="mini-desc">選擇一名存活玩家後發動技能（每局一次）。</p>
-              <div className="target-grid">
-                {livingOthers.map((s) => {
-                  const pid = s.playerId as string;
-                  return (
-                    <button
-                      type="button"
-                      key={pid}
-                      className={cls('btn', 'btn-target', skillTarget === pid && 'btn-target-active')}
-                      disabled={skillLocked}
-                      onClick={() => setSkillTarget(pid)}
-                    >
-                      {s.index} 號 {nameOf(pid)}
-                    </button>
-                  );
-                })}
+      {/* 訊息流佔滿主要畫面：發言＋公告同一條，公告只出現一次 */}
+      <div className="feed" ref={chatRef} aria-live="polite">
+        {chatMessages.length === 0 ? (
+          <p className="log-empty">尚無訊息，流程開始後會即時出現在這裡。</p>
+        ) : chatMessages.map((m, i) => {
+          if (m.channel === 'system_log') {
+            return (
+              <div className="feed-system" key={`${m.ts}-${i}`}>
+                <span>{m.text}</span><time>{formatClock(m.ts)}</time>
               </div>
-              {skillError && <p className="hint-bad">{skillError}</p>}
-              <div className="action-row">
-                {privateInfo.canDuel && (
-                  <button type="button" className="btn btn-primary" disabled={skillLocked || skillTarget === null}
-                    onClick={() => skillTarget && knightDuel(skillTarget)}>騎士決鬥</button>
-                )}
-                {privateInfo.canSilence && (
-                  <button type="button" className="btn btn-primary" disabled={skillLocked || skillTarget === null}
-                    onClick={() => skillTarget && elderSilence(skillTarget)}>長老禁言</button>
-                )}
-                {privateInfo.canExplode && (
-                  <>
-                    <button type="button" className="btn btn-danger" disabled={skillLocked || skillTarget === null}
-                      onClick={() => skillTarget && whiteWolfExplode(skillTarget)}>白狼王自爆（帶走目標）</button>
-                    <button type="button" className="btn btn-ghost" disabled={skillLocked}
-                      onClick={() => whiteWolfExplode(null)}>自爆（不帶人）</button>
-                  </>
-                )}
-              </div>
-              {skillLocked && !skillError && <p className="hint-ok">技能已送出，等待判定。</p>}
-            </section>
-          )}
-
-          {/* 幽靈私聊（私密會話，只有伺服端裁剪給兩人時才顯示） */}
-          {(privateInfo.ghostAvailable || privateInfo.ghostChatForMe) && (
-            <section className="panel ghost-panel">
-              <header className="panel-head"><h2>私密對話</h2></header>
-              {privateInfo.ghostChatForMe ? (
-                <>
-                  <div className="chat-box">
-                    {ghostMessages.length === 0 ? (
-                      <p className="muted">尚無對話訊息。</p>
-                    ) : (
-                      ghostMessages.map((m, i) => (
-                        <p className="chat-row" key={`${m.ts}-${i}`}>
-                          <span className="log-time">{formatClock(m.ts)}</span>
-                          <strong>{m.nickname ?? '玩家'}</strong>：{m.text}
-                        </p>
-                      ))
-                    )}
-                  </div>
-                  <form className="chat-form" onSubmit={sendGhostReply}>
-                    <input
-                      className="text-input"
-                      type="text"
-                      value={ghostText}
-                      maxLength={MAX_MESSAGE}
-                      placeholder="輸入私聊訊息"
-                      onChange={(e) => setGhostText(e.target.value)}
-                    />
-                    <button type="submit" className="btn btn-small" disabled={ghostText.trim().length === 0}>送出</button>
-                  </form>
-                </>
-              ) : (
-                <>
-                  <p className="mini-desc">本局一次機會：喚醒一名已出局玩家進行兩人私聊。</p>
-                  <div className="action-row">
-                    <select
-                      className="text-input ghost-select"
-                      value={ghostPick}
-                      onChange={(e) => setGhostPick(e.target.value)}
-                    >
-                      <option value="">選擇已出局玩家</option>
-                      {deadSeats.map((s) => (
-                        <option key={s.playerId as string} value={s.playerId as string}>
-                          {s.index} 號 {s.nickname ?? '玩家'}
-                        </option>
-                      ))}
-                    </select>
-                    <button type="button" className="btn btn-small" disabled={!ghostPick} onClick={startGhostTalk}>喚醒</button>
-                  </div>
-                  {ghostError && <p className="hint-bad">{ghostError}</p>}
-                </>
-              )}
-            </section>
-          )}
-
-          {/* 投票 */}
-          {self.isHost && SPEECH_PHASES.includes(phase) && (
-            <section className="panel force-panel">
-              <header className="panel-head"><h2>主持人工具</h2></header>
-              <p className="mini-desc">發言者逾時或斷線時，可強制換下一位（不影響投票結果）。</p>
-              <button type="button" className="btn btn-small" onClick={forceAdvance}>強制換人</button>
-            </section>
-          )}
-
-          {VOTE_PHASES.includes(phase) && (
-            <section className="panel vote-panel">
-              <header className="panel-head">
-                <h2>{phase === 'EXILE_PK' ? '平票 PK 投票' : '投票放逐'}</h2>
-                <span className="panel-sub">已投票 {state.votedCount} 人</span>
-              </header>
-              <p className="mini-desc">
-                {phase === 'EXILE_PK' ? '僅能投給 PK 候選人，或棄票。' : '選擇要放逐的玩家，或棄票。'}
-              </p>
-              {isDead || self.seatIndex === null ? (
-                <p className="waiting-hint">{isDead ? '你已出局，無法投票。' : '你沒有座位，無法投票。'}</p>
-              ) : (
-              <>
-              <div className="vote-grid">
-                {voteTargets.map((pid) => {
-                  const seat = state.seats.find((s) => s.playerId === pid);
-                  return (
-                    <button type="button" className="btn btn-target" key={pid}
-                      disabled={votedToken === state.phaseToken} onClick={() => vote(pid)}>
-                      {seat?.index ?? '?'} 號 {nameOf(pid)}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="action-row">
-                <button type="button" className="btn btn-ghost" disabled={votedToken === state.phaseToken}
-                  onClick={() => vote(null)}>棄票</button>
-              </div>
-              {votedToken === state.phaseToken && <p className="hint-ok">已送出投票，等待開票。</p>}
-              </>
-              )}
-            </section>
-          )}
-
-          {/* 開槍（獵人／狼王共用，標題中性化） */}
-          {phase === 'HUNTER_SHOOT' && (
-            <section className="panel hunter-panel">
-              <header className="panel-head"><h2>開槍</h2></header>
-              {iAmHunterShooter ? (
-                <>
-                  <p className="mini-desc">你可以帶走一名玩家，或選擇不帶人。</p>
-                  <div className="vote-grid">
-                    {livingSeats
-                      .filter((s) => s.playerId !== self.playerId && s.alive !== false)
-                      .map((s) => (
-                        <button type="button" className="btn btn-target" key={s.index}
-                          disabled={shotToken === state.phaseToken} onClick={() => hunterShoot(s.playerId)}>
-                          {s.index} 號 {nameOf(s.playerId)}
-                        </button>
-                      ))}
-                  </div>
-                  <button type="button" className="btn btn-ghost" disabled={shotToken === state.phaseToken}
-                    onClick={() => hunterShoot(null)}>不帶人</button>
-                  {shotToken === state.phaseToken && <p className="hint-ok">已送出，等待判定。</p>}
-                </>
-              ) : (
-                <p className="waiting-hint">等待玩家開槍。</p>
-              )}
-            </section>
-          )}
-
-          {/* 非行動階段提示 */}
-          {!SPEECH_PHASES.includes(phase) &&
-            !NIGHT_PHASES.includes(phase) &&
-            !VOTE_PHASES.includes(phase) &&
-            phase !== 'HUNTER_SHOOT' &&
-            phase !== 'GAME_OVER' &&
-            !skillAvailable && (
-              <section className="panel idle-panel">
-                <p className="waiting-hint">等待上帝推進流程…</p>
-                <p className="turn-sub">剩餘 <Countdown deadline={state.deadline} /></p>
-              </section>
-            )}
-
-          {/* GAME_OVER */}
-          {isGameOver && (
-            <section className="panel over-panel">
-              <header className="panel-head"><h2>遊戲結束</h2></header>
-              <p className={cls('winner-line', state.winner === 'wolf' ? 'winner-wolf' : state.winner === 'draw' ? 'winner-draw' : 'winner-good')}>
-                {winnerLabel(state.winner)}
-              </p>
-              <h3 className="mini-title">全員身分</h3>
-              {state.revealedRoles ? (
-                <ul className="reveal-list">
-                  {state.seats
-                    .filter((s) => s.playerId !== null)
-                    .map((s) => {
-                      const pid = s.playerId as string;
-                      const roleId = state.revealedRoles?.[pid] ?? null;
-                      return (
-                        <li key={pid} className={cls('reveal-row', pid === self.playerId && 'reveal-me')}>
-                          <span className="reveal-seat">{s.index}</span>
-                          <span className="reveal-name">{s.nickname ?? nameOf(pid)}</span>
-                          <span className="reveal-role">{roleId ? ROLE_BY_ID[roleId].name : '未知'}</span>
-                          {pid === self.playerId && <span className="me-tag">我</span>}
-                        </li>
-                      );
-                    })}
-                </ul>
-              ) : (
-                <p className="muted">尚未公開身分。</p>
-              )}
-              <div className="action-row over-actions">
-                <button type="button" className="btn btn-primary" onClick={backToLobby}>再來一局（回大廳）</button>
-                <button type="button" className="btn btn-ghost" onClick={() => { backToLobby(); onBackToHub(); }}>回遊戲室</button>
-              </div>
-            </section>
-          )}
-        </aside>
-
-        {/* V11 訊息流：發言＋上帝公告同一條，永遠可見；輸入框固定在流底部 */}
-        <div className="game-messages pane">
-          <header className="pane-head feed-head">
-            <h2>訊息</h2>
-            <span className="pane-sub">發言與公告都在這裡</span>
-          </header>
-          <div className="chat-scroll feed-scroll" ref={chatRef}>
-            {chatMessages.length === 0 ? (
-              <p className="log-empty">尚無訊息，流程開始後會即時出現在這裡。</p>
-            ) : (
-              chatMessages.map((m, i) => (
-                <div
-                  className={cls('chat-line', m.channel === 'system_log' && 'chat-god', m.senderId === self.playerId && 'chat-mine')}
-                  key={`${m.ts}-${m.channel}-${m.senderId ?? 'sys'}-${i}`}
-                >
-                  <span className="chat-time">{formatClock(m.ts)}</span>
-                  <span className="chat-tag">[{CHANNEL_LABELS[m.channel]}]</span>
-                  <span className="chat-nick">{m.channel === 'system_log' ? '上帝' : m.nickname ?? '玩家'}</span>
+            );
+          }
+          const mine = m.senderId === self.playerId;
+          return (
+            <div className={cls('feed-row', mine && 'feed-mine')} key={`${m.ts}-${m.channel}-${m.senderId ?? 'x'}-${i}`}>
+              {!mine && <span className="feed-avatar"><PlayerAvatar size={32} /></span>}
+              <div className="feed-bubble-wrap">
+                {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}{m.channel === 'dead_chat' ? '・出局頻道' : ''}</span>}
+                <div className={cls('feed-bubble', mine && 'chat-mine')}>
                   <span className="chat-text">{m.text}</span>
+                  <time className="feed-time">{formatClock(m.ts)}</time>
                 </div>
-              ))
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* 底部浮動操作區：當前行動＋輸入框在最底 */}
+      <div className="action-dock">
+        {showRole && (
+          <div className="dock-role">
+            <RoleAvatar roleId={self.role} size={56} />
+            <RoleCard role={self.role} compact />
+            {isDead && <p className="dead-badge">你已出局</p>}
+          </div>
+        )}
+
+        <p className={cls('dock-prompt', speechActive && 'dock-prompt-hot')}>
+          {dockPrompt}
+          {(SPEECH_PHASES.includes(phase) || VOTE_PHASES.includes(phase)) && !isGameOver && (
+            <span className="dock-count">剩餘 <Countdown deadline={state.deadline} /></span>
+          )}
+          {VOTE_PHASES.includes(phase) && <span className="dock-count">已投票 {state.votedCount} 人</span>}
+        </p>
+
+        {NIGHT_PHASES.includes(phase) && (
+          <NightPanel state={state} onNightAction={nightAction} onCupidLink={cupidLink} />
+        )}
+
+        {(privateInfo.canDuel || privateInfo.canSilence || privateInfo.canExplode) && (
+          <div className="dock-actions">
+            <span className="dock-hint">{skillTarget ? `已選 ${seatLabelOf(skillTarget)}` : '先點上方玩家選目標'}</span>
+            {privateInfo.canDuel && (
+              <button type="button" className="btn btn-primary" disabled={skillLocked || skillTarget === null}
+                onClick={() => skillTarget && knightDuel(skillTarget)}>騎士決鬥</button>
+            )}
+            {privateInfo.canSilence && (
+              <button type="button" className="btn btn-primary" disabled={skillLocked || skillTarget === null}
+                onClick={() => skillTarget && elderSilence(skillTarget)}>長老禁言</button>
+            )}
+            {privateInfo.canExplode && (
+              <>
+                <button type="button" className="btn btn-danger" disabled={skillLocked || skillTarget === null}
+                  onClick={() => skillTarget && whiteWolfExplode(skillTarget)}>自爆帶走目標</button>
+                <button type="button" className="btn btn-ghost" disabled={skillLocked}
+                  onClick={() => whiteWolfExplode(null)}>自爆不帶人</button>
+              </>
+            )}
+            {skillError && <p className="hint-bad">{skillError}</p>}
+            {skillLocked && !skillError && <p className="hint-ok">技能已送出，等待判定。</p>}
+          </div>
+        )}
+
+        {(privateInfo.ghostAvailable || privateInfo.ghostChatForMe) && (
+          <div className="dock-ghost">
+            {privateInfo.ghostChatForMe ? (
+              <>
+                <div className="ghost-feed">
+                  {ghostMessages.length === 0
+                    ? <p className="muted">私密對話尚無訊息。</p>
+                    : ghostMessages.map((m, i) => (
+                      <p className="chat-row" key={`${m.ts}-${i}`}><strong>{m.nickname ?? '玩家'}</strong>：{m.text}</p>
+                    ))}
+                </div>
+                <form className="chat-form" onSubmit={sendGhostReply}>
+                  <input className="text-input" type="text" value={ghostText} maxLength={MAX_MESSAGE}
+                    placeholder="輸入私聊訊息" onChange={(e) => setGhostText(e.target.value)} />
+                  <button type="submit" className="btn btn-small" disabled={ghostText.trim().length === 0}>送出</button>
+                </form>
+              </>
+            ) : (
+              <div className="action-row">
+                <select className="text-input ghost-select" value={ghostPick} onChange={(e) => setGhostPick(e.target.value)} aria-label="選擇已出局玩家私聊">
+                  <option value="">喚醒一名出局玩家私聊…</option>
+                  {deadSeats.map((s) => (
+                    <option key={s.playerId as string} value={s.playerId as string}>{s.index} 號 {s.nickname ?? '玩家'}</option>
+                  ))}
+                </select>
+                <button type="button" className="btn btn-small" disabled={!ghostPick} onClick={startGhostTalk}>喚醒</button>
+                {ghostError && <p className="hint-bad">{ghostError}</p>}
+              </div>
             )}
           </div>
-          {speechActive ? (
-            <form className="chat-form composer" onSubmit={speak}>
-              <input
-                className="text-input"
-                type="text"
-                value={speechText}
-                maxLength={MAX_MESSAGE}
-                placeholder="輪到你發言，輸入後送出…"
-                onChange={(e) => setSpeechText(e.target.value)}
-                autoFocus
-              />
-              <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
-              <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>結束發言</button>
-            </form>
-          ) : isDead ? (
-            <form className="chat-form composer" onSubmit={sendDeadChat}>
-              <input
-                className="text-input"
-                type="text"
-                value={deadText}
-                maxLength={MAX_MESSAGE}
-                placeholder="對其他出局玩家發言…"
-                onChange={(e) => setDeadText(e.target.value)}
-              />
-              <button type="submit" className="btn btn-primary" disabled={deadText.trim().length === 0}>送出</button>
-            </form>
-          ) : (
-            <div className="chat-form composer composer-idle">
-              <input
-                className="text-input"
-                type="text"
-                placeholder={SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發言中…` : '目前是行動階段，看上方／左側操作'}
-                disabled
-                readOnly
-              />
-              <button type="button" className="btn" disabled>送出</button>
+        )}
+
+        {canVoteNow && (
+          <div className="dock-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => vote(null)}>棄票</button>
+          </div>
+        )}
+        {canShootNow && (
+          <div className="dock-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => hunterShoot(null)}>不帶人</button>
+          </div>
+        )}
+        {phase === 'HUNTER_SHOOT' && !iAmHunterShooter && <p className="dock-hint">等待玩家開槍。</p>}
+        {shotToken === state.phaseToken && phase === 'HUNTER_SHOOT' && <p className="hint-ok">已送出，等待判定。</p>}
+
+        {self.isHost && SPEECH_PHASES.includes(phase) && (
+          <div className="dock-actions">
+            <button type="button" className="btn btn-small btn-ghost" onClick={forceAdvance}>主持人：強制換人</button>
+          </div>
+        )}
+
+        {isGameOver && (
+          <div className="dock-over">
+            {state.revealedRoles ? (
+              <ul className="reveal-list">
+                {state.seats.filter((s) => s.playerId !== null).map((s) => {
+                  const pid = s.playerId as string;
+                  const roleId = state.revealedRoles?.[pid] ?? null;
+                  return (
+                    <li key={pid} className={cls('reveal-row', pid === self.playerId && 'reveal-me')}>
+                      <span className="reveal-seat">{s.index}</span>
+                      <span className="reveal-name">{s.nickname ?? nameOf(pid)}</span>
+                      <span className="reveal-role">{roleId ? ROLE_BY_ID[roleId].name : '未知'}</span>
+                      {pid === self.playerId && <span className="me-tag">我</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p className="muted">尚未公開身分。</p>}
+            <div className="action-row over-actions">
+              <button type="button" className="btn btn-primary" onClick={backToLobby}>再來一局（回大廳）</button>
+              <button type="button" className="btn btn-ghost" onClick={() => { backToLobby(); onBackToHub(); }}>回遊戲室</button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {speechActive ? (
+          <form className="chat-form composer" onSubmit={speak}>
+            <input className="text-input" type="text" value={speechText} maxLength={MAX_MESSAGE}
+              placeholder="輸入發言，可連續多則…" onChange={(e) => setSpeechText(e.target.value)} autoFocus />
+            <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
+            <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>結束發言</button>
+          </form>
+        ) : isDead && !isGameOver ? (
+          <form className="chat-form composer" onSubmit={sendDeadChat}>
+            <input className="text-input" type="text" value={deadText} maxLength={MAX_MESSAGE}
+              placeholder="對其他出局玩家發言…" onChange={(e) => setDeadText(e.target.value)} />
+            <button type="submit" className="btn btn-primary" disabled={deadText.trim().length === 0}>送出</button>
+          </form>
+        ) : !isGameOver ? (
+          <div className="chat-form composer composer-idle">
+            <input className="text-input" type="text" disabled readOnly
+              placeholder={SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發言中…` : '行動階段，用上方玩家列或操作區'} />
+            <button type="button" className="btn" disabled>送出</button>
+          </div>
+        ) : null}
       </div>
     </div>
   );
