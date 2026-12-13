@@ -2,9 +2,9 @@
   <defs><clipPath id="d"><circle cx="64" cy="64" r="61"/></clipPath></defs>
   <circle cx="64" cy="64" r="61" fill="#171410"/>
   <g clip-path="url(#d)">
-  <circle cx="94" cy="26" r="13" fill="#d43a2a"/>
-  <circle cx="102" cy="20" r="11" fill="#171410"/>
-  <path d="M20 30 L22 35 L27 35 L23 38 L24 43 L20 40 L16 43 L17 38 L13 35 L18 35 Z" fill="#f5f1e8" opacity="0.8"/>
+  <circle cx="64" cy="14" r="9" fill="#d43a2a"/>
+  <circle cx="70" cy="10" r="7.5" fill="#171410"/>
+  <path d="M14 58 L16 63 L21 63 L17 66 L18 71 L14 68 L10 71 L11 66 L7 63 L12 63 Z" fill="#f5f1e8" opacity="0.8"/>
   <path d="M36 46 L16 14 L54 30 Z" fill="#f5f1e8"/>
   <path d="M92 46 L112 14 L74 30 Z" fill="#f5f1e8"/>
   <path d="M36 38 L26 21 L45 31 Z" fill="#171410" opacity="0.55"/>

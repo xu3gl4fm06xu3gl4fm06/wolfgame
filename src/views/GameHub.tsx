@@ -92,7 +92,7 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, muteButton }:
           <span className="game-card-body">
             <span className="game-card-tag">{inGame ? '對局進行中' : seated > 0 ? `${seated} 人在大廳等你` : '現在可開局'}</span>
             <span className="game-card-name">狼人殺</span>
-            <span className="game-card-desc">找狼、跳預言家、投票放逐。真人＋AI 陪玩，5～10 人派對局。</span>
+            <span className="game-card-desc"><span>找狼、跳預言家、投票放逐。</span><span>真人＋AI 陪玩，5～10 人派對局。</span></span>
             <span className="game-card-cta">{inGame ? '回到對局 →' : '進入大廳 →'}</span>
           </span>
         </button>

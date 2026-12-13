@@ -1,5 +1,5 @@
 // V13 網站標誌：原創幾何狼頭重做——耳朵外張、額前鬃毛、臉頰鬃毛層次、
-// 長吻部、怒眉紅眼、齜牙嘴與一顆明顯大獠牙，右上殘月。純 SVG 實色，
+// 長吻部、怒眉紅眼、齜牙嘴與一顆明顯大獠牙，頭頂殘月（不壓耳朵）。純 SVG 實色，
 // 顏色走主題變數；不用圖片檔或 AI 生成圖。
 interface Props {
   size?: number;
@@ -24,10 +24,10 @@ export default function Logo({ size = 88, className }: Props) {
       <circle cx="64" cy="64" r="61" fill="var(--logo-disc)" />
       <g clipPath="url(#wolf-logo-disc)">
         {/* 殘月 */}
-        <circle cx="94" cy="26" r="13" fill="var(--logo-accent)" />
-        <circle cx="102" cy="20" r="11" fill="var(--logo-disc)" />
+        <circle cx="64" cy="14" r="9" fill="var(--logo-accent)" />
+        <circle cx="70" cy="10" r="7.5" fill="var(--logo-disc)" />
         {/* 星點 */}
-        <path d="M20 30 L22 35 L27 35 L23 38 L24 43 L20 40 L16 43 L17 38 L13 35 L18 35 Z" fill="var(--logo-fur)" opacity="0.8" />
+        <path d="M14 58 L16 63 L21 63 L17 66 L18 71 L14 68 L10 71 L11 66 L7 63 L12 63 Z" fill="var(--logo-fur)" opacity="0.8" />
         {/* 耳朵（外張，狼不是貓） */}
         <path d="M36 46 L16 14 L54 30 Z" fill="var(--logo-fur)" />
         <path d="M92 46 L112 14 L74 30 Z" fill="var(--logo-fur)" />

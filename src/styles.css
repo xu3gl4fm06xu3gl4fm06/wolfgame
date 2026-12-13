@@ -2609,3 +2609,23 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .game-card-body { padding: 16px 18px 18px; }
   .game-card-body-soon { padding: 14px 18px 16px; }
 }
+
+/* V13.1 細節自檢修正（放大截圖逐項檢查後）：
+   1. 手機玩家列 6 張卡剛好滿版，不再第 5 張被切一半（7 人以上才橫滑）
+   2. 聊天氣泡時間改浮動靠右，文字不再被時間擠出孤字換行
+   3. 遊戲卡說明固定兩行，「5～10」不再被拆開
+   4. 踢出鈕縮小不壓頭像；即將推出場景降低，不空一大塊 */
+.game-card-desc > span { display: block; }
+.feed-bubble { display: block; }
+.feed-bubble::after { content: ""; display: block; clear: both; }
+.feed-time { float: right; margin: 7px 0 0 10px; }
+.chip-kick { width: 20px; height: 20px; top: 5px; right: 5px; }
+@media (max-width: 560px) {
+  .player-chip {
+    flex: 0 0 calc((100% - 40px) / 6);
+    width: auto; max-width: 76px; padding: 8px 2px 7px;
+  }
+  .player-chip-avatar { width: 42px; height: 42px; }
+  .player-chip-seat { right: -3px; }
+  .game-scene-soon .game-scene-svg { height: 104px; }
+}
