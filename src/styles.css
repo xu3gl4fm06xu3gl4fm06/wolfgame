@@ -561,7 +561,6 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .md-table tr:nth-child(even) td { background: rgba(255, 255, 255, 0.015); }
 
 /* 已登入後最下方的版權聲明（灰色小字） */
-.app-copyright { padding: 10px 12px 16px; text-align: center; }
 .copyright-link {
   background: none;
   border: none;
@@ -742,7 +741,6 @@ textarea.text-input { resize: vertical; min-height: 84px; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; }
 
 /* 版權 */
-.app-copyright { flex: none; padding: 2px 8px calc(6px + env(safe-area-inset-bottom)); text-align: center; }
 .copyright-link { background: none; border: none; color: #6f756d; font-size: .76rem; padding: 4px 8px; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
 .copyright-link:hover { color: var(--muted); }
 
@@ -1285,7 +1283,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .md-table th { background: var(--night); color: var(--paper); }
 .md-table td { background: var(--paper-3); }
 .md-table tr:nth-child(even) td { background: var(--paper-2); }
-.app-copyright { background: transparent; }
 .copyright-link { color: var(--mist); }
 .copyright-link:hover { color: var(--paper); }
 .loading-view { color: var(--paper); font-weight: 800; }
@@ -1736,7 +1733,6 @@ textarea.text-input { min-height: 96px; padding: 12px 14px; }
   border-radius: 10px;
   line-height: 1.35;
 }
-.app-copyright { padding: var(--space-2) var(--space-3) calc(var(--space-2) + env(safe-area-inset-bottom)); }
 .copyright-link { padding: 4px 8px; }
 
 /* ---- 登入頁：欄位組 14px、輸入框到主按鈕 16px、按鈕間 12px ---- */

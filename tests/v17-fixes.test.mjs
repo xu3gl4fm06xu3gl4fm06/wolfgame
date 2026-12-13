@@ -123,12 +123,12 @@ test('V17-1 版權聲明只在遊戲選擇頁面最下面，遊戲裡不放，�
   const game = readFileSync(path.join(ROOT, 'src/views/Game.tsx'), 'utf8');
   const lobby = readFileSync(path.join(ROOT, 'src/views/Lobby.tsx'), 'utf8');
   const cr = readFileSync(path.join(ROOT, 'src/content/copyright.md'), 'utf8');
-  assert.ok(app.includes("joined && view === 'hub'"), '版權入口只在遊戲室');
+  assert.equal(app.includes('app-copyright'), false, '不得有第二個版權入口');
   assert.equal(app.includes("view !== 'hub'"), false, '遊戲內不再放版權');
-  assert.ok(hub.includes('版權申明'), '遊戲室底部有版權入口');
+  assert.ok(hub.includes('>版權聲明<'), '遊戲室底部有唯一版權入口');
   assert.equal(game.includes('版權'), false);
   assert.equal(lobby.includes('版權'), false);
-  for (const k of ['主畫面（暴牙遊戲室', '狼人殺 BGM', '即將推出', '版權歸屬總覽']) {
+  for (const k of ['## 暴牙遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明']) {
     assert.ok(cr.includes(k), `版權聲明應分清楚 ${k}`);
   }
 });

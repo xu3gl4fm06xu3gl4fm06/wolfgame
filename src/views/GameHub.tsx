@@ -115,7 +115,7 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyrig
         ))}
         <p className="hub-foot">更多遊戲製作中，先把狼人殺玩爆。</p>
         {onShowCopyright && (
-          <button type="button" className="copyright-link hub-copyright" onClick={onShowCopyright}>版權申明</button>
+          <button type="button" className="copyright-link hub-copyright" onClick={onShowCopyright}>版權聲明</button>
         )}
       </div>
     </div>

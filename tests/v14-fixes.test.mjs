@@ -20,9 +20,9 @@ test('V14-2 層級：登入/遊戲室無狼人殺說明書與版權，狼人殺�
   assert.equal(entry.includes('copyright'), false, '登入頁無版權聲明');
   const hub = read('src/views/GameHub.tsx');
   assert.equal(hub.includes('manual'), false, '遊戲室無狼人殺說明書');
-  assert.ok(hub.includes('版權申明'), 'V17 版權只在遊戲室底部');
+  assert.ok(hub.includes('>版權聲明<'), '版權只有一個入口，在遊戲室底部');
   const app = read('src/App.tsx');
-  assert.ok(app.includes("joined && view === 'hub'"), 'V17 版權只在遊戲選擇頁面');
+  assert.equal(app.includes('app-copyright'), false, 'App 頁尾不得有第二個版權入口');
   assert.ok(read('src/views/Lobby.tsx').includes('遊玩說明'), '說明書在狼人殺大廳');
 });
 

@@ -44,9 +44,9 @@ test('V4U-2 說明書與版權聲明檔案存在，且內容完整（不是空�
   assert.ok(manual.length > 8000, '說明書內容不應被截斷');
 
   const copyright = read('src/content/copyright.md');
-  assert.ok(copyright.includes('# 暴牙遊戲室｜著作權與免責聲明'), '版權聲明標題');
-  for (const n of ['第一條', '第二條', '第三條', '第四條', '第五條', '第六條', '第七條', '第八條', '第九條', '第十條']) {
-    assert.ok(copyright.includes(n), `版權聲明應有${n}`);
+  assert.ok(copyright.includes('# 版權聲明'), '版權聲明只有一份');
+  for (const n of ['## 暴牙遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明']) {
+    assert.ok(copyright.includes(n), `版權聲明應分段 ${n}`);
   }
   assert.ok(copyright.includes('生效日期：2026-12-02'), '版權聲明應有生效日期');
 });
@@ -64,16 +64,18 @@ test('V4U-3 V14：說明書屬狼人殺層，登入頁不顯示、大廳可開',
   assert.ok(overlay.includes('Escape'), '應可按 ESC 關閉');
 });
 
-test('V4U-4 登入後最下方有灰色小字「版權申明」，點開顯示聲明', () => {
+test('V4U-4 遊戲選擇頁最下方只有一個灰色小字「版權聲明」入口，點開顯示聲明', () => {
   const app = read('src/App.tsx');
-  assert.ok(app.includes('版權申明'), 'App 應有版權申明入口');
+  const hub = read('src/views/GameHub.tsx');
   assert.ok(app.includes('copyright.md?raw'), '版權內容應由 Markdown 檔載入');
-  assert.ok(app.includes('app-copyright'), '應有專用樣式類別');
+  assert.equal(app.includes('app-copyright'), false, 'App 頁尾不得再有第二個版權入口');
+  assert.equal((app + hub).split('>版權聲明<').length - 1, 1, '版權聲明入口只能有一個');
+  assert.ok(hub.includes('copyright-link hub-copyright'), '入口在遊戲選擇頁最下面');
   const css = read('src/styles.css');
-  assert.ok(/\.copyright-link\s*\{[^}]*font-size:\s*0\.78rem/.test(css), '版權申明應為灰色小字');
-  assert.ok(/\.copyright-link\s*\{[^}]*color:\s*#6f756d/.test(css), '版權申明應為灰色');
-  // 必須在登入後才出現：footer 以 joined 為條件
-  assert.ok(app.includes("joined && view === 'hub'"), 'V17 版權入口只在遊戲選擇頁面最下面');
+  assert.ok(/\.copyright-link\s*\{[^}]*font-size:\s*0\.78rem/.test(css), '版權聲明應為灰色小字');
+  assert.ok(/\.copyright-link\s*\{[^}]*color:\s*#6f756d/.test(css), '版權聲明應為灰色');
+  // 必須在登入後才出現：GameHub 只在登入後 hub 視圖渲染
+  assert.ok(app.includes("view === 'hub' ? ("), '版權入口只隨遊戲選擇頁面出現');
 });
 
 test('V4U-5 Markdown 渲染器：支援標題／表格／清單／粗體，且不使用 innerHTML', () => {
@@ -146,7 +148,7 @@ test('V4U-9 建置產物包含新入口（若已 build）', () => {
   if (!existsSync(dir)) return; // 未 build 時略過（npm test 前通常已 build）
   const js = readdirSync(dir).filter((f) => f.endsWith('.js')).map((f) => readFileSync(path.join(dir, f), 'utf8')).join('\n');
   assert.ok(js.includes('遊玩說明'), '前端 bundle 應含遊玩說明按鈕');
-  assert.ok(js.includes('版權申明'), '前端 bundle 應含版權申明入口');
+  assert.ok(js.includes('版權聲明'), '前端 bundle 應含版權聲明入口');
   assert.ok(js.includes('派對模式') && js.includes('輕量模式'), '前端 bundle 應使用新模式名稱');
 });
 
