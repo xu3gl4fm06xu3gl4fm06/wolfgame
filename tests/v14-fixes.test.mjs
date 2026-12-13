@@ -1,23 +1,17 @@
-// V14：多色配色、網站/遊戲層級分離、免費授權 BGM 與版權聲明重寫。
+// V14.1：配色回到 V13.1，只保留網站/遊戲層級分離、免費授權 BGM 與版權聲明重寫。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
-test('V14-1 每主題都有輔色/強調色/六色 pop 色票，色票卡五色', () => {
+test('V14.1 配色回到 V13.1：無 pop 色票/漸層輪色，色票卡三色', () => {
   const css = read('src/styles.css');
-  for (const t of ['ink-moon', 'black-red', 'violet-fog', 'forest-hunt', 'silver-moon', 'stamp', 'lavender', 'milk-tea']) {
-    const block = css.slice(css.indexOf(`data-theme='${t}'`), css.indexOf(`data-theme='${t}'`) + 2400);
-    for (const tok of ['--accent-2nd', '--accent-3rd', '--pop-1', '--pop-2', '--pop-3', '--pop-4', '--pop-5', '--pop-6']) {
-      assert.ok(block.includes(tok), `${t} 應有 ${tok}`);
-    }
+  for (const tok of ['--accent-2nd', '--accent-3rd', '--pop-1', '--pop-6', 'V14 多色配色']) {
+    assert.equal(css.includes(tok), false, `不應有 ${tok}`);
   }
-  assert.ok(css.includes('V14 多色配色'), 'V14 配色層');
-  assert.ok(css.includes('.player-chip:nth-child(6n+2) .player-chip-seat'), '玩家座號輪色');
-  assert.ok(css.includes('.feed-row:nth-child(6n+1) .feed-nick'), '聊天暱稱輪色');
-  const theme = read('src/theme.ts');
-  assert.ok(theme.includes('[string, string, string, string, string]'), '色票卡五色塊');
+  assert.equal(read('src/views/GameHub.tsx').includes('--pop-'), false, '遊戲卡場景回 V13.1 配色');
+  assert.ok(read('src/theme.ts').includes('swatches: [string, string, string];'), '色票卡三色塊');
 });
 
 test('V14-2 層級：登入/遊戲室無狼人殺說明書與版權，狼人殺內才有', () => {
