@@ -97,12 +97,12 @@ void (async () => {
 // localStorage 都無法繞過；no-store + no-cache + must-revalidate 三道保險。
 const BAN_PAGE = `<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>暴牙狼人殺・已被封鎖</title>
+<title>狼人殺・已被封鎖</title>
 <style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;
 background:#0b0d0c;color:#d8d9cf;font:clamp(18px,2vw,24px) system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif}
 div{max-width:32rem;padding:2rem;border:1px solid #2b332d;border-radius:14px;background:#171c19;text-align:center;line-height:1.8}
 h1{font-size:1.4rem;color:#b07a72;margin:0 0 .8rem}p{color:#8a9087;margin:.4rem 0;font-size:.9rem}</style></head>
-<body><div><h1>已被封鎖</h1><p>你的 IP 已因密碼錯誤次數過多被永久封鎖，無法進入暴牙狼人殺。</p>
+<body><div><h1>已被封鎖</h1><p>你的 IP 已因密碼錯誤次數過多被永久封鎖，無法進入狼人殺。</p>
 <p>此判定由伺服器即時執行，重新整理或清除快取都不會改變。</p></div></body></html>`;
 
 function sendBanPage(res: import('express').Response): void {

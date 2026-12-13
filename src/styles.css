@@ -2562,3 +2562,50 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .player-chip-name { font-size: .8rem; }
   .player-chip-flag { font-size: .66rem; }
 }
+
+/* =========================================================
+   V13 視覺修正：立繪頭像、狼人殺改名、新 LOGO、遊戲卡場景
+   ========================================================= */
+/* 頭像立繪本身是圓盤，不再套灰底圈 */
+.player-chip-avatar { width: 46px; height: 46px; background: transparent; }
+.player-chip-avatar .player-avatar-icon { display: block; border-radius: 50%; }
+.feed-avatar { width: 40px; height: 40px; background: transparent; margin-top: 12px; }
+.feed-avatar .player-avatar-icon { display: block; border-radius: 50%; }
+
+/* 遊戲卡：場景主視覺在上、文字在下，大卡有海報感 */
+.game-card {
+  flex-direction: column; align-items: stretch; gap: 0; padding: 0;
+  overflow: hidden; border-radius: 26px;
+}
+.game-scene { position: relative; display: block; flex: none; }
+.game-scene-svg { display: block; width: 100%; height: 210px; }
+.game-scene-logo {
+  position: absolute; right: 18px; bottom: -34px;
+  filter: drop-shadow(0 8px 0 rgba(0,0,0,.25));
+}
+.game-scene-logo .wolf-logo { width: 150px; height: 150px; display: block; }
+.game-card-body { padding: 20px 22px 22px; gap: 7px; }
+.game-card-wolf { background: var(--panel); color: var(--ink); min-height: 0; }
+.game-card-wolf .game-card-name { font-size: clamp(2.2rem, 7vw, 3.2rem); letter-spacing: .06em; }
+.game-card-desc { max-width: 30em; }
+.game-card-cta { margin-top: 10px; padding: 13px 26px; border-radius: 16px; font-size: 1.08rem; }
+.game-card-tag { align-self: flex-start; }
+
+/* 即將推出：場景＋大字，不空洞 */
+.game-card-coming { min-height: 0; opacity: 1; background: var(--panel); }
+.game-scene-soon .game-scene-svg { height: 150px; }
+.game-card-body-soon { padding: 16px 22px 20px; gap: 2px; }
+.game-card-soon-kicker {
+  font-size: .72rem; font-weight: 900; letter-spacing: .34em; color: currentColor; opacity: .85;
+}
+.game-card-coming .game-card-name { font-size: clamp(1.8rem, 6vw, 2.6rem); letter-spacing: .14em; }
+
+@media (max-width: 560px) {
+  .game-card { border-radius: 22px; padding: 0; gap: 0; }
+  .game-scene-svg { height: 190px; }
+  .game-scene-soon .game-scene-svg { height: 132px; }
+  .game-scene-logo { right: 10px; bottom: -26px; }
+  .game-scene-logo .wolf-logo { width: 122px; height: 122px; }
+  .game-card-body { padding: 16px 18px 18px; }
+  .game-card-body-soon { padding: 14px 18px 16px; }
+}

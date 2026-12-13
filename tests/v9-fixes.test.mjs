@@ -64,7 +64,7 @@ test('V9-5 主題按鈕在 BGM 按鈕旁（V10 改自繪圖示＋音量控制）
 test('V9-6 新 LOGO：幾何狼頭＋大暴牙，顏色走主題變數，favicon 同步', () => {
   const logo = read('src/components/Logo.tsx');
   assert.ok(logo.includes('var(--logo-disc)'), 'LOGO 顏色應隨主題適配');
-  assert.ok(logo.includes('M67 99 L84 98 L72 121 Z'), '應保留垂出下巴外的大暴牙（收進圓盤內）');
+  assert.ok(logo.includes('M67 102 L83 98 L74 123 Z'), '應保留垂出下巴外的大暴牙（收進圓盤內）');
   const favicon = read('public/favicon.svg');
-  assert.ok(favicon.includes('M67 99 L84 98 L72 121 Z'), 'favicon 應同步新 LOGO');
+  assert.ok(favicon.includes('M67 102 L83 98 L74 123 Z'), 'favicon 應同步新 LOGO');
 });

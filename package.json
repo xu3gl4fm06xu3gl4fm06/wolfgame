@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "暴牙狼人殺：單房間、文字輪麥、主持人配置角色、密碼門禁、伺服端全自動上帝、AI 陪伴",
+  "description": "狼人殺：單房間、文字輪麥、主持人配置角色、密碼門禁、伺服端全自動上帝、AI 陪伴",
   "engines": {
     "node": ">=20"
   },

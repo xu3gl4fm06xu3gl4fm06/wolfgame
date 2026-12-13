@@ -10,21 +10,51 @@ interface Props {
   muteButton?: ReactNode;
 }
 
-// V11 暴牙遊戲室：登入後先到這裡，上下滑動挑遊戲。
-// 狼人殺卡可進入；其他卡「即將推出」，按了有搖晃＋提示反饋但不進場。
+// V13 暴牙遊戲室：上下滑動挑遊戲。狼人殺卡是夜晚場景主視覺（月亮、松林、
+// 大狼頭立繪）；即將推出卡只寫「即將推出」，用不同色場景剪影撐設計感，
+// 按了搖晃＋提示但不進場。
 const COMING = [
   { id: 'soon-1', cls: 'game-card-soon-1' },
   { id: 'soon-2', cls: 'game-card-soon-2' },
   { id: 'soon-3', cls: 'game-card-soon-3' },
 ] as const;
 
-function Glyph() {
+/** 狼人殺卡場景：夜空、殘月、星、遠山、松林剪影，狼頭立繪壓在右側。 */
+function WolfScene() {
   return (
-    <svg viewBox="0 0 96 96" className="game-glyph" aria-hidden="true">
-      <circle cx="48" cy="48" r="40" fill="currentColor" opacity=".22" />
-      <circle cx="48" cy="48" r="31" fill="currentColor" />
-      <text x="48" y="66" textAnchor="middle" fontSize="44" fontWeight="900" fill="var(--panel)">?</text>
-    </svg>
+    <span className="game-scene" aria-hidden="true">
+      <svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMin slice" className="game-scene-svg">
+        <rect width="400" height="220" fill="var(--logo-disc)" />
+        <circle cx="330" cy="46" r="30" fill="var(--logo-accent)" />
+        <circle cx="346" cy="36" r="25" fill="var(--logo-disc)" />
+        <path d="M52 34 L55 42 L63 42 L57 47 L59 55 L52 50 L45 55 L47 47 L41 42 L49 42 Z" fill="var(--logo-fur)" opacity=".9" />
+        <path d="M120 22 L122 28 L128 28 L123 32 L124 38 L120 34 L116 38 L117 32 L112 28 L118 28 Z" fill="var(--logo-fur)" opacity=".7" />
+        <path d="M210 52 L212 57 L217 57 L213 60 L214 65 L210 62 L206 65 L207 60 L203 57 L208 57 Z" fill="var(--logo-fur)" opacity=".6" />
+        {/* 遠山 */}
+        <path d="M0 150 L70 96 L130 138 L190 92 L260 142 L330 104 L400 148 L400 220 L0 220 Z" fill="var(--panel-2)" opacity=".55" />
+        {/* 松林剪影 */}
+        <path d="M0 220 L0 176 L18 176 L8 150 L24 150 L14 124 L34 152 L24 152 L38 176 L52 176 L42 146 L58 146 L48 120 L68 148 L58 148 L72 176 L400 176 L400 220 Z" fill="var(--bg-head)" />
+        <path d="M330 220 L330 184 L344 184 L335 160 L350 160 L341 136 L359 162 L350 162 L362 184 L376 184 L367 158 L382 158 L373 134 L391 160 L382 160 L394 184 L400 184 L400 220 Z" fill="var(--bg-head)" />
+      </svg>
+      <span className="game-scene-logo"><Logo size={168} /></span>
+    </span>
+  );
+}
+
+/** 即將推出卡場景：色塊夜空＋大問號月亮＋剪影山丘，只寫即將推出。 */
+function SoonScene() {
+  return (
+    <span className="game-scene game-scene-soon" aria-hidden="true">
+      <svg viewBox="0 0 400 180" preserveAspectRatio="xMidYMin slice" className="game-scene-svg">
+        <rect width="400" height="180" fill="currentColor" opacity=".28" />
+        <circle cx="322" cy="52" r="38" fill="currentColor" />
+        <text x="322" y="72" textAnchor="middle" fontSize="54" fontWeight="900" fill="var(--panel)">?</text>
+        <path d="M60 36 L63 44 L71 44 L65 49 L67 57 L60 52 L53 57 L55 49 L49 44 L57 44 Z" fill="currentColor" opacity=".8" />
+        <path d="M150 24 L152 30 L158 30 L153 34 L154 40 L150 36 L146 40 L147 34 L142 30 L148 30 Z" fill="currentColor" opacity=".55" />
+        <path d="M0 180 L0 128 L80 92 L150 126 L230 88 L310 128 L400 100 L400 180 Z" fill="currentColor" opacity=".45" />
+        <path d="M0 180 L0 150 L90 122 L190 152 L290 120 L400 148 L400 180 Z" fill="currentColor" opacity=".75" />
+      </svg>
+    </span>
   );
 }
 
@@ -58,10 +88,10 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, muteButton }:
 
       <div className="hub-scroll" aria-label="遊戲列表，上下滑動選擇">
         <button type="button" className="game-card game-card-wolf" onClick={onEnterWolf}>
-          <span className="game-card-art"><Logo size={132} /></span>
+          <WolfScene />
           <span className="game-card-body">
             <span className="game-card-tag">{inGame ? '對局進行中' : seated > 0 ? `${seated} 人在大廳等你` : '現在可開局'}</span>
-            <span className="game-card-name">暴牙狼人殺</span>
+            <span className="game-card-name">狼人殺</span>
             <span className="game-card-desc">找狼、跳預言家、投票放逐。真人＋AI 陪玩，5～10 人派對局。</span>
             <span className="game-card-cta">{inGame ? '回到對局 →' : '進入大廳 →'}</span>
           </span>
@@ -75,8 +105,9 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, muteButton }:
             className={`game-card game-card-coming ${g.cls}${shaking === g.id ? ' is-shaking' : ''}`}
             onClick={() => pokeComing(g.id)}
           >
-            <span className="game-card-art"><Glyph /></span>
+            <SoonScene />
             <span className="game-card-body game-card-body-soon">
+              <span className="game-card-soon-kicker">COMING SOON</span>
               <span className="game-card-name">即將推出</span>
             </span>
           </button>

@@ -43,6 +43,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   const [lobbyText, setLobbyText] = useState('');
   const [showSettings, setShowSettings] = useState(false);
 
+  const seatIndexByPlayerId = new Map(seatedPlayers.map((s) => [s.playerId as string, s.index]));
   const lobbyMessages = state.messages.filter((m) => m.channel === 'lobby_chat');
   const chatRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -133,7 +134,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
           const isMe = s.playerId === self.playerId;
           return (
             <div key={s.index} className={cls('player-chip', isMe && 'is-me', s.ready && 'is-ready')}>
-              <span className="player-chip-avatar"><PlayerAvatar size={34} /><span className="player-chip-seat">{s.index}</span></span>
+              <span className="player-chip-avatar"><PlayerAvatar size={40} seed={s.index} /><span className="player-chip-seat">{s.index}</span></span>
               <span className="player-chip-name">{s.nickname ?? '玩家'}</span>
               <span className="player-chip-flag">
                 {(s.isHost || s.isAi) && <span>{s.isHost ? '主持' : 'AI'}</span>}
@@ -158,7 +159,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
           const mine = m.senderId === self.playerId;
           return (
             <div className={cls('feed-row', mine && 'feed-mine')} key={`${m.ts}-${i}`}>
-              {!mine && <span className="feed-avatar"><PlayerAvatar size={32} /></span>}
+              {!mine && <span className="feed-avatar"><PlayerAvatar size={38} seed={(m.senderId ? seatIndexByPlayerId.get(m.senderId) : undefined) ?? m.nickname ?? m.senderId} /></span>}
               <div className="feed-bubble-wrap">
                 {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}</span>}
                 <div className={cls('feed-bubble', mine && 'chat-mine')}>

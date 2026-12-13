@@ -37,14 +37,14 @@ test('V4U-1 模式改名：對外一律「派對模式／輕量模式」，舊�
 
 test('V4U-2 說明書與版權聲明檔案存在，且內容完整（不是空殼）', () => {
   const manual = read('src/content/manual.md');
-  assert.ok(manual.includes('# 暴牙狼人殺｜遊戲說明書'), '說明書標題');
+  assert.ok(manual.includes('# 狼人殺｜遊戲說明書'), '說明書標題');
   assert.ok(manual.includes('## 一分鐘看懂'), '說明書應有一分鐘看懂');
   assert.ok(manual.includes('## 3. 角色大全（21 種）'), '說明書應有角色大全');
   assert.ok(manual.includes('| 項目 | 派對模式 | 輕量模式 |'), '說明書應有模式比較表');
   assert.ok(manual.length > 8000, '說明書內容不應被截斷');
 
   const copyright = read('src/content/copyright.md');
-  assert.ok(copyright.includes('# 暴牙狼人殺｜著作權與免責聲明'), '版權聲明標題');
+  assert.ok(copyright.includes('# 狼人殺｜著作權與免責聲明'), '版權聲明標題');
   for (const n of ['第一條', '第二條', '第三條', '第四條', '第五條', '第六條', '第七條', '第八條', '第九條', '第十條']) {
     assert.ok(copyright.includes(n), `版權聲明應有${n}`);
   }
@@ -87,8 +87,8 @@ test('V4U-5 Markdown 渲染器：支援標題／表格／清單／粗體，且�
 test('V4U-6 網站標誌：有狼頭 SVG 與 favicon，登入頁顯示標誌', () => {
   const logo = read('src/components/Logo.tsx');
   assert.ok(logo.includes('<svg'), '標誌應為 SVG');
-  assert.ok(logo.includes('aria-label="暴牙狼人殺標誌"'), '應有無障礙名稱');
-  assert.ok(logo.includes('暴牙'), '應保留暴牙元素');
+  assert.ok(logo.includes('aria-label="狼人殺標誌"'), '應有無障礙名稱');
+  assert.ok(logo.includes('大獠牙'), '應保留大獠牙元素');
   assert.ok(existsSync(path.join(ROOT, 'public/favicon.svg')), '應有 favicon.svg');
   const html = read('index.html');
   assert.ok(html.includes('rel="icon"') && html.includes('/favicon.svg'), 'index.html 應掛 favicon');
