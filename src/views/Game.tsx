@@ -273,7 +273,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
                 speaking && 'is-speaking', selectable && 'is-selectable', skillTarget === pid && 'is-picked')}
             >
               <span className="player-chip-avatar"><PlayerAvatar size={34} /><span className="player-chip-seat">{s.index}</span></span>
-              <span className="player-chip-name">{s.nickname ?? '玩家'}{isMe ? '（我）' : ''}</span>
+              <span className="player-chip-name">{s.nickname ?? '玩家'}</span>
               <span className="player-chip-flag">
                 {s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : state.lastWordsQueue.includes(pid) ? '被投票' : '存活'}
               </span>

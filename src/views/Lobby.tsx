@@ -114,14 +114,14 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   return (
     <div className="view view-lobby chatroom">
       <header className="chatroom-head">
-        <button type="button" className="btn btn-small btn-back-hub" onClick={onBackToHub}>← 遊戲室</button>
+        <button type="button" className="btn btn-small btn-back-hub" aria-label="回遊戲室" onClick={onBackToHub}>←<span className="back-label"> 遊戲室</span></button>
         <div className="chatroom-status">
           <strong>狼人殺大廳</strong>
           <span><span className="status-mode">{smallMode ? '輕量模式・' : '派對模式・'}</span>{seated}/{seats.length} 人</span>
         </div>
         <div className="view-head-actions">
           {muteButton}
-          <button type="button" className="icon-btn" title="遊玩說明" aria-label="遊玩說明" onClick={() => setShowManual(true)}><IconBook size={19} /></button>
+          <button type="button" className="icon-btn manual-btn" title="遊玩說明" aria-label="遊玩說明" onClick={() => setShowManual(true)}><IconBook size={19} /></button>
           <button type="button" className="btn btn-small btn-ghost" onClick={confirmLeave}>離開</button>
           {iAmHost && <button type="button" className="btn btn-small btn-danger" onClick={confirmClose}>關房</button>}
         </div>
@@ -134,9 +134,10 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
           return (
             <div key={s.index} className={cls('player-chip', isMe && 'is-me', s.ready && 'is-ready')}>
               <span className="player-chip-avatar"><PlayerAvatar size={34} /><span className="player-chip-seat">{s.index}</span></span>
-              <span className="player-chip-name">{s.nickname ?? '玩家'}{isMe ? '（我）' : ''}</span>
+              <span className="player-chip-name">{s.nickname ?? '玩家'}</span>
               <span className="player-chip-flag">
-                {s.isHost ? '主持・' : ''}{s.isAi ? 'AI・' : ''}{s.ready ? '已準備' : '未準備'}
+                {(s.isHost || s.isAi) && <span>{s.isHost ? '主持' : 'AI'}</span>}
+                <span>{s.ready ? '已準備' : '未準備'}</span>
               </span>
               {iAmHost && !isMe && !frozen && (
                 <button type="button" className="chip-kick" title="踢出" aria-label={`踢出 ${s.nickname ?? '玩家'}`} onClick={() => setKickTarget(s)}>

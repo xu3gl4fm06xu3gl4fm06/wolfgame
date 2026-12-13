@@ -2542,3 +2542,23 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .chatroom { border-left: 6px solid var(--bg-head); border-right: 6px solid var(--bg-head); }
   .feed-row { max-width: 76%; }
 }
+
+/* V12.1 細節修正：手機頂欄含主題/BGM/說明/離開/關房也不擠、玩家卡狀態不溢出 */
+.player-strip { align-items: stretch; }
+.player-chip-flag { display: flex; flex-direction: column; align-items: center; max-width: 100%; text-align: center; }
+@media (max-width: 560px) {
+  .chatroom-head { gap: 5px; padding: 7px 8px; }
+  .chatroom-head .view-head-actions { gap: 5px; }
+  .chatroom-head .theme-btn { font-size: 0; padding: 0 9px; min-height: 36px; }
+  .chatroom-head .theme-btn .ui-icon { width: 19px; height: 19px; }
+  .chatroom-head .icon-btn { width: 34px; height: 34px; }
+  .chatroom-head .btn-small { padding: 7px 8px; font-size: .84rem; white-space: nowrap; }
+  .btn-back-hub .back-label { display: none; }
+  .chatroom-head .manual-btn { display: none; }
+  .chatroom-status { gap: 5px; font-size: .82rem; }
+  .chatroom-status strong { font-size: .98rem; white-space: nowrap; }
+  .role-chip { padding: 3px 8px 3px 3px; font-size: .82rem; gap: 5px; }
+  .player-chip { width: 72px; padding: 8px 3px 7px; }
+  .player-chip-name { font-size: .8rem; }
+  .player-chip-flag { font-size: .66rem; }
+}

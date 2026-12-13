@@ -46,3 +46,13 @@ test('V12-4 大廳同理：聊天佔滿、設定收合在底部操作區', () =>
   assert.ok(/\.feed \{[^}]*flex: 1/.test(css), '訊息流佔主要畫面');
   assert.ok(css.includes('.player-chip:not(:disabled):active'), '玩家卡按下反饋');
 });
+
+test('V12.1 手機頂欄與玩家卡不擠不溢出', () => {
+  const css = read('src/styles.css');
+  assert.ok(css.includes('.chatroom-head .theme-btn { font-size: 0;'), '手機主題鈕只留圖示');
+  assert.ok(css.includes('.chatroom-head .manual-btn { display: none; }'), '手機大廳頂欄不塞說明鈕（設定裡仍可開）');
+  assert.ok(css.includes('.player-strip { align-items: stretch; }'), '玩家卡等高');
+  const lobby = read('src/views/Lobby.tsx');
+  assert.equal(lobby.includes('主持・'), false, '主持與準備分兩行，不溢出卡片');
+  assert.ok(lobby.includes('back-label'), '手機回遊戲室只留箭頭');
+});
