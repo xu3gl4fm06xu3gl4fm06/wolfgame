@@ -44,7 +44,7 @@ test('V4U-2 說明書與版權聲明檔案存在，且內容完整（不是空�
   assert.ok(manual.length > 8000, '說明書內容不應被截斷');
 
   const copyright = read('src/content/copyright.md');
-  assert.ok(copyright.includes('# 狼人殺｜著作權與免責聲明'), '版權聲明標題');
+  assert.ok(copyright.includes('# 暴牙遊戲室｜著作權與免責聲明'), '版權聲明標題');
   for (const n of ['第一條', '第二條', '第三條', '第四條', '第五條', '第六條', '第七條', '第八條', '第九條', '第十條']) {
     assert.ok(copyright.includes(n), `版權聲明應有${n}`);
   }
@@ -73,7 +73,7 @@ test('V4U-4 登入後最下方有灰色小字「版權申明」，點開顯示�
   assert.ok(/\.copyright-link\s*\{[^}]*font-size:\s*0\.78rem/.test(css), '版權申明應為灰色小字');
   assert.ok(/\.copyright-link\s*\{[^}]*color:\s*#6f756d/.test(css), '版權申明應為灰色');
   // 必須在登入後才出現：footer 以 joined 為條件
-  assert.ok(app.includes("joined && view !== 'hub'"), '版權入口只在登入後的狼人殺內顯示，遊戲室不顯示');
+  assert.ok(app.includes("joined && view === 'hub'"), 'V17 版權入口只在遊戲選擇頁面最下面');
 });
 
 test('V4U-5 Markdown 渲染器：支援標題／表格／清單／粗體，且不使用 innerHTML', () => {

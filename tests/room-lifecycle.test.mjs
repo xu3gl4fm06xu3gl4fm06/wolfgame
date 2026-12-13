@@ -689,14 +689,14 @@ test('案例 12 主持人離線接手：主持 offline 後另一在座者 claim_
     const other = made.find((c) => c !== host);
     const hostPid = host.state.self.playerId;
     host.socket.close();
-    const offline = await waitFor(
-      () => other.state?.seats.find((s) => s.playerId === hostPid)?.online === false,
+    // V17：大廳主持下線直接退出，主持自動傳給後一位，不需 claim_host
+    const exited = await waitFor(
+      () => !other.state?.seats.some((s) => s.playerId === hostPid),
       2500,
     );
-    assert.equal(offline, true, '主持斷線後座位應標記 offline');
-    other.socket.emit('claim_host');
+    assert.equal(exited, true, '主持大廳下線應直接退出');
     const tookOver = await waitFor(() => other.state?.self?.isHost === true, 2500);
-    assert.equal(tookOver, true, '主持 offline 時在座者應可接手主持');
+    assert.equal(tookOver, true, '主持應自動傳給後一位');
   } finally {
     cleanup(proc, conns);
   }

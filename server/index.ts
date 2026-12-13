@@ -25,7 +25,7 @@ import { createBanStore, isValidIp } from './banStore.js';
 import {
   getState, resetState, findSeatByPlayerId, findSeatByNickname, seatedPlayers,
   livingPlayers, nicknameOf, pushMessage, canStartGame, cloneConfig, releaseSeat,
-  ensureOnlineHost, remapPlayerId,
+  ensureOnlineHost, remapPlayerId, compactSeatsAfterExit,
 } from './state.js';
 import { createBroadcaster } from './broadcast.js';
 import { withGuard, assertSpeakAllowed, assertDeadChatAllowed, assertLobbyChatAllowed, assertGhostChatAllowed } from './middleware.js';
@@ -332,6 +332,13 @@ function clearAiTimers(): void {
   aiTimers.clear();
 }
 
+/** V17：AI 陪玩或真人離線 AI 接管，都由 AI 驅動行動。 */
+function isAiDriven(state: RoomState, pid: string | null | undefined): boolean {
+  if (!pid) return false;
+  if (isAiPlayer(pid)) return true;
+  return state.seats.find((x) => x.playerId === pid)?.aiTakeover === true;
+}
+
 function driveAi(phase: Phase): void {
   const state = getState();
   if (!state.started) return;
@@ -346,11 +353,11 @@ function driveAi(phase: Phase): void {
 
   if (phase === 'DAY_SPEECH' || phase === 'LAST_WORDS') {
     const speaker = state.currentSpeakerId;
-    if (!isAiPlayer(speaker)) return;
+    if (!isAiDriven(state, speaker)) return;
     guard(() => {
       const cur = getState();
       const who = cur.currentSpeakerId;
-      if (!isAiPlayer(who)) return;
+      if (!isAiDriven(cur, who)) return;
       // V7：AI 白天技能（騎士／長老／幽靈／白狼王），證據夠強才用。
       if (cur.phase === 'DAY_SPEECH') {
         const skill = aiDaySkill(cur, who!);
@@ -387,7 +394,7 @@ function driveAi(phase: Phase): void {
   if (phase === 'DAY_VOTE' || phase === 'EXILE_PK') {
     const voters = livingPlayers(state)
       .map((s) => s.playerId!)
-      .filter((pid) => isAiPlayer(pid) && !(pid in state.votes));
+      .filter((pid) => isAiDriven(state, pid) && !(pid in state.votes));
     voters.forEach((pid, i) => {
       guard(() => {
         const cur = getState();
@@ -405,7 +412,7 @@ function driveAi(phase: Phase): void {
   // AI 獵人／狼王開槍：原本沒有這個分支，AI 一律等到逾時而不開槍。
   if (phase === 'HUNTER_SHOOT') {
     const shooter = state.hunterPending;
-    if (!isAiPlayer(shooter)) return;
+    if (!isAiDriven(state, shooter)) return;
     guard(() => {
       const cur = getState();
       if (cur.hunterPending !== shooter) return;
@@ -418,7 +425,7 @@ function driveAi(phase: Phase): void {
   // 夜間行動階段：讓符合條件的 AI 依序提交
   const actors = livingPlayers(state)
     .map((s) => s.playerId!)
-    .filter((pid) => isAiPlayer(pid) && aiShouldActNow(state, pid));
+    .filter((pid) => isAiDriven(state, pid) && aiShouldActNow(state, pid));
   actors.forEach((pid, i) => {
     guard(() => {
       const cur = getState();
@@ -524,8 +531,11 @@ function clearAllTimers(): void {
  * 清掉最後一個座位後殘留的 idle 在稍晚誤觸 hardResetRoom 而作廢舊 session。
  */
 function maybeScheduleIdle(): void {
-  if (seatedPlayers(getState()).length === 0) { cancelIdleTimer(); return; }
-  if (!anySeatedOnline()) scheduleIdleTimer();
+  // V17：大廳全員下線座位已清空，也要排閒置重置作廢舊 session，避免舊 cookie 復活。
+  if (!anySeatedOnline() && (seatedPlayers(getState()).length > 0 || getState().phase === 'WAITING')) {
+    if (seatedPlayers(getState()).length === 0 && io.sockets.sockets.size === 0) scheduleIdleTimer();
+    else if (seatedPlayers(getState()).length > 0) scheduleIdleTimer();
+  }
 }
 
 /** 關房／閒置清空：停止上帝、清所有計時器、作廢所有舊 JWT、重置狀態並公告。 */
@@ -613,10 +623,15 @@ function detachPlayer(playerId: string): void {
   const seat = findSeatByPlayerId(state, playerId);
   if (seat) {
     if (state.phase === 'WAITING' || state.phase === 'GAME_OVER') {
+      // V17：大廳退出直接離座，後面玩家號碼往前補齊；主持傳給後一位。
+      const { index, isHost } = seat;
       releaseSeat(seat);
+      compactSeatsAfterExit(state, index, isHost);
     } else {
+      // V17：遊戲中離線座位保留，由 AI 接管並標示，本人回來接回。
       seat.online = false;
-      scheduleSpeakerGrace(playerId);
+      seat.aiTakeover = true;
+      cancelSpeakerGrace(playerId);
     }
   }
   revokeSession(playerId);
@@ -633,6 +648,7 @@ function detachPlayer(playerId: string): void {
   });
   broadcaster.broadcast();
   maybeScheduleIdle();
+  if (seat?.aiTakeover) driveAi(state.phase);
 }
 
 /**
@@ -647,6 +663,8 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
   if (seat) {
     seat.nickname = nickname;
     seat.online = true;
+    seat.aiTakeover = false; // V17：本人回來，AI 接管結束
+
     finishAttach(state, playerId, socketId);
     return { ok: true };
   }
@@ -673,6 +691,8 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     sameNick.playerId = playerId;
     sameNick.nickname = nickname;
     sameNick.online = true;
+    sameNick.aiTakeover = false; // V17：本人同暱稱接回，AI 接管結束
+
     // 等待大廳接管：若已有其他在線真人，主持已移交給在線者，不搶回；
     // 無其他在線者（例如主持人登出後自己回來）則保留主持。遊戲中保留原主持身分，
     // 但 finishAttach 的 ensureOnlineHost 會在主持離線時已先移交給在線者。
@@ -845,8 +865,10 @@ io.on('connection', (socket) => {
       return;
     }
     const targetSessionId = targetId; // 座位 playerId 即該玩家的 sessionId
+    const { index: kickIndex, isHost: kickWasHost } = target;
     releaseSeat(target);
-    ensureOnlineHost(state);
+    if (state.phase === 'WAITING' || state.phase === 'GAME_OVER') compactSeatsAfterExit(state, kickIndex, kickWasHost);
+    else ensureOnlineHost(state);
     revokeSession(targetSessionId);
     socketIds.delete(targetId);
     clearSeatTtl(targetId);
@@ -880,6 +902,7 @@ io.on('connection', (socket) => {
     target.online = true;
     target.ready = false;
     target.isAi = false; // V4：真人入座不得沿用上一個 AI 的標記
+    target.aiTakeover = false;
     if (wasHost && !target.isHost) target.isHost = true; // Bug 7：主持人換座位不掉主持
     addSocketId(playerId, socket.id);
     clearSeatTtl(playerId);
@@ -892,8 +915,9 @@ io.on('connection', (socket) => {
     if (state.phase !== 'WAITING') { socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '開局後不可離座' }); return; }
     const me = findSeatByPlayerId(state, playerId);
     if (me) {
+      const { index, isHost } = me;
       releaseSeat(me); // Bug 6：不清 socket.data.playerId，保留身分才能再 sit
-      ensureOnlineHost(state);
+      compactSeatsAfterExit(state, index, isHost); // V17：後面號碼往前補齊
     }
     broadcaster.broadcast();
     // 此人仍在線但未入座，保留 socket 對應才能收到後續 state_update；
@@ -1396,13 +1420,22 @@ io.on('connection', (socket) => {
         return;
       }
       const seat = findSeatByPlayerId(state, playerId);
-      if (seat) seat.online = false; // 保留 playerId / role，供重新整理 resume
-      // V16：主持斷線立刻移交在線真人，不等 TTL／手動 claim_host，房間不被殭屍主持卡住。
-      ensureOnlineHost(state);
-      if (state.phase === 'WAITING' || state.phase === 'GAME_OVER') {
-        scheduleSeatTtl(playerId, state.phase);
+      if (seat && (state.phase === 'WAITING' || state.phase === 'GAME_OVER')) {
+        // V17：等待大廳突然下線（斷線/關分頁）直接退出，後面號碼往前補齊，
+        // 主持權限傳給後一位替補上來的玩家。不再等 TTL。
+        const { index, isHost } = seat;
+        releaseSeat(seat);
+        compactSeatsAfterExit(state, index, isHost);
+        socketIds.delete(playerId);
+        clearSeatTtl(playerId);
+      } else if (seat) {
+        // V17：遊戲進行中突然消失，帳號/座位留著，由 AI 操控並標示。
+        seat.online = false;
+        seat.aiTakeover = true;
+        ensureOnlineHost(state);
+        cancelSpeakerGrace(playerId);
+        driveAi(state.phase);
       }
-      scheduleSpeakerGrace(playerId);
     }
     maybeScheduleIdle();
     broadcaster.broadcast();

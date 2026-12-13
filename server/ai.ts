@@ -344,7 +344,9 @@ const STRATEGY_RULES = [
   '不要每則都在演個性、不要背設定、不要講「我是 AI／模型」、不要複述規則。',
   '不要重複你之前說過的話，也不要照抄別人剛講的句子；每次換不同開頭與不同對象。',
   '口語一點、像真人在群組打字；可以有情緒與口癖，但不要每句都用力演。',
-  '長度 45～90 字，1～3 句。只輸出要送出的那則訊息，不加引號或說明。',
+  '長度看情況：有時一句短話（15～30 字）就好，有時 2～3 句講清楚；不要每輪都一樣長。只輸出要送出的那則訊息，不加引號或說明。',
+  '不要自報座號、不要說「第幾次表態」、不要把證據清單逐條唸出來；挑最關鍵的一點講，像真人接話。',
+  '別人都在投同一人時不要無腦跟票：沒有自己的理由就說不確定、問別的問題或盤第二嫌疑人。',
 ].join('\n');
 
 function speechSystem(personaId: string | null): string {
@@ -686,7 +688,7 @@ function planConfidence(state: RoomState, tb: Belief | null | undefined, strateg
   if (strategy === 'reveal' || strategy === 'fake_claim') return 'high';
   const speeches = state.messages.filter((x) => x.channel === 'public_speech').length;
   const score = tb?.score ?? 0;
-  if (tb?.contradiction || score >= 6 || (tb?.accusedBy.length ?? 0) >= 3) return 'high';
+  if (tb?.contradiction || score >= 7) return 'high';
   if (state.round <= 1 && speeches < 8) return 'low';
   if (score >= 3.5 || (tb?.accusedBy.length ?? 0) >= 2) return 'medium';
   return speeches < 5 ? 'low' : 'medium';
@@ -779,9 +781,12 @@ function buildCognition(state: RoomState, meId: string): Map<string, Belief> {
   for (const b of beliefs.values()) {
     let score = (m.suspicion.get(b.playerId) ?? 0) * 0.6;
     const reasons: string[] = [];
-    if (b.accusedBy.length > 0) {
-      score += b.accusedBy.length * 2.2 * w.skepticism;
-      reasons.push(`被 ${b.accusedBy.map((id) => seatLabel(state, id)).join('、')} 公開指控`);
+    // V17：我自己先前的指控不算證據（避免「已被我指控」式自我引用）；
+    // 指控人數邊際遞減，避免一人被點名後全場跟票雪球。
+    const accusers = b.accusedBy.filter((id) => id !== meId);
+    if (accusers.length > 0) {
+      score += (2.2 + Math.max(0, accusers.length - 1) * 0.7) * w.skepticism;
+      reasons.push(`被 ${accusers.map((id) => seatLabel(state, id)).join('、')} 公開指控`);
     }
     if (b.defendedBy.length > 0) {
       score -= b.defendedBy.length * 1.1;
@@ -837,8 +842,7 @@ function beliefTarget(
     const nonWolves = others.filter((s) => campOf(s.role as RoleId) !== 'wolf');
     if (nonWolves.length > 0) pool = nonWolves;
   }
-  let best: Seat | null = null;
-  let bestScore = -Infinity;
+  const scored: { seat: Seat; score: number }[] = [];
   for (const s of pool) {
     let h = 0;
     for (const ch of `${meId}:${s.playerId}`) h = (h * 31 + ch.charCodeAt(0)) % 997;
@@ -851,9 +855,21 @@ function beliefTarget(
       const hit = state.nightActions.detectiveResults[meId];
       if (hit && hit.targetId === s.playerId) score += hit.camp === 'wolf' ? 60 : -60;
     }
-    if (score > bestScore) { bestScore = score; best = s; }
+    scored.push({ seat: s, score });
   }
-  return best;
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored[0];
+  if (!top) return null;
+  // V17 防跟票雪球：最高分者只是被多人指控（無矛盾/對跳等硬證據）時，
+  // 一部分 AI 依個性改盤第二嫌疑人，場面才像真人各有判斷。
+  const tb = beliefs.get(top.seat.playerId!);
+  const hardEvidence = !!tb?.contradiction || (role === 'seer' && top.score > 30);
+  let h = 0;
+  for (const ch of meId) h = (h * 31 + ch.charCodeAt(0)) % 997;
+  if (!hardEvidence && (tb?.accusedBy.length ?? 0) >= 3 && scored[1] && h % 10 < 4) {
+    return scored[1].seat;
+  }
+  return top.seat;
 }
 
 /** 發言前計畫：策略＋證據＋質疑＋預期投票。只在伺服器內部。 */
@@ -868,16 +884,12 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
   if (target && tb) {
     if (tb.contradiction) evidence.push(`${seatLabel(state, target.playerId!)} ${tb.contradiction}`);
     if (tb.lastQuote && !tb.lastQuote.includes('「')) evidence.push(`${seatLabel(state, target.playerId!)} 剛說「${shortQuote(tb.lastQuote)}」`);
-    if (tb.accusedBy.length > 0) evidence.push(`已被 ${tb.accusedBy.map((id) => seatLabel(state, id)).join('、')} 指控`);
-    if (tb.votesCast.length > 0) evidence.push(`票曾落在 ${tb.votesCast.join('、')} 號身上`);
+    const accusers = tb.accusedBy.filter((id) => id !== meId);
+    if (accusers.length > 0) evidence.push(`已被 ${accusers.map((id) => seatLabel(state, id)).join('、')} 指控`);
     if (tb.claimedRole) evidence.push(`公開跳${tb.claimedRole}`);
     for (const r of tb.reasons) if (!evidence.some((e) => e.includes(r.slice(0, 6)))) evidence.push(r);
   }
-  const dead = state.seats.filter((s) => s.playerId && s.alive === false);
-  if (dead.length > 0) {
-    const d = dead[dead.length - 1]!;
-    evidence.push(`昨夜／上一輪出局的是 ${d.index} 號 ${d.nickname}`);
-  }
+  // V17：不再把「昨夜出局者」當萬用證據塞進每句話（與目標無關、很機器）。
 
   // 1) 被質疑未回答 → 先回應質疑點，再反問對方
   const pending = unansweredQuestion(state, meId);
@@ -887,7 +899,11 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
       strategy: 'defend', confidence: planConfidence(state, tb, 'defend'),
       targetId: pending.fromId,
       evidence: [`${seatLabel(state, pending.fromId)} 問我「${shortQuote(pending.text)}」`, ...evidence.filter((e) => !e.includes('剛說')).slice(0, 1)],
-      question: askerSeat ? `${askerSeat.index} 號，那你自己的身分和昨晚行動呢？` : null,
+      question: askerSeat ? [
+          `${askerSeat.index} 號，那你自己的身分和昨晚行動呢？`,
+          `${askerSeat.index} 號，你先說你最信誰？`,
+          `${askerSeat.index} 號，你這樣問我，你票要放哪？`,
+        ][(askerSeat.index + state.round) % 3] : null,
       stanceTargetId: target.playerId,
       stanceReason: tb?.reasons[0] ?? '公開資訊最對不上',
     };
@@ -931,7 +947,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
     };
   }
   // 4) 一般盤問／推票／試探
-  const strong = (tb?.score ?? 0) >= 4 || (tb?.accusedBy.length ?? 0) >= 2 || !!tb?.contradiction;
+  const strong = (tb?.score ?? 0) >= 4.5 || !!tb?.contradiction;
   return {
     strategy: camp === 'wolf' ? 'push' : strong ? 'interrogate' : 'probe',
     confidence: planConfidence(state, tb, camp === 'wolf' ? 'push' : strong ? 'interrogate' : 'probe'),
@@ -940,7 +956,13 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
     question: target
       ? (tb?.contradiction
         ? `${target.index} 號，你先解釋這兩句為什麼對不上？`
-        : `${target.index} 號，你昨晚做了什麼、今天想投誰？直接講。`)
+        : [
+            `${target.index} 號，你昨晚做了什麼、今天想投誰？`,
+            `${target.index} 號，你現在最信誰、為什麼？`,
+            `${target.index} 號，你剛剛那句是認真的還是試反應？`,
+            `${target.index} 號，你票會放哪？先講理由。`,
+            `${target.index} 號，你覺得誰最不像好人？`,
+          ][(target.index + state.round + meId.length) % 5])
       : null,
     stanceTargetId: target?.playerId ?? null,
     stanceReason: tb?.reasons[0] ?? '目前公開資訊裡最不合理',
@@ -949,7 +971,8 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
 
 /** 發言品質閘門：沒點名、沒證據、沒立場、泛稱、重複 → 不合格。 */
 function speechQualityOk(text: string, plan: AiPlan, m: AiMemory): boolean {
-  if (!text || text.length < 18) return false;
+  if (!text || text.length < 10) return false;
+  if (/第\s*\d+\s*次表態|我是\s*\d+\s*號\s/.test(text)) return false; // V17 機器式自報家門
   if (isRepeated(text, m)) return false;
   const hasSeat = /\d+\s*號/.test(text);
   const hasEvidence = text.includes('「') || /查|票|昨晚|昨夜|出局|跳|改口|矛盾|指控|保/.test(text);
@@ -1046,6 +1069,11 @@ function fallbackLine(state: RoomState, meId: string, role: RoleId | null): stri
       `${evText}。就算他是我懷疑過的人，這輪我也投 ${t}，不保。`,
     ],
   };
+  // V17 口語短句：真人不會每輪都寫小作文，長短要變化。
+  frames.probe.push(`嗯…${t} 你先講，我聽完再決定。暫定投 ${t} 啦。`);
+  frames.interrogate.push(`等一下，${evText}。${plan.question ?? ''}我投 ${t}。`);
+  frames.push.push(`${t} 我越看越怪，${evText}，這輪我投 ${t}。`);
+  frames.defend.push(`不是，我剛剛不是那個意思。${evText}。${plan.question ?? ''}我票放 ${t}。`);
   if (plan.confidence === 'low' && (plan.strategy === 'push' || plan.strategy === 'interrogate')) {
     frames[plan.strategy] = frames.probe;
   }
@@ -1056,8 +1084,13 @@ function fallbackLine(state: RoomState, meId: string, role: RoleId | null): stri
   if (isRepeated(line, m)) {
     // 同一局連續發言時換證據角度與開頭，保證不重複同一句
     const alt = pool.find((x) => !isRepeated(x, m));
-    line = alt ?? `${line.replace(/。$/, '')}，這點我第 ${state.round} 輪再強調一次，票不改。`;
-    if (isRepeated(line, m)) line = `${evText}。我是 ${seatLabel(state, meId)}，第 ${m.said.length + 1} 次表態仍投 ${t}，${plan.question ?? '請他正面回答。'}`;
+    line = alt ?? `${evText}。${plan.question ?? ''}我票還是放 ${t}，先聽他怎麼回。`;
+    if (isRepeated(line, m)) {
+      const openers = [`${t}，我直說我還是不太信你。`, `我換個角度看，${t} 這邊還是最怪。`, `先不吵，${t} 你回答我一個問題就好。`, `嗯，我想了想還是卡在 ${t} 身上。`, `${t}，你剛剛的說法我越想越不對。`, `好啦我表態，${t} 這邊我過不去。`, `我不跟著喊，${t} 你自己講清楚。`, `等一下先聽 ${t} 講完，我再改票也不遲。`];
+      const idx = (m.said.length + globalRecentLines.length) % openers.length;
+      line = `${openers[idx]}${plan.question ?? '你先回答我剛剛問的。'}我暫定投 ${t}。`;
+      if (isRepeated(line, m)) line = `${openers[(idx + 3) % openers.length]}${evText}。我投 ${t}。`;
+    }
   }
   if (plan.stanceTargetId) {
     m.intendedVote = plan.stanceTargetId;

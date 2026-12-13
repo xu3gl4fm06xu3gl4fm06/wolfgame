@@ -123,7 +123,7 @@ test('V8-5 同局連續發言不重複且多數有證據與立場', async () => 
     say(s, who, seat.nickname, line);
   }
   assert.equal(new Set(lines).size, lines.length, `不得完全重複：${lines.join('／')}`);
-  const withEvidence = lines.filter((x) => x.includes('「') || /票|查|出局/.test(x)).length;
+  const withEvidence = lines.filter((x) => x.includes('「') || /票|查|出局|指控|判斷/.test(x)).length;
   const withStance = lines.filter((x) => /投\s*\d+\s*號/.test(x)).length;
   assert.ok(withEvidence >= 6, `多數應引用證據：${lines.join('／')}`);
   assert.ok(withStance >= 6, `多數應明確表態：${lines.join('／')}`);

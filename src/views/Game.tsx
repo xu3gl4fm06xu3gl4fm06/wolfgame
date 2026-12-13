@@ -265,13 +265,13 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
               disabled={!selectable}
               onClick={() => stripClick(pid)}
               aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}${selectable ? '，點選' : ''}`}
-              className={cls('player-chip', isMe && 'is-me', s.alive === false && 'is-dead',
+              className={cls('player-chip', isMe && 'is-me', s.alive === false && 'is-dead', s.aiTakeover && 'is-ai-takeover',
                 speaking && 'is-speaking', selectable && 'is-selectable', skillTarget === pid && 'is-picked')}
             >
               <span className="player-chip-avatar"><PlayerAvatar size={40} seed={s.index} /><span className="player-chip-seat">{s.index}</span></span>
               <span className="player-chip-name">{s.nickname ?? '玩家'}</span>
               <span className="player-chip-flag">
-                {s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : state.lastWordsQueue.includes(pid) ? '被投票' : '存活'}
+                {s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : state.lastWordsQueue.includes(pid) ? '被投票' : '存活'}
               </span>
             </button>
           );
@@ -310,7 +310,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
             <div className={cls('feed-row', mine && 'feed-mine')} key={`${m.ts}-${m.channel}-${m.senderId ?? 'x'}-${i}`}>
               {!mine && <span className="feed-avatar"><PlayerAvatar size={38} seed={(m.senderId ? seatIndexByPlayerId.get(m.senderId) : undefined) ?? m.nickname ?? m.senderId} /></span>}
               <div className="feed-bubble-wrap">
-                {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}{m.channel === 'dead_chat' ? '・出局頻道' : ''}</span>}
+                {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}{m.senderId && state.seats.find((x) => x.playerId === m.senderId)?.aiTakeover ? '・AI 接管' : ''}{m.channel === 'dead_chat' ? '・出局頻道' : ''}</span>}
                 <div className={cls('feed-bubble', mine && 'chat-mine')}>
                   <span className="chat-text">{m.text}</span>
                   <time className="feed-time">{formatClock(m.ts)}</time>

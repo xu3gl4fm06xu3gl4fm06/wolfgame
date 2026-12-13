@@ -140,6 +140,8 @@ export interface Seat {
   isHost: boolean;
   /** V3：是否為 AI 陪玩（由主持人加入，最多補到 10 人）。 */
   isAi?: boolean;
+  /** V17：真人遊戲中離線，座位保留由 AI 接管（公開標示）；本人回來清除。 */
+  aiTakeover?: boolean;
 }
 
 export interface ChatMessage {
@@ -269,6 +271,8 @@ export interface PublicSeat {
   isHost: boolean;
   /** V3：該座位是否為 AI 陪玩（公開資訊，讓大家知道有 AI 在場）。 */
   isAi?: boolean;
+  /** V17：真人離線由 AI 接管中（公開標示）。 */
+  aiTakeover?: boolean;
 }
 
 export interface PublicSelf {

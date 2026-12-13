@@ -68,7 +68,7 @@ test('V15-4 AI 第一輪情報不足不武斷、無嵌套轉述', async () => {
   const snap = aiCognitionSnapshot(s, 'ai:midoriya_izuku');
   assert.equal(snap.plan.confidence, 'low');
   const line = await aiSpeakText(s, 'ai:midoriya_izuku');
-  assert.ok(/不敢斷定|沒把握|不下結論|情報還不夠/.test(line), `早期應不確定：${line}`);
+  assert.ok(/不敢斷定|沒把握|不下結論|情報還不夠|暫定|還沒想好/.test(line), `早期應不確定：${line}`);
   assert.ok(!/一定是狼|就是狼|不用猜|鐵狼/.test(line), `不得武斷：${line}`);
   assert.ok(!line.includes('『'), `不得嵌套轉述：${line}`);
   assert.ok(line.length < 140, `發言不應過長：${line}`);

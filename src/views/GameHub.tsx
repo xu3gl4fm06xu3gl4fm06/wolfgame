@@ -7,6 +7,7 @@ interface Props {
   state: PublicState;
   onEnterWolf: () => void;
   onLeaveRoom: () => void;
+  onShowCopyright?: () => void;
   muteButton?: ReactNode;
 }
 
@@ -58,7 +59,7 @@ function SoonScene() {
   );
 }
 
-export default function GameHub({ state, onEnterWolf, onLeaveRoom, muteButton }: Props) {
+export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyright, muteButton }: Props) {
   const seated = seatCount(state);
   const inGame = state.phase !== 'WAITING';
   const [shaking, setShaking] = useState<string | null>(null);
@@ -113,6 +114,9 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, muteButton }:
           </button>
         ))}
         <p className="hub-foot">更多遊戲製作中，先把狼人殺玩爆。</p>
+        {onShowCopyright && (
+          <button type="button" className="copyright-link hub-copyright" onClick={onShowCopyright}>版權申明</button>
+        )}
       </div>
     </div>
   );

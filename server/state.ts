@@ -151,6 +151,7 @@ export function releaseSeat(seat: Seat): void {
   seat.isHost = false;
   // V4：真人接手／離座時一定要清掉 AI 標記，否則真人會被顯示成 AI。
   seat.isAi = false;
+  seat.aiTakeover = false;
 }
 
 /** 若目前沒有任何主持人，把第一個在座者設為主持人（在線真人優先）。 */
@@ -160,6 +161,31 @@ export function assignHostIfNeeded(s: RoomState): void {
   const humans = seatedPlayers(s).filter((seat) => seat.isAi !== true);
   const first = humans.find((seat) => seat.online) ?? humans[0];
   if (first) first.isHost = true;
+}
+
+/**
+ * V17：等待大廳有人退出後，後面玩家號碼往前補齊（座位連續編號、空位在尾端）。
+ * 主持人退出時，主持權限傳給後一位替補上來的在線真人（無則任一在線真人）。
+ * 回傳被移交的新主持 seat（無移交為 null）。
+ */
+export function compactSeatsAfterExit(s: RoomState, exitedIndex: number, exitedWasHost: boolean): Seat | null {
+  const seated = seatedPlayers(s);
+  let newHost: Seat | null = null;
+  if (exitedWasHost) {
+    // 後一位：原座位之後第一位在線真人；沒有就往前找第一位在線真人。
+    newHost = seated.find((x) => x.index > exitedIndex && x.online && x.isAi !== true)
+      ?? seated.find((x) => x.online && x.isAi !== true)
+      ?? null;
+    for (const seat of s.seats) seat.isHost = false;
+    if (newHost) newHost.isHost = true;
+  }
+  const snapshot = seated.map((x) => ({ ...x }));
+  s.seats.forEach((seat, i) => {
+    const src = snapshot[i];
+    if (src) Object.assign(seat, src, { index: i + 1 });
+    else { releaseSeat(seat); seat.index = i + 1; }
+  });
+  return newHost ? s.seats.find((x) => x.playerId === newHost!.playerId) ?? null : null;
 }
 
 /**
@@ -455,6 +481,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     alive: st.alive,
     isHost: st.isHost,
     isAi: st.isAi === true,
+    aiTakeover: st.aiTakeover === true,
   }));
 
   const self: PublicSelf = {

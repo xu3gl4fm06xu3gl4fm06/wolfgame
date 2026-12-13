@@ -2671,3 +2671,12 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .chatroom-head .view-head-actions { flex: none; }
   .role-chip { max-width: 30vw; }
 }
+
+/* V17 界面優化（不動聊天室操作邏輯）：AI 接管標示、版權入口、間距層級 */
+.player-chip.is-ai-takeover { outline: 2px dashed var(--warn, #d9a441); outline-offset: -2px; }
+.player-chip.is-ai-takeover .player-chip-flag { background: var(--warn, #d9a441); color: #1d1a12; font-weight: 800; }
+.hub-copyright { display: block; margin: 14px auto 4px; }
+.hub-foot { margin-bottom: 2px; }
+.feed-nick { letter-spacing: .01em; }
+.player-strip { padding-block: 8px; }
+.chatroom-head { gap: 10px; }

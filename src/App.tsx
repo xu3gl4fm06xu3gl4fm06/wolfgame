@@ -370,7 +370,7 @@ export default function App() {
   // 頁首控制：主題選擇＋BGM 音量（自繪喇叭圖示，點開滑桿面板）。
   // 登入前不播 BGM，登入畫面只給主題選擇，不給 BGM 控制。
   const entryControls = <ThemePicker />;
-  // V14：遊戲室只有網站 BGM；狼人殺內才有狼人殺 BGM（說明書／版權聲明同理，只在狼人殺內）。
+  // V17：版權聲明只放遊戲選擇頁面最下面；遊戲裡不放。狼人殺 BGM/說明書仍只在狼人殺內。
   const hubControls = (
     <>
       <ThemePicker />
@@ -424,6 +424,7 @@ export default function App() {
             state={state}
             onEnterWolf={() => { enteredWolfRef.current = true; setEnteredWolf(true); setView(state.phase === 'WAITING' ? 'lobby' : 'game'); }}
             onLeaveRoom={handleLeaveRoom}
+            onShowCopyright={() => setShowCopyright(true)}
             muteButton={hubControls}
           />
         ) : view === 'lobby' ? (
@@ -445,7 +446,8 @@ export default function App() {
         )}
       </div>
       <span className="sr-only" aria-hidden="true">{joined ? '已加入' : '未加入'}</span>
-      {joined && view !== 'hub' && (
+      {/* V17：版權聲明只在遊戲選擇頁面（遊戲室）最下面，遊戲裡不放。 */}
+      {joined && view === 'hub' && (
         <footer className="app-copyright">
           <button type="button" className="copyright-link" onClick={() => setShowCopyright(true)}>
             版權申明
