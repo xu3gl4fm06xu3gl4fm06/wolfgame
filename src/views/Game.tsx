@@ -11,6 +11,7 @@ import RoleCard from '../components/RoleCard.js';
 import RoleAvatar from '../components/RoleAvatar.js';
 import NightPanel from '../components/NightPanel.js';
 import { IconWarning, PlayerAvatar } from '../components/Icons.js';
+import { useFeedScroll } from '../useFeedScroll.js';
 
 interface Props {
   state: PublicState;
@@ -205,13 +206,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
     (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat' || m.channel === 'system_log',
   );
   // 發言訊息自動捲到最新（傳完訊息不必自己往下滑）。
-  const chatRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = chatRef.current;
-    if (!el) return;
-    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; }); });
-    return () => window.cancelAnimationFrame(raf);
-  }, [chatMessages]);
+  const { ref: chatRef, onScroll: onFeedScroll, hasNew, scrollToBottom } = useFeedScroll(chatMessages, self.playerId);
 
   const canVoteNow = VOTE_PHASES.includes(phase) && !isDead && self.seatIndex !== null && votedToken !== state.phaseToken;
   const canShootNow = phase === 'HUNTER_SHOOT' && iAmHunterShooter && shotToken !== state.phaseToken;
@@ -299,7 +294,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
       )}
 
       {/* 訊息流佔滿主要畫面：發言＋公告同一條，公告只出現一次 */}
-      <div className="feed" ref={chatRef} aria-live="polite">
+      <div className="feed-wrap"><div className="feed" ref={chatRef} onScroll={onFeedScroll} aria-live="polite">
         {chatMessages.length === 0 ? (
           <p className="log-empty">尚無訊息，流程開始後會即時出現在這裡。</p>
         ) : chatMessages.map((m, i) => {
@@ -324,6 +319,8 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
             </div>
           );
         })}
+      </div>
+        {hasNew && <button type="button" className="new-msg-btn" onClick={scrollToBottom}>有新訊息 ↓</button>}
       </div>
 
       {/* 底部浮動操作區：當前行動＋輸入框在最底 */}

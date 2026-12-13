@@ -24,17 +24,17 @@ function WolfScene() {
   return (
     <span className="game-scene" aria-hidden="true">
       <svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMin slice" className="game-scene-svg">
-        <rect width="400" height="220" fill="var(--logo-disc)" />
+        <rect width="400" height="220" fill="var(--scene-sky)" />
         <circle cx="330" cy="46" r="30" fill="var(--logo-accent)" />
-        <circle cx="346" cy="36" r="25" fill="var(--logo-disc)" />
+        <circle cx="346" cy="36" r="25" fill="var(--scene-sky)" />
         <path d="M52 34 L55 42 L63 42 L57 47 L59 55 L52 50 L45 55 L47 47 L41 42 L49 42 Z" fill="var(--logo-fur)" opacity=".9" />
         <path d="M120 22 L122 28 L128 28 L123 32 L124 38 L120 34 L116 38 L117 32 L112 28 L118 28 Z" fill="var(--logo-fur)" opacity=".7" />
         <path d="M210 52 L212 57 L217 57 L213 60 L214 65 L210 62 L206 65 L207 60 L203 57 L208 57 Z" fill="var(--logo-fur)" opacity=".6" />
         {/* 遠山 */}
-        <path d="M0 150 L70 96 L130 138 L190 92 L260 142 L330 104 L400 148 L400 220 L0 220 Z" fill="var(--panel-2)" opacity=".55" />
+        <path d="M0 150 L70 96 L130 138 L190 92 L260 142 L330 104 L400 148 L400 220 L0 220 Z" fill="var(--scene-mountain)" opacity=".8" />
         {/* 松林剪影 */}
-        <path d="M0 220 L0 176 L18 176 L8 150 L24 150 L14 124 L34 152 L24 152 L38 176 L52 176 L42 146 L58 146 L48 120 L68 148 L58 148 L72 176 L400 176 L400 220 Z" fill="var(--bg-head)" />
-        <path d="M330 220 L330 184 L344 184 L335 160 L350 160 L341 136 L359 162 L350 162 L362 184 L376 184 L367 158 L382 158 L373 134 L391 160 L382 160 L394 184 L400 184 L400 220 Z" fill="var(--bg-head)" />
+        <path d="M0 220 L0 176 L18 176 L8 150 L24 150 L14 124 L34 152 L24 152 L38 176 L52 176 L42 146 L58 146 L48 120 L68 148 L58 148 L72 176 L400 176 L400 220 Z" fill="var(--scene-forest)" />
+        <path d="M330 220 L330 184 L344 184 L335 160 L350 160 L341 136 L359 162 L350 162 L362 184 L376 184 L367 158 L382 158 L373 134 L391 160 L382 160 L394 184 L400 184 L400 220 Z" fill="var(--scene-forest)" />
       </svg>
       <span className="game-scene-logo"><Logo size={168} /></span>
     </span>

@@ -62,11 +62,12 @@ test('V6-2 提示浮在上方，不佔版面列；公告不遮住行動區中央
   assert.equal(css.includes('body { font-size: clamp(17px'), false);
 });
 
-test('V6-3 聊天、公告與大廳聊天在訊息變更後於下一幀捲到底', () => {
-  for (const rel of ['src/views/Game.tsx', 'src/views/Lobby.tsx', 'src/components/GodLog.tsx']) {
-    const src = read(rel);
-    assert.ok(src.includes('requestAnimationFrame'), rel);
-    assert.ok(src.includes('el.scrollTop = el.scrollHeight'), rel);
+test('V6-3 聊天捲動（V15 改為在底部才自動捲、上滑不搶）', () => {
+  const hook = read('src/useFeedScroll.ts');
+  assert.ok(hook.includes('requestAnimationFrame'));
+  assert.ok(hook.includes('el.scrollTop = el.scrollHeight'));
+  for (const rel of ['src/views/Game.tsx', 'src/views/Lobby.tsx']) {
+    assert.ok(read(rel).includes('useFeedScroll'), rel);
   }
 });
 

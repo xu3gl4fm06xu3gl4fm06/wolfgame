@@ -304,7 +304,7 @@ function gameBrief(state: RoomState, meId: string, role: RoleId | null): string 
     .join('\n');
   const plan = planSpeech(state, meId, role);
   const planText = [
-    `策略：${plan.strategy}`,
+    `策略：${plan.strategy}（確定程度：${plan.confidence}${plan.confidence === 'low' ? '，情報不足：用不確定語氣、提問探情報、暫定立場，不要斷定身分' : ''}）`,
     `證據：${plan.evidence.join('；') || '尚無'}`,
     plan.question ? `要問對方的問題：${plan.question}` : '',
     plan.stanceTargetId ? `本輪立場：投 ${seatLabel(state, plan.stanceTargetId)}（${plan.stanceReason}），發言與投票必須一致` : '',
@@ -327,7 +327,7 @@ function gameBrief(state: RoomState, meId: string, role: RoleId | null): string 
     '',
     '【本輪發言計畫（照此執行，用自己的話講）】',
     planText,
-    '發言必須：引用至少一項具體證據（原話用「」引述、票型、死亡或查驗）、提出可回答的質疑、明確說投幾號；禁止只講附和／避開重點／場面話等泛稱。',
+    '發言必須：引用至少一項具體證據（原話用「」引述、票型、死亡或查驗）、提出可回答的質疑、表明立場（情報不足時說暫定）；不要嵌套轉述別人引用的話；禁止只講附和／避開重點／場面話等泛稱。',
     said,
   ].join('\n');
 }
@@ -339,7 +339,7 @@ const STRATEGY_RULES = [
   '一定要針對「別人剛剛說的話」：點名幾號、引述或回應他的說法，明確同意、反對或追問。',
   '好人：盤邏輯、抓前後矛盾、要求對方交代身分或昨晚行動、把票集中到你最懷疑的人。',
   '狼人：可以悍跳（假裝預言家／女巫／守衛等身分）、帶風向、把焦點推給好人、替自己辯護；不要心虛，也不要無條件附和。',
-  '要有明確立場與攻擊性：這輪你想投誰、為什麼；不要只講「再看看」「先觀察」這種安全話。',
+  '要有立場，但確定程度要跟證據成比例：情報不足（尤其第一輪）用不確定語氣、提問探情報、說暫定，不要一開局就斷定誰是狼；證據強時才強勢帶票。',
   '可以質疑、反問、逼問、假裝身分、誤導對手；必要時直接說「我這輪投幾號」。',
   '不要每則都在演個性、不要背設定、不要講「我是 AI／模型」、不要複述規則。',
   '不要重複你之前說過的話，也不要照抄別人剛講的句子；每次換不同開頭與不同對象。',
@@ -656,6 +656,7 @@ interface AiPlan {
   question: string | null;
   stanceTargetId: string | null;
   stanceReason: string;
+  confidence: 'low' | 'medium' | 'high';
 }
 
 /** 依 persona 固定權重：同樣證據，不同 AI 判斷不同（獨立思考，不是全場複製貼上）。 */
@@ -672,9 +673,23 @@ function personaWeights(meId: string): { skepticism: number; aggression: number;
 const CLAIM_RE = /我是(預言家|女巫|守衛|獵人|騎士|獄卒|長老|幽靈|白痴)|我查到|查驗|我昨晚(守|救|毒|關)了/;
 const QUESTION_RE = /？|\?|為什麼|憑什麼|講清楚|交代|回答我|是不是|還是你/;
 
-function shortQuote(text: string, max = 20): string {
-  const t = text.replace(/\s+/g, '').replace(/[「」]/g, '『').trim();
+function shortQuote(text: string, max = 18): string {
+  // 去掉嵌套引述內容，避免「他說『她說…』」式亂碼長句；只留本人說法。
+  let t = text.replace(/「[^」]*」/g, '').replace(/『[^』]*』/g, '');
+  t = t.replace(/\s+/g, '').replace(/[「」『』]/g, '').trim();
+  if (!t) t = text.replace(/[「」『』]/g, '').replace(/\s+/g, '').trim();
   return t.length > max ? `${t.slice(0, max)}…` : t;
+}
+
+/** 資訊量→確定程度：早期/證據薄時不武斷。 */
+function planConfidence(state: RoomState, tb: Belief | null | undefined, strategy: AiPlan['strategy']): AiPlan['confidence'] {
+  if (strategy === 'reveal' || strategy === 'fake_claim') return 'high';
+  const speeches = state.messages.filter((x) => x.channel === 'public_speech').length;
+  const score = tb?.score ?? 0;
+  if (tb?.contradiction || score >= 6 || (tb?.accusedBy.length ?? 0) >= 3) return 'high';
+  if (state.round <= 1 && speeches < 8) return 'low';
+  if (score >= 3.5 || (tb?.accusedBy.length ?? 0) >= 2) return 'medium';
+  return speeches < 5 ? 'low' : 'medium';
 }
 
 /** 從公開訊息重建認知狀態。純公開資訊，可重跑、可測試。 */
@@ -852,7 +867,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
   const evidence: string[] = [];
   if (target && tb) {
     if (tb.contradiction) evidence.push(`${seatLabel(state, target.playerId!)} ${tb.contradiction}`);
-    if (tb.lastQuote) evidence.push(`${seatLabel(state, target.playerId!)} 剛說「${shortQuote(tb.lastQuote)}」`);
+    if (tb.lastQuote && !tb.lastQuote.includes('「')) evidence.push(`${seatLabel(state, target.playerId!)} 剛說「${shortQuote(tb.lastQuote)}」`);
     if (tb.accusedBy.length > 0) evidence.push(`已被 ${tb.accusedBy.map((id) => seatLabel(state, id)).join('、')} 指控`);
     if (tb.votesCast.length > 0) evidence.push(`票曾落在 ${tb.votesCast.join('、')} 號身上`);
     if (tb.claimedRole) evidence.push(`公開跳${tb.claimedRole}`);
@@ -869,7 +884,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
   if (pending && target) {
     const askerSeat = state.seats.find((s) => s.playerId === pending.fromId);
     return {
-      strategy: 'defend',
+      strategy: 'defend', confidence: planConfidence(state, tb, 'defend'),
       targetId: pending.fromId,
       evidence: [`${seatLabel(state, pending.fromId)} 問我「${shortQuote(pending.text)}」`, ...evidence.filter((e) => !e.includes('剛說')).slice(0, 1)],
       question: askerSeat ? `${askerSeat.index} 號，那你自己的身分和昨晚行動呢？` : null,
@@ -886,7 +901,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
       && state.seats.find((x) => x.playerId === h.targetId)?.alive === true);
     if (wolfHit) {
       return {
-        strategy: 'reveal', targetId: wolfHit.targetId,
+        strategy: 'reveal', confidence: planConfidence(state, tb, 'reveal'), targetId: wolfHit.targetId,
         evidence: [`我查驗 ${seatLabel(state, wolfHit.targetId)} 是狼`, ...evidence.slice(0, 2)],
         question: `${seatLabel(state, wolfHit.targetId)}，你要不要跳身分解釋？`,
         stanceTargetId: wolfHit.targetId, stanceReason: '查驗結果是狼',
@@ -896,7 +911,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
       && state.seats.find((x) => x.playerId === h.targetId)?.alive === true);
     if (goodHit && target && target.playerId !== goodHit.targetId) {
       return {
-        strategy: 'protect', targetId: target.playerId,
+        strategy: 'protect', confidence: planConfidence(state, tb, 'protect'), targetId: target.playerId,
         evidence: [`${seatLabel(state, goodHit.targetId)} 我查過是好人`, ...evidence.slice(0, 2)],
         question: target ? `${target.index} 號，你推 ${seatLabel(state, goodHit.targetId)} 的理由是什麼？` : null,
         stanceTargetId: target.playerId, stanceReason: tb?.reasons[0] ?? '排除查過的好人後最可疑',
@@ -909,7 +924,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
     && ((mine?.accusedBy.length ?? 0) >= 3 || m.fakeClaim) && state.round >= 1) {
     if (!m.fakeClaim) m.fakeClaim = { targetId: target.playerId!, camp: 'wolf' };
     return {
-      strategy: 'fake_claim', targetId: m.fakeClaim.targetId,
+      strategy: 'fake_claim', confidence: planConfidence(state, tb, 'fake_claim'), targetId: m.fakeClaim.targetId,
       evidence: [`我跳預言家：查 ${seatLabel(state, m.fakeClaim.targetId)} 是狼`, ...evidence.slice(0, 2)],
       question: `${seatLabel(state, m.fakeClaim.targetId)}，你敢不敢跟我對跳？`,
       stanceTargetId: m.fakeClaim.targetId, stanceReason: '悍跳查驗帶票',
@@ -919,6 +934,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
   const strong = (tb?.score ?? 0) >= 4 || (tb?.accusedBy.length ?? 0) >= 2 || !!tb?.contradiction;
   return {
     strategy: camp === 'wolf' ? 'push' : strong ? 'interrogate' : 'probe',
+    confidence: planConfidence(state, tb, camp === 'wolf' ? 'push' : strong ? 'interrogate' : 'probe'),
     targetId: target?.playerId ?? null,
     evidence: evidence.slice(0, 3),
     question: target
@@ -937,7 +953,8 @@ function speechQualityOk(text: string, plan: AiPlan, m: AiMemory): boolean {
   if (isRepeated(text, m)) return false;
   const hasSeat = /\d+\s*號/.test(text);
   const hasEvidence = text.includes('「') || /查|票|昨晚|昨夜|出局|跳|改口|矛盾|指控|保/.test(text);
-  const hasStance = /投\s*\d+\s*號|先投|票他|票她/.test(text);
+  const hasStance = /投\s*\d+\s*號|先投|票他|票她|暫定/.test(text);
+  if (plan.confidence === 'low' && /一定是狼|就是狼|不用猜|確定是狼|鐵狼/.test(text)) return false;
   const genericOnly = ['附和別人', '避開重點', '場面話', '帶風向', '先觀察', '再看看']
     .some((w) => text.includes(w)) && !text.includes('「');
   if (genericOnly) return false;
@@ -1021,14 +1038,17 @@ function fallbackLine(state: RoomState, meId: string, role: RoleId | null): stri
       `先別急著帶票，${evText}。${plan.question ?? ''}我先投 ${t}。`,
     ],
     probe: [
-      `目前證據還薄，但${evText || '有人一直不表態'}。${plan.question ?? ''}我先投 ${t} 逼他交代。`,
-      `我不想空投，所以點名問：${evText}。${plan.question ?? ''}這輪我投 ${t}。`,
-      `資訊要靠逼出來。${evText}。${t} 你回答完，我再決定要不要改票；現在我投 ${t}。`,
+      `現在情報還不夠，我還不敢斷定誰是狼。${evText}。${plan.question ?? ''}先聽 ${t} 回答，我暫定投 ${t}，有新資訊我會改。`,
+      `剛開始我沒把握，先問清楚：${evText}。${plan.question ?? ''}如果 ${t} 答不上來我才會投他，目前只是暫定。`,
+      `我先不下結論。${evText}。${t} 你先交代，聽完我再決定票放哪；暫定 ${t}。`,
     ],
     bus: [
       `${evText}。就算他是我懷疑過的人，這輪我也投 ${t}，不保。`,
     ],
   };
+  if (plan.confidence === 'low' && (plan.strategy === 'push' || plan.strategy === 'interrogate')) {
+    frames[plan.strategy] = frames.probe;
+  }
   const pool = (frames[plan.strategy] ?? frames.probe)
     .map((x) => (changeNote ? `${changeNote}${x}` : x))
     .filter((x) => t && x.includes(t));

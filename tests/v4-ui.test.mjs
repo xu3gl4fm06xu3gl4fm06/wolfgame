@@ -175,11 +175,11 @@ test('V4U-11 大廳只顯示已入座玩家、加入即自動坐進空位', () =
 
 test('V4U-12 訊息自動捲到最新、介面不整頁滾動（分頁＋固定高度）', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('scrollTop = el.scrollHeight'), '發言訊息應自動捲到底');
+  assert.ok(game.includes('useFeedScroll'), '發言訊息捲動 hook');
   assert.ok(game.includes('chatRef'), '應有聊天捲動容器');
   assert.equal(game.includes('mobile-tabs'), false, 'V11：手機不再用分頁藏訊息');
   const lobby = read('src/views/Lobby.tsx');
-  assert.ok(lobby.includes('scrollTop = el.scrollHeight'), '大廳聊天也應自動捲到底');
+  assert.ok(lobby.includes('useFeedScroll'), '大廳聊天捲動 hook');
   const css = read('src/styles.css');
   assert.ok(/\.app-root\s*\{[^}]*height:\s*100dvh/.test(css), '整個 App 應固定視窗高度');
   assert.ok(/\.app-root\s*\{[^}]*overflow:\s*hidden/.test(css), '整頁不應滾動');

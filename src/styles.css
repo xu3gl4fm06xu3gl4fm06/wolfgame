@@ -1389,59 +1389,63 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 /* ---- 淺色模式 ---- */
 :root[data-theme='silver-moon'] {
   color-scheme: light;
-  --bg-deep:#dbe7f2; --bg-head:#16283f; --bg-card2:#c9d8e8;
+  --bg-deep:#dbe7f2; --bg-head:#c7dcee; --bg-card2:#c9d8e8;
   --panel:#eef4fa; --panel-2:#d9e6f2; --surface-3:#ffffff;
   --ink:#12202f; --ink-soft:#4c6175; --body-text:#12202f; --body-muted:#4c6175;
   --primary:#63aee8; --on-primary:#10202f; --primary-hover:#84c2f2;
   --danger:#c22e2e; --on-danger:#ffffff; --good:#2f7d57; --on-good:#ffffff;
-  --mist:#b7c9da; --link:#1d66a8; --god:#5b4a8a; --warn:#9a6508;
+  --mist:#4c6175; --link:#1d66a8; --god:#5b4a8a; --warn:#9a6508;
   --danger-soft:#f6d9d2; --on-danger-soft:#8f2d1b; --warn-soft:#f7e8bd; --on-warn-soft:#7a5205;
-  --placeholder:#71879a; --selected-bg:#16283f; --selected-text:#eef4fa;
-  --head-text:#eef4fa; --selected-muted:#b7c9da;
+  --placeholder:#71879a; --selected-bg:#b9d2ea; --selected-text:#12202f;
+  --head-text:#12202f; --selected-muted:#4c6175;
   --on-god:#ffffff;
-  --logo-disc:#16283f; --logo-fur:#e8eef5; --logo-muzzle:#c9d8e8; --logo-accent:#63aee8; --logo-eye:#c22e2e;
+  --logo-disc:#8fb8dd; --logo-fur:#e8eef5; --logo-muzzle:#c9d8e8; --logo-accent:#63aee8; --logo-eye:#c22e2e;
+  --scene-sky:#a9cbe9; --scene-mountain:#c9dcee; --scene-forest:#7fa8c9;
 }
 :root[data-theme='stamp'] {
   color-scheme: light;
-  --bg-deep:#e8e2d4; --bg-head:#171410; --bg-card2:#ddd4c2;
+  --bg-deep:#e8e2d4; --bg-head:#efe6d4; --bg-card2:#ddd4c2;
   --panel:#f7f3ea; --panel-2:#e7dfcf; --surface-3:#ffffff;
   --ink:#1d1a16; --ink-soft:#5c554b; --body-text:#1d1a16; --body-muted:#5c554b;
   --primary:#d43a2a; --on-primary:#ffffff; --primary-hover:#e5503d;
   --danger:#171410; --on-danger:#ff8a75; --good:#2f7d57; --on-good:#ffffff;
-  --mist:#c9c0b2; --link:#b32b1e; --god:#5b4a8a; --warn:#9a6508;
+  --mist:#5c554b; --link:#b32b1e; --god:#5b4a8a; --warn:#9a6508;
   --danger-soft:#f3d7d0; --on-danger-soft:#7c1d12; --warn-soft:#f7e8bd; --on-warn-soft:#7a5205;
-  --placeholder:#8a8072; --selected-bg:#171410; --selected-text:#f7f3ea;
-  --head-text:#f7f3ea; --selected-muted:#c9c0b2;
+  --placeholder:#8a8072; --selected-bg:#e8dcc4; --selected-text:#1d1a16;
+  --head-text:#1d1a16; --selected-muted:#5c554b;
   --on-god:#ffffff;
-  --logo-disc:#171410; --logo-fur:#f5f1e8; --logo-muzzle:#d8d0bd; --logo-accent:#d43a2a; --logo-eye:#d43a2a;
+  --logo-disc:#c9b896; --logo-fur:#f5f1e8; --logo-muzzle:#d8d0bd; --logo-accent:#d43a2a; --logo-eye:#d43a2a;
+  --scene-sky:#e9dcc2; --scene-mountain:#dcc9a8; --scene-forest:#b39a72;
 }
 :root[data-theme='lavender'] {
   color-scheme: light;
-  --bg-deep:#e6d9ef; --bg-head:#2c1c42; --bg-card2:#decdea;
+  --bg-deep:#e6d9ef; --bg-head:#e2d2f0; --bg-card2:#decdea;
   --panel:#f6eff9; --panel-2:#e9dcf2; --surface-3:#ffffff;
   --ink:#2a1b3d; --ink-soft:#655276; --body-text:#2a1b3d; --body-muted:#655276;
   --primary:#f0a35e; --on-primary:#2a1608; --primary-hover:#f7b87e;
   --danger:#c23b5e; --on-danger:#ffffff; --good:#2f7d57; --on-good:#ffffff;
-  --mist:#d8c6e8; --link:#8a4b9e; --god:#6d4fa1; --warn:#9a6508;
+  --mist:#655276; --link:#8a4b9e; --god:#6d4fa1; --warn:#9a6508;
   --danger-soft:#f6d7e1; --on-danger-soft:#7c1f3a; --warn-soft:#f7e8bd; --on-warn-soft:#7a5205;
-  --placeholder:#8d7a9e; --selected-bg:#2c1c42; --selected-text:#f6eff9;
-  --head-text:#f6eff9; --selected-muted:#d8c6e8;
+  --placeholder:#8d7a9e; --selected-bg:#dcc9ee; --selected-text:#2a1b3d;
+  --head-text:#2a1b3d; --selected-muted:#655276;
   --on-god:#ffffff;
-  --logo-disc:#2c1c42; --logo-fur:#f1e7f4; --logo-muzzle:#decdea; --logo-accent:#f0a35e; --logo-eye:#c23b5e;
+  --logo-disc:#b79ad4; --logo-fur:#f1e7f4; --logo-muzzle:#decdea; --logo-accent:#f0a35e; --logo-eye:#c23b5e;
+  --scene-sky:#d3bce8; --scene-mountain:#e2d2f0; --scene-forest:#9d7fbc;
 }
 :root[data-theme='milk-tea'] {
   color-scheme: light;
-  --bg-deep:#e9dcc8; --bg-head:#4a3421; --bg-card2:#dcc7a8;
+  --bg-deep:#e9dcc8; --bg-head:#ecd9ba; --bg-card2:#dcc7a8;
   --panel:#fbf4e6; --panel-2:#f0e2c8; --surface-3:#fffaf0;
   --ink:#38271a; --ink-soft:#77624e; --body-text:#38271a; --body-muted:#77624e;
   --primary:#a86428; --on-primary:#ffffff; --primary-hover:#bc7534;
   --danger:#b03a2e; --on-danger:#ffffff; --good:#3f7045; --on-good:#ffffff;
-  --mist:#e3d0b4; --link:#96551f; --god:#6d4fa1; --warn:#8a5f08;
+  --mist:#77624e; --link:#96551f; --god:#6d4fa1; --warn:#8a5f08;
   --danger-soft:#f3d9d2; --on-danger-soft:#7c241a; --warn-soft:#f7e8bd; --on-warn-soft:#7a5205;
-  --placeholder:#9a866c; --selected-bg:#4a3421; --selected-text:#fbf4e6;
-  --head-text:#fbf4e6; --selected-muted:#e3d0b4;
+  --placeholder:#9a866c; --selected-bg:#e6cfa8; --selected-text:#38271a;
+  --head-text:#38271a; --selected-muted:#77624e;
   --on-god:#ffffff;
-  --logo-disc:#4a3421; --logo-fur:#fbf4e6; --logo-muzzle:#e8d5b5; --logo-accent:#c47b3a; --logo-eye:#b03a2e;
+  --logo-disc:#c39a68; --logo-fur:#fbf4e6; --logo-muzzle:#e8d5b5; --logo-accent:#c47b3a; --logo-eye:#b03a2e;
+  --scene-sky:#e8cf9f; --scene-mountain:#ecd9ba; --scene-forest:#a97f4f;
 }
 
 /* ---- 共用映射：V7 變數接到主題 token ---- */
@@ -1467,6 +1471,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --villager: var(--good);
   --third: var(--warn);
   --on-accent: var(--on-primary);
+  --scene-sky: var(--logo-disc);
+  --scene-mountain: var(--panel-2);
+  --scene-forest: var(--bg-head);
 }
 body {
   background:
@@ -2628,4 +2635,39 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .player-chip-avatar { width: 42px; height: 42px; }
   .player-chip-seat { right: -3px; }
   .game-scene-soon .game-scene-svg { height: 104px; }
+}
+
+/* V15 實玩修正：淺色協調＋間距/遮擋稽核＋新訊息提示 */
+.chatroom-head { gap: 8px; }
+.chatroom-status { min-width: 0; }
+.chatroom-status strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chatroom-status > span { flex: none; }
+.role-chip { max-width: 34vw; }
+.role-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flag-row { flex-wrap: wrap; overflow: visible; padding: 8px 12px 2px; gap: 6px; }
+.flag-row .public-flag { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; }
+.feed { padding-bottom: 18px; scroll-padding-bottom: 18px; position: relative; }
+.feed-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.feed-wrap .feed { flex: 1; }
+.new-msg-btn {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: 12px; z-index: 5;
+  border: none; border-radius: 999px; padding: 9px 18px; font: inherit; font-weight: 900;
+  background: var(--primary); color: var(--on-primary); box-shadow: 0 6px 0 rgba(0,0,0,.22);
+}
+.new-msg-btn:active { transform: translateX(-50%) scale(.95); }
+.action-dock { margin-top: 2px; }
+.dock-over { gap: 10px; }
+.hub-head { position: relative; z-index: 2; padding-bottom: 16px; }
+.hub-head-main { min-width: 0; }
+.hub-sub { line-height: 1.45; }
+.game-card-body { padding-top: 44px; }
+.game-card-body-soon { padding-top: 16px; }
+.game-card-tag { max-width: calc(100% - 130px); overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .hub-head { padding: 14px 12px 14px; }
+  .hub-title { font-size: 1.9rem; }
+  .game-card-body { padding-top: 38px; }
+  .game-card-tag { max-width: calc(100% - 118px); font-size: .8rem; }
+  .chatroom-head .view-head-actions { flex: none; }
+  .role-chip { max-width: 30vw; }
 }

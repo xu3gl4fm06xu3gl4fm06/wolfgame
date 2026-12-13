@@ -9,6 +9,7 @@ import manualMd from '../content/manual.md?raw';
 import { cls, seatCount, totalOf } from '../helpers.js';
 import { formatClock } from '../labels.js';
 import { IconBook, IconClose, PlayerAvatar } from '../components/Icons.js';
+import { useFeedScroll } from '../useFeedScroll.js';
 
 interface Props {
   state: PublicState;
@@ -45,13 +46,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
 
   const seatIndexByPlayerId = new Map(seatedPlayers.map((s) => [s.playerId as string, s.index]));
   const lobbyMessages = state.messages.filter((m) => m.channel === 'lobby_chat');
-  const chatRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = chatRef.current;
-    if (!el) return;
-    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; }); });
-    return () => window.cancelAnimationFrame(raf);
-  }, [lobbyMessages]);
+  const { ref: chatRef, onScroll: onFeedScroll, hasNew, scrollToBottom } = useFeedScroll(lobbyMessages, self.playerId);
 
 
   const sendLobbyChat = (e: FormEvent) => {
@@ -152,7 +147,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
       </div>
 
       {/* 大廳聊天佔滿主要畫面 */}
-      <div className="feed" ref={chatRef} aria-live="polite">
+      <div className="feed-wrap"><div className="feed" ref={chatRef} onScroll={onFeedScroll} aria-live="polite">
         {lobbyMessages.length === 0 ? (
           <p className="log-empty">尚無聊天訊息，打聲招呼吧。開局後聊天會清空。</p>
         ) : lobbyMessages.map((m, i) => {
@@ -170,6 +165,8 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
             </div>
           );
         })}
+      </div>
+        {hasNew && <button type="button" className="new-msg-btn" onClick={scrollToBottom}>有新訊息 ↓</button>}
       </div>
 
       {/* 底部操作區：準備／設定／開局，輸入框在最底 */}
