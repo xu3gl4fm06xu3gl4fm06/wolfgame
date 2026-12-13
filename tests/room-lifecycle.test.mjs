@@ -412,9 +412,9 @@ test('案例 4 踢人：主持踢 B 收到 kicked、舊 cookie NO_SESSION、換�
 });
 
 // ---------------------------------------------------------------------------
-// 案例 5：個人離開（座位釋放／換名重進／主持移交／遊戲中 PHASE_NOT_ALLOWED）
+// 案例 5：個人離開（座位釋放／換名重進／主持移交／遊戲中可離開且主持移交）
 // ---------------------------------------------------------------------------
-test('案例 5 個人離開：leave_room 釋放座位、換名重進、主持移交；遊戲中 PHASE_NOT_ALLOWED', async (t) => {
+test('案例 5 個人離開：leave_room 釋放座位、換名重進、主持移交；遊戲中可離開（V16）', async (t) => {
   if (!PW) { t.skip('TEST_PASSWORD 未設定，整合測試略過'); return; }
   const { proc, base } = await startServer();
   const conns = [];
@@ -449,12 +449,11 @@ test('案例 5 個人離開：leave_room 釋放座位、換名重進、主持移
     const hostMoved = await waitFor(() => stillSeated.some((c) => c.state?.self?.isHost === true), 2500);
     assert.equal(hostMoved, true, '主持離開後應移交給仍在座者');
 
-    // 開局（剩 5 人）→ 遊戲中 leave_room → PHASE_NOT_ALLOWED
+    // 開局（剩 5 人）→ 遊戲中 leave_room → V16 允許離開（座位保留供同暱稱接回）
     await beginGame(stillSeated);
     const inGameAck = await emitWithAck(C, 'leave_room');
     assert.ok(inGameAck, 'leave_room 應回 ack');
-    assert.equal(inGameAck.ok, false);
-    assert.equal(inGameAck.error?.code, 'PHASE_NOT_ALLOWED', '遊戲中不可離開');
+    assert.equal(inGameAck.ok, true, 'V16：遊戲中可離開，不再被 PHASE_NOT_ALLOWED 卡住');
   } finally {
     cleanup(proc, conns);
   }

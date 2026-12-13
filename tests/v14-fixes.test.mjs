@@ -26,16 +26,16 @@ test('V14-2 層級：登入/遊戲室無狼人殺說明書與版權，狼人殺�
   assert.ok(read('src/views/Lobby.tsx').includes('遊玩說明'), '說明書在狼人殺大廳');
 });
 
-test('V14-3 BGM 分層三曲皆免費授權，版權聲明依新曲重寫', () => {
+test('V14-3 BGM 分層：遊戲室新增曲，狼人殺原本兩首不動，版權聲明照實寫', () => {
   const bgm = read('src/bgm.ts');
   for (const scene of ["'hub'", "'wolfLobby'", "'wolfGame'"]) assert.ok(bgm.includes(scene), `場景 ${scene}`);
-  for (const f of ['bgm-hub.mp3', 'bgm-wolf-lobby.mp3', 'bgm-wolf-game.mp3']) {
+  for (const f of ['bgm-hub.mp3', 'bgm-party-lobby.mp3', 'bgm-main.mp3']) {
     assert.ok(existsSync(new URL(`../public/audio/${f}`, import.meta.url)), `${f} 存在`);
   }
   const cr = read('src/content/copyright.md');
-  for (const name of ['Carefree', 'Sneaky Snitch', 'Darkest Child', 'Kevin MacLeod', 'CC BY 4.0', 'creativecommons.org/licenses/by/4.0']) {
+  for (const name of ['Carefree', 'Kevin MacLeod', 'CC BY 4.0', 'creativecommons.org/licenses/by/4.0', '恐怖BGM', 'EigHt']) {
     assert.ok(cr.includes(name), `版權聲明應標註 ${name}`);
   }
-  assert.equal(cr.includes('恐怖BGM'), false, '舊曲目應移除');
-  assert.equal(cr.includes('EigHt'), false, '舊曲目應移除');
+  assert.equal(cr.includes('Sneaky Snitch'), false, 'V14 誤換的大廳曲應移除');
+  assert.equal(cr.includes('Darkest Child'), false, 'V14 誤換的對局曲應移除');
 });

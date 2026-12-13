@@ -32,25 +32,37 @@
 
 ## 第三條　音樂著作之利用
 
-一、本站背景音樂依層級分開使用，皆為免費授權音樂：
+一、本網站背景音樂依層級分開使用：
 
-（一）網站層（暴牙遊戲室）：《Carefree》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Carefree.mp3
+（一）網站層（暴牙遊戲室，遊戲選擇界面）：《Carefree》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Carefree.mp3
 
-（二）狼人殺大廳：《Sneaky Snitch》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Sneaky%20Snitch.mp3
+（二）狼人殺對局（原本第 1 首）：《恐怖音乐：精神病者》（原標題）／YouTube 頻道「恐怖BGM - Topic」／https://music.youtube.com/watch?v=5UT3ANQ-tkQ
 
-（三）狼人殺對局：《Darkest Child》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Darkest%20Child.mp3
+（三）狼人殺大廳（原本第 2 首）：《【フリーBGM】廃墟のアリス人形【ダークメルヘン・戦闘・かっこいい・疾走感】》／作者 EigHt／https://music.youtube.com/watch?v=QsQT4D826ug
 
-二、前開音樂依 Creative Commons Attribution 4.0 International（CC BY 4.0）授權使用：
+二、網站層音樂《Carefree》依 Creative Commons Attribution 4.0 International（CC BY 4.0）授權使用：
 
-> "Carefree" / "Sneaky Snitch" / "Darkest Child" Kevin MacLeod (incompetech.com)
+> "Carefree" Kevin MacLeod (incompetech.com)
 > Licensed under Creative Commons: By Attribution 4.0
 > https://creativecommons.org/licenses/by/4.0/
 
 本站已於本條標註曲名、作者與授權連結；音檔僅經格式轉換（96 kbps MP3）與尾端漸弱處理以利循環播放，未為其他改作。音樂之著作權仍屬原作者所有，本站不主張任何權利。
 
-三、本站僅將前開音樂作為網站與遊戲背景播放；不將音樂獨立製作成商品、不販售、不出租、不廣告。使用者不得自本站擷取、下載或再散布音樂；如需使用，請逕依 CC BY 4.0 授權自原作者網站取得並標註署名。
+三、狼人殺原本兩首音樂之詞曲著作、錄音著作、表演、母帶及其他相關權利，依著作權法第二十二條、第二十六條之一、第二十八條之一等規定，屬各該權利人所有。本站不主張任何權利，亦不宣稱取得授權、代理或讓與。
 
-四、支持原作者：請透過 incompetech.com 收聽、贊助 Kevin MacLeod 之其他作品。
+四、本站僅將前開音樂作為網站與遊戲背景，於遊戲室、大廳與對局中播放；不將音樂獨立製作成商品、不販售、不出租、不授權、不廣告或為其他商業利用。
+
+五、本站之利用行為，其目的為非營利之親友娛樂，無商業目的；所利用之音樂為已公開發表之著作；利用之質量及比例有限；利用結果對該著作之潛在市場與現在價值之影響有限。依著作權法第六十五條第二項規定，本站主張應屬合理使用之範疇。
+
+六、惟合理使用應就個案一切情狀判斷，本站不為「當然構成合理使用」之絕對保證。如權利人認為本站利用逾越合理範圍，請依第六條聯絡，本站將立即停止使用並移除相關音檔。
+
+七、授權狀態之揭露：
+
+（一）狼人殺第 1 首之實際權利人及授權狀態，本站無法自公開頁面完全確認；本站已標示其來源，並無隱匿。
+
+（二）狼人殺第 2 首為原作者 EigHt 標示之「フリーBGM」（免費 BGM）；其使用條件、credit 方式及可否再散布，應依原作者公告為準，本站已標註作者與出處。
+
+八、支持正版：請透過 YouTube Music、官方串流平台或官方實體／數位發行收聽、購買；請支持原作者、表演者及權利人。非經權利人同意，不得自本站擷取、下載或再散布音樂；網站層音樂如需使用，請逕依 CC BY 4.0 授權自原作者網站取得並標註署名。
 
 ---
 

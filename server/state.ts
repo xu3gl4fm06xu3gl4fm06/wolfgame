@@ -153,12 +153,95 @@ export function releaseSeat(seat: Seat): void {
   seat.isAi = false;
 }
 
-/** 若目前沒有任何主持人，把第一個在座者設為主持人。 */
+/** 若目前沒有任何主持人，把第一個在座者設為主持人（在線真人優先）。 */
 export function assignHostIfNeeded(s: RoomState): void {
   if (s.seats.some((seat) => seat.isHost)) return;
   // V3：AI 不可被指派為主持人（AI 沒有 socket，無法操作主持人功能）。
-  const first = seatedPlayers(s).find((seat) => seat.isAi !== true);
+  const humans = seatedPlayers(s).filter((seat) => seat.isAi !== true);
+  const first = humans.find((seat) => seat.online) ?? humans[0];
   if (first) first.isHost = true;
+}
+
+/**
+ * V16：主持人離線／登出時立刻移交給在線真人，避免房間被殭屍主持人卡住
+ * （主持專屬的開局／配置／關房沒人能按）。無人在線時保留原主持人，
+ * 等本人同暱稱重連接回或全員離線閒置重置。
+ */
+export function ensureOnlineHost(s: RoomState, force = false): void {
+  const host = s.seats.find((seat) => seat.isHost);
+  if (host && host.online && host.isAi !== true) return;
+  // 遊戲進行中主持人只是斷線（非登出／離開）時保留主持身分供同暱稱接回（V4S-9）；
+  // 對局由引擎自動推進，不會因主持離線卡住。WAITING／GAME_OVER 或明確登出（force）才移交。
+  if (host && !force && s.phase !== 'WAITING' && s.phase !== 'GAME_OVER') return;
+  const next = seatedPlayers(s).find((seat) => seat.online && seat.isAi !== true);
+  if (!next) { assignHostIfNeeded(s); return; }
+  for (const seat of s.seats) seat.isHost = false;
+  next.isHost = true;
+}
+
+/**
+ * V16：同暱稱重連接回座位時 playerId 換成新 session，遊戲內所有以舊 id
+ * 記錄的引用（發言隊列、投票、夜間行動、技能紀錄、訊息寄件者…）一併改寫，
+ * 否則流程會等一個不存在的 playerId 而卡死。
+ */
+export function remapPlayerId(s: RoomState, oldId: string, newId: string): void {
+  if (oldId === newId) return;
+  const id = (v: string | null): string | null => (v === oldId ? newId : v);
+  const arr = (a: string[]): string[] => a.map((v) => (v === oldId ? newId : v));
+  const tuple = (t: [string, string] | null): [string, string] | null =>
+    t ? [t[0] === oldId ? newId : t[0], t[1] === oldId ? newId : t[1]] : null;
+  const record = <T,>(r: Record<string, T>, mapValue?: (v: T) => T): Record<string, T> => {
+    const out: Record<string, T> = {};
+    for (const [k, v] of Object.entries(r)) {
+      out[k === oldId ? newId : k] = mapValue ? mapValue(v) : v;
+    }
+    return out;
+  };
+
+  s.speechQueue = arr(s.speechQueue);
+  s.currentSpeakerId = id(s.currentSpeakerId);
+  s.lovers = tuple(s.lovers);
+  s.ghostPair = tuple(s.ghostPair);
+  s.silencedNextDay = id(s.silencedNextDay);
+  s.silencedThisDay = id(s.silencedThisDay);
+  s.crowCurseForVote = id(s.crowCurseForVote);
+  s.substituteId = id(s.substituteId);
+  s.hunterPending = id(s.hunterPending);
+  s.exileTarget = id(s.exileTarget);
+  s.sheriffId = id(s.sheriffId);
+  s.pkCandidates = arr(s.pkCandidates);
+  s.lastWordsQueue = arr(s.lastWordsQueue);
+  s.killedTonight = arr(s.killedTonight);
+  s.votes = record(s.votes, (v) => id(v));
+  s.nightSubmitted = record(s.nightSubmitted);
+  s.seerHistory = record(s.seerHistory, (list) =>
+    list.map((r) => ({ ...r, targetId: r.targetId === oldId ? newId : r.targetId })));
+  s.idiotRevealed = record(s.idiotRevealed);
+  s.elderSilenceUsed = record(s.elderSilenceUsed);
+  s.knightDuelUsed = record(s.knightDuelUsed);
+  s.detectiveUsed = record(s.detectiveUsed);
+  s.ghostUsed = record(s.ghostUsed);
+  if (s.revealedRoles) s.revealedRoles = record(s.revealedRoles);
+
+  const na = s.nightActions;
+  na.guardTarget = id(na.guardTarget);
+  na.lastGuardTarget = id(na.lastGuardTarget);
+  na.wolfVotes = record(na.wolfVotes, (v) => id(v));
+  na.wolfTarget = id(na.wolfTarget);
+  na.witchSaveTarget = id(na.witchSaveTarget);
+  na.witchPoisonTarget = id(na.witchPoisonTarget);
+  na.seerResults = record(na.seerResults, (r) => ({ ...r, targetId: r.targetId === oldId ? newId : r.targetId }));
+  na.poisonedVictims = arr(na.poisonedVictims);
+  na.crowTarget = id(na.crowTarget);
+  na.beautyCharmTarget = id(na.beautyCharmTarget);
+  na.detectiveResults = record(na.detectiveResults, (r) => ({ ...r, targetId: r.targetId === oldId ? newId : r.targetId }));
+  na.jailTarget = id(na.jailTarget);
+  na.lastJailTarget = id(na.lastJailTarget);
+
+  for (const m of s.messages) {
+    if (m.senderId === oldId) m.senderId = newId;
+    if (m.ghostViewers) m.ghostViewers = tuple(m.ghostViewers) as [string, string];
+  }
 }
 
 export function livingPlayers(s: RoomState): Seat[] {

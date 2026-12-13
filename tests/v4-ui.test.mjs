@@ -101,18 +101,19 @@ test('V4U-6 網站標誌：有狼頭 SVG 與 favicon，登入頁顯示標誌', (
 test('V4U-7 V14 BGM 分層：遊戲室網站曲、狼人殺大廳/對局專屬曲', () => {
   const bgm = read('src/bgm.ts');
   assert.ok(bgm.includes("hub: { url: '/audio/bgm-hub.mp3'"), '網站層曲目');
-  assert.ok(bgm.includes("wolfLobby: { url: '/audio/bgm-wolf-lobby.mp3'"), '狼人殺大廳曲目');
-  assert.ok(bgm.includes("wolfGame: { url: '/audio/bgm-wolf-game.mp3'"), '狼人殺對局曲目');
+  assert.ok(bgm.includes("wolfLobby: { url: '/audio/bgm-party-lobby.mp3'"), '狼人殺大廳曲目');
+  assert.ok(bgm.includes("wolfGame: { url: '/audio/bgm-main.mp3'"), '狼人殺對局曲目');
   assert.ok(bgm.includes('loop = true'), '應循環播放');
   assert.ok(bgm.includes('FADE_OUT_MS') && bgm.includes('FADE_IN_MS'), '切換應有淡入淡出');
   const app = read('src/App.tsx');
   assert.ok(app.includes("view === 'hub' ? 'hub' : view === 'lobby' ? 'wolfLobby' : 'wolfGame'"), '依層級切換 BGM');
   assert.ok(app.includes('label="網站 BGM"') && app.includes('label="狼人殺 BGM"'), 'BGM 控制依層級標示');
-  for (const f of ['public/audio/bgm-hub.mp3', 'public/audio/bgm-wolf-lobby.mp3', 'public/audio/bgm-wolf-game.mp3']) {
+  for (const f of ['public/audio/bgm-hub.mp3', 'public/audio/bgm-party-lobby.mp3', 'public/audio/bgm-main.mp3']) {
     assert.ok(existsSync(path.join(ROOT, f)), `${f} 應存在`);
     assert.ok(statSync(path.join(ROOT, f)).size > 500000, `${f} 應為正常長度的音檔`);
   }
-  assert.equal(existsSync(path.join(ROOT, 'public/audio/bgm-main.mp3')), false, '舊曲目應移除');
+  assert.equal(existsSync(path.join(ROOT, 'public/audio/bgm-wolf-game.mp3')), false, 'V14 誤換的對局曲應移除，狼人殺用原本第 1 首');
+  assert.equal(existsSync(path.join(ROOT, 'public/audio/bgm-wolf-lobby.mp3')), false, 'V14 誤換的大廳曲應移除，狼人殺用原本第 2 首');
 });
 
 test('V4U-7b 靜音按鈕只有喇叭圖示，沒有多餘文字', () => {
@@ -203,11 +204,11 @@ test('V4U-14 V12 訊息流永遠可見、輸入框在最底', () => {
   assert.ok(css.includes('.player-strip'), '玩家頭像列');
 });
 
-test('V4U-15 V14 三首免費授權 BGM 大小合理（96kbps）', () => {
+test('V4U-15 BGM 大小合理（遊戲室新曲＋狼人殺原本兩首）', () => {
   const hub = statSync(path.join(ROOT, 'public/audio/bgm-hub.mp3')).size;
-  const lobby = statSync(path.join(ROOT, 'public/audio/bgm-wolf-lobby.mp3')).size;
-  const game = statSync(path.join(ROOT, 'public/audio/bgm-wolf-game.mp3')).size;
+  const lobby = statSync(path.join(ROOT, 'public/audio/bgm-party-lobby.mp3')).size;
+  const game = statSync(path.join(ROOT, 'public/audio/bgm-main.mp3')).size;
   assert.ok(hub > 2e6 && hub < 3e6, `Carefree 約 2.4MB，實際 ${hub}`);
-  assert.ok(lobby > 1.2e6 && lobby < 2e6, `Sneaky Snitch 約 1.6MB，實際 ${lobby}`);
-  assert.ok(game > 2.4e6 && game < 3.4e6, `Darkest Child 約 2.8MB，實際 ${game}`);
+  assert.ok(lobby > 4e6 && lobby < 6e6, `狼人殺大廳原本第 2 首約 5.4MB，實際 ${lobby}`);
+  assert.ok(game > 3.5e6 && game < 5e6, `狼人殺對局原本第 1 首約 4.3MB，實際 ${game}`);
 });

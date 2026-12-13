@@ -1,8 +1,8 @@
-// V14 BGM 分層：網站層與遊戲層各有自己的曲目，互不混用。
-//   - hub       ：暴牙遊戲室（網站層，輕鬆遊戲廳氛圍）
-//   - wolfLobby ：狼人殺大廳（懸疑但輕快，等待開局）
-//   - wolfGame  ：狼人殺對局（夜晚懸疑）
-// 曲目皆為免費授權音樂，曲名／作者／來源／授權見 src/content/copyright.md。
+// BGM 分層：新增曲目只加在遊戲選擇界面（暴牙遊戲室），狼人殺原本兩首不動。
+//   - hub       ：暴牙遊戲室新增網站 BGM《Carefree》Kevin MacLeod，CC BY 4.0。
+//   - wolfLobby ：狼人殺大廳原本第 2 首（bgm-party-lobby.mp3），音量基準照舊。
+//   - wolfGame  ：狼人殺對局原本第 1 首（bgm-main.mp3），音量基準照舊。
+// 曲名／作者／來源／授權見 src/content/copyright.md。
 // 登入頁不播；回到輸入密碼畫面立即停止；音量滑桿與靜音共用同一設定。
 import { subscribeMuted, getMuted } from './audio.js';
 
@@ -16,8 +16,8 @@ interface TrackDef {
 
 const TRACKS: Record<TrackKey, TrackDef> = {
   hub: { url: '/audio/bgm-hub.mp3', volume: 0.42 },
-  wolfLobby: { url: '/audio/bgm-wolf-lobby.mp3', volume: 0.46 },
-  wolfGame: { url: '/audio/bgm-wolf-game.mp3', volume: 0.5 },
+  wolfLobby: { url: '/audio/bgm-party-lobby.mp3', volume: 0.48 },
+  wolfGame: { url: '/audio/bgm-main.mp3', volume: 0.52 },
 };
 
 const FADE_OUT_MS = 420;

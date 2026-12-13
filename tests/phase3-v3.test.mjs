@@ -104,13 +104,13 @@ test('V3-6 配色為陰森低對比：不得使用鮮豔高飽和色', () => {
 
 // ---------- 第 23 項（V4 更新）：BGM 素材存在、已裁尾，且依模式分軌 ----------
 test('V3-7 V14 BGM 素材存在且分層（網站/狼人殺大廳/對局）', () => {
-  for (const f of ['bgm-hub.mp3', 'bgm-wolf-lobby.mp3', 'bgm-wolf-game.mp3']) {
+  for (const f of ['bgm-hub.mp3', 'bgm-party-lobby.mp3', 'bgm-main.mp3']) {
     const fp = path.join(ROOT, 'public/audio', f);
     assert.ok(existsSync(fp), `應有 BGM 素材 public/audio/${f}`);
     assert.ok(statSync(fp).size > 100000, 'BGM 檔案不應為空');
   }
   const src = read('src/bgm.ts');
-  assert.ok(src.includes('/audio/bgm-hub.mp3') && src.includes('/audio/bgm-wolf-lobby.mp3') && src.includes('/audio/bgm-wolf-game.mp3'));
+  assert.ok(src.includes('/audio/bgm-hub.mp3') && src.includes('/audio/bgm-party-lobby.mp3') && src.includes('/audio/bgm-main.mp3'));
   assert.ok(src.includes('loop'), 'BGM 應循環播放');
   const app = read('src/App.tsx');
   assert.ok(app.includes('setBgmScene'), 'App 應依層級設定 BGM 場景');

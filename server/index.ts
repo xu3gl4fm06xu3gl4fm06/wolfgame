@@ -24,7 +24,8 @@ import {
 import { createBanStore, isValidIp } from './banStore.js';
 import {
   getState, resetState, findSeatByPlayerId, findSeatByNickname, seatedPlayers,
-  livingPlayers, nicknameOf, pushMessage, canStartGame, cloneConfig, releaseSeat, assignHostIfNeeded,
+  livingPlayers, nicknameOf, pushMessage, canStartGame, cloneConfig, releaseSeat,
+  ensureOnlineHost, remapPlayerId,
 } from './state.js';
 import { createBroadcaster } from './broadcast.js';
 import { withGuard, assertSpeakAllowed, assertDeadChatAllowed, assertLobbyChatAllowed, assertGhostChatAllowed } from './middleware.js';
@@ -195,8 +196,12 @@ app.post('/api/login', (req, res) => {
   res.status(200).json({ ok: true });
 });
 
-// 登出：清掉 cookie；伺服端 session 失效由 epoch／revoked 機制把關。
-app.post('/api/logout', (_req, res) => {
+// 登出：清掉 cookie，並在伺服端作廢 session、釋放座位、移交主持、切斷該 session 連線。
+// V16 修正：舊版只清 cookie，已登出的主持人座位／暱稱仍被占用，房間被殭屍主持人卡住。
+app.post('/api/logout', (req, res) => {
+  const raw = parseCookie(req.headers.cookie)[SESSION_COOKIE];
+  const session = raw ? verifySession(raw) : null;
+  if (session) detachPlayer(session.sessionId);
   const cookie = [
     `${SESSION_COOKIE}=`,
     'Max-Age=0',
@@ -462,7 +467,11 @@ let disconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
 function anySeatedOnline(): boolean {
   // V4 修正：AI 座位永遠 online，若計入會讓「20 分鐘閒置清空」永遠不觸發。
-  return seatedPlayers(getState()).some((s) => s.online && !isAiPlayer(s.playerId));
+  // V16：online 旗標可能殘留（關分頁偵測延遲／殭屍連線），以是否真的有活連線為準，
+  // 否則全員已離線房間永遠不閒置重置。
+  return seatedPlayers(getState()).some(
+    (s) => s.online && !isAiPlayer(s.playerId) && hasLiveSocket(s.playerId),
+  );
 }
 
 function cancelIdleTimer(): void {
@@ -482,10 +491,10 @@ function clearSeatTtl(playerId: string): void {
   if (t) { clearTimeout(t); seatTtlTimers.delete(playerId); }
 }
 
-/** 只在 WAITING 且該座位存在且 offline 時排 TTL；遊戲中斷線保留座位供重連。 */
+/** WAITING／GAME_OVER 且該座位 offline 時排 TTL 釋放；遊戲進行中斷線保留座位供重連。 */
 function scheduleSeatTtl(playerId: string, phase: Phase): void {
   clearSeatTtl(playerId);
-  if (phase !== 'WAITING') return;
+  if (phase !== 'WAITING' && phase !== 'GAME_OVER') return;
   const seat = findSeatByPlayerId(getState(), playerId);
   if (!seat || seat.online) return;
   const timer = setTimeout(() => {
@@ -493,9 +502,8 @@ function scheduleSeatTtl(playerId: string, phase: Phase): void {
     const s = getState();
     const target = findSeatByPlayerId(s, playerId);
     if (!target || target.online) return;
-    const wasHost = target.isHost;
     releaseSeat(target);
-    if (wasHost) assignHostIfNeeded(s);
+    ensureOnlineHost(s);
     socketIds.delete(playerId);
     clearSeatTtl(playerId);
     broadcaster.broadcast();
@@ -569,10 +577,62 @@ function cancelSpeakerGrace(playerId: string): void {
 
 function finishAttach(state: RoomState, playerId: string, socketId: string): void {
   cancelSpeakerGrace(playerId);
-  assignHostIfNeeded(state);
+  ensureOnlineHost(state);
   addSocketId(playerId, socketId);
   clearSeatTtl(playerId);
   cancelIdleTimer();
+}
+
+/** 持麥者離線／登出：8 秒重連寬限，逾時自動換下一位，避免不限時發言永久卡住。 */
+function scheduleSpeakerGrace(playerId: string): void {
+  const state = getState();
+  if (!((state.phase === 'DAY_SPEECH' || state.phase === 'LAST_WORDS')
+    && state.currentSpeakerId === playerId)) return;
+  cancelSpeakerGrace(playerId);
+  const token = state.phaseToken;
+  const timer = setTimeout(() => {
+    speakerGraceTimers.delete(playerId);
+    const cur = getState();
+    if (cur.currentSpeakerId !== playerId) return;
+    if (cur.phaseToken !== token) return;
+    if (cur.phase !== 'DAY_SPEECH' && cur.phase !== 'LAST_WORDS') return;
+    engine.apply({ type: cur.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
+  }, 8000);
+  speakerGraceTimers.set(playerId, timer);
+}
+
+/**
+ * V16：登出／主動離開的統一清理（/api/logout 與 leave_room 共用）。
+ * - WAITING／GAME_OVER：直接釋放座位，暱稱立刻可重用。
+ * - 遊戲進行中：座位保留供同暱稱重連接回（角色／票型不消失），但標離線。
+ * - 一律作廢 session、清 socket 對應、主持移交給在線真人、切斷該 session 所有連線。
+ * 舊版 logout 只清 cookie、leave_room 遊戲中被擋，已登出的主持人因此卡住房間。
+ */
+function detachPlayer(playerId: string): void {
+  const state = getState();
+  const seat = findSeatByPlayerId(state, playerId);
+  if (seat) {
+    if (state.phase === 'WAITING' || state.phase === 'GAME_OVER') {
+      releaseSeat(seat);
+    } else {
+      seat.online = false;
+      scheduleSpeakerGrace(playerId);
+    }
+  }
+  revokeSession(playerId);
+  socketIds.delete(playerId);
+  clearSeatTtl(playerId);
+  ensureOnlineHost(state, true); // 明確登出／離開：遊戲中也移交主持
+  io.sockets.sockets.forEach((sock) => {
+    if (sock.data.sessionId === playerId || sock.data.playerId === playerId) {
+      sock.data.playerId = undefined;
+      sock.data.sessionId = undefined;
+      sock.data.nickname = undefined;
+      sock.disconnect(true);
+    }
+  });
+  broadcaster.broadcast();
+  maybeScheduleIdle();
 }
 
 /**
@@ -607,12 +667,19 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     if (oldPlayerId) {
       clearSeatTtl(oldPlayerId);
       socketIds.delete(oldPlayerId);
+      // V16：遊戲內引用（發言隊列／投票／夜間行動…）改寫到新 session，避免流程卡死。
+      remapPlayerId(state, oldPlayerId, playerId);
     }
     sameNick.playerId = playerId;
     sameNick.nickname = nickname;
     sameNick.online = true;
-    // 等待大廳的接管不繼承主持人；遊戲進行中則保留原主持人（否則沒人能關房／推進）。
-    if (state.phase === 'WAITING') sameNick.isHost = false;
+    // 等待大廳接管：若已有其他在線真人，主持已移交給在線者，不搶回；
+    // 無其他在線者（例如主持人登出後自己回來）則保留主持。遊戲中保留原主持身分，
+    // 但 finishAttach 的 ensureOnlineHost 會在主持離線時已先移交給在線者。
+    if (state.phase === 'WAITING'
+      && seatedPlayers(state).some((x) => x !== sameNick && x.online && x.isAi !== true)) {
+      sameNick.isHost = false;
+    }
     finishAttach(state, playerId, socketId);
     return { ok: true };
   }
@@ -740,37 +807,17 @@ io.on('connection', (socket) => {
     hardResetRoom('host_closed');
   });
 
-  // ---- 新增：個人離開（WAITING / GAME_OVER）----
+  // ---- 個人離開／登出（任何階段）----
+  // V16：遊戲中也允許離開（座位保留供同暱稱接回、主持移交在線者），
+  // 不再因 PHASE_NOT_ALLOWED 讓已登出的人卡住房間。
   on('leave_room', (...args: any[]) => {
     const { ack } = splitArgs(args);
-    const state = getState();
-    if (state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
-      replyAck(ack, {
-        ok: false,
-        error: { code: 'PHASE_NOT_ALLOWED', message: '遊戲進行中不可離開，請等本局結束或由主持人關閉' },
-      });
-      return;
-    }
     const playerId = socket.data.playerId;
-    if (playerId) {
-      const me = findSeatByPlayerId(state, playerId);
-      if (me) {
-        const wasHost = me.isHost;
-        releaseSeat(me);
-        if (wasHost) assignHostIfNeeded(state);
-      }
-      // 離開後舊 session 失效：前端會 POST /api/logout 清 cookie，
-      // 伺服端也作廢該 sessionId，避免舊 cookie 被保留直接重用（案例 6）。
-      revokeSession(playerId);
-      socketIds.delete(playerId);
-      clearSeatTtl(playerId);
-    }
+    replyAck(ack, { ok: true });
+    if (playerId) detachPlayer(playerId);
     socket.data.playerId = undefined;
     socket.data.sessionId = undefined;
     socket.data.nickname = undefined;
-    broadcaster.broadcast();
-    maybeScheduleIdle();
-    replyAck(ack, { ok: true });
   });
 
   // ---- 新增：主持人踢人（僅 WAITING）----
@@ -798,9 +845,8 @@ io.on('connection', (socket) => {
       return;
     }
     const targetSessionId = targetId; // 座位 playerId 即該玩家的 sessionId
-    const wasHost = target.isHost;
     releaseSeat(target);
-    if (wasHost) assignHostIfNeeded(state);
+    ensureOnlineHost(state);
     revokeSession(targetSessionId);
     socketIds.delete(targetId);
     clearSeatTtl(targetId);
@@ -846,9 +892,8 @@ io.on('connection', (socket) => {
     if (state.phase !== 'WAITING') { socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '開局後不可離座' }); return; }
     const me = findSeatByPlayerId(state, playerId);
     if (me) {
-      const wasHost = me.isHost;
       releaseSeat(me); // Bug 6：不清 socket.data.playerId，保留身分才能再 sit
-      if (wasHost) assignHostIfNeeded(state);
+      ensureOnlineHost(state);
     }
     broadcaster.broadcast();
     // 此人仍在線但未入座，保留 socket 對應才能收到後續 state_update；
@@ -869,8 +914,8 @@ io.on('connection', (socket) => {
     const me = findSeatByPlayerId(state, playerId);
     if (!me) { socket.emit('error', { code: 'NOT_SEATED', message: '尚未入座' }); return; }
     const host = state.seats.find((s) => s.isHost);
-    // Bug 8：無主持人，或主持人已離線，皆可接手
-    if (host && host.online) {
+    // Bug 8：無主持人，或主持人已離線，皆可接手（V16：online 旗標殘留但無活連線也算離線）
+    if (host && host.online && hasLiveSocket(host.playerId)) {
       socket.emit('error', { code: 'NOT_HOST', message: '主持人仍在線，無法接手' }); return;
     }
     for (const s of state.seats) s.isHost = false;
@@ -1352,21 +1397,12 @@ io.on('connection', (socket) => {
       }
       const seat = findSeatByPlayerId(state, playerId);
       if (seat) seat.online = false; // 保留 playerId / role，供重新整理 resume
-      if (state.phase === 'WAITING') scheduleSeatTtl(playerId, state.phase);
-      // V4 修正：持麥者斷線時，給 8 秒重連寬限；逾時自動換下一位，
-      // 避免 speechSeconds=0（預設不限時）時整局永久卡在該回合。
-      if ((state.phase === 'DAY_SPEECH' || state.phase === 'LAST_WORDS') && state.currentSpeakerId === playerId) {
-        const token = state.phaseToken;
-        const timer = setTimeout(() => {
-          speakerGraceTimers.delete(playerId);
-          const cur = getState();
-          if (cur.currentSpeakerId !== playerId) return;
-          if (cur.phaseToken !== token) return;
-          if (cur.phase !== 'DAY_SPEECH' && cur.phase !== 'LAST_WORDS') return;
-          engine.apply({ type: cur.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
-        }, 8000);
-        speakerGraceTimers.set(playerId, timer);
+      // V16：主持斷線立刻移交在線真人，不等 TTL／手動 claim_host，房間不被殭屍主持卡住。
+      ensureOnlineHost(state);
+      if (state.phase === 'WAITING' || state.phase === 'GAME_OVER') {
+        scheduleSeatTtl(playerId, state.phase);
       }
+      scheduleSpeakerGrace(playerId);
     }
     maybeScheduleIdle();
     broadcaster.broadcast();
