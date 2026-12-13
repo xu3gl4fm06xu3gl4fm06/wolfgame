@@ -180,7 +180,7 @@ test('V4U-12 訊息自動捲到最新、介面不整頁滾動（分頁＋固定�
   const game = read('src/views/Game.tsx');
   assert.ok(game.includes('scrollTop = el.scrollHeight'), '發言訊息應自動捲到底');
   assert.ok(game.includes('chatRef'), '應有聊天捲動容器');
-  assert.ok(game.includes('mobile-tabs'), '應有手機分頁');
+  assert.equal(game.includes('mobile-tabs'), false, 'V11：手機不再用分頁藏訊息');
   const lobby = read('src/views/Lobby.tsx');
   assert.ok(lobby.includes('scrollTop = el.scrollHeight'), '大廳聊天也應自動捲到底');
   const css = read('src/styles.css');
@@ -199,14 +199,13 @@ test('V4U-13 版面骨架：網格列高固定、對齊 stretch，訊息不會�
   assert.ok(css.includes('@media (max-width: 1024px)'), '手機／平板分頁斷點');
 });
 
-test('V4U-14 手機行動分頁可看到最新一則發言（AI 發言不會看不到）', () => {
+test('V4U-14 V11 訊息流永遠可見（取代手機分頁最新發言條）', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('latest-line'), '行動分頁應有最新發言條');
-  assert.ok(game.includes('chatMessages[chatMessages.length - 1]'), '要取最後一則訊息');
-  assert.ok(game.includes("setTab('chat')"), '點擊可跳到訊息分頁');
+  assert.ok(game.includes('game-messages'), '應有常駐訊息流');
+  assert.ok(game.includes('composer'), '輸入框固定在訊息流底部');
+  assert.equal(game.includes('latest-line'), false, '不再需要最新發言條跳分頁');
   const css = read('src/styles.css');
-  assert.ok(/\.latest-line\s*\{[^}]*display:\s*none/.test(css), '桌機隱藏（桌機三欄已看得到）');
-  assert.ok(/@media \(max-width: 1024px\)[\s\S]*\.latest-line\s*\{\s*display:\s*block/.test(css), '手機顯示');
+  assert.ok(css.includes('.pane-chat, .game-messages'), '手機聊天固定底部同屏');
 });
 
 test('V4U-15 BGM 兩首沒有再顛倒：第一首較短（182 秒）、第二首較長（218 秒）', () => {

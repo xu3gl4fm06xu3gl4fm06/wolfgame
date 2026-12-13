@@ -16,8 +16,9 @@ import BgmControl from './components/BgmControl.js';
 import copyrightMd from './content/copyright.md?raw';
 import Lobby from './views/Lobby.js';
 import Game from './views/Game.js';
+import GameHub from './views/GameHub.js';
 
-type View = 'entry' | 'lobby' | 'game';
+type View = 'entry' | 'hub' | 'lobby' | 'game';
 type AuthPhase = 'idle' | 'loggingIn' | 'joining';
 
 const HEARTBEAT_MS = 10 * 60 * 1000; // 15.6 保活：僅 WAITING 時每 10 分鐘一次
@@ -55,6 +56,10 @@ export default function App() {
   const [authPhase, setAuthPhase] = useState<AuthPhase>('idle');
   // 進房後（或 room_closed/kicked/leave 後）遞增，強制重掛 Entry，讓表單回到空白。
   const [entryKey, setEntryKey] = useState(0);
+  // V11：登入先進暴牙遊戲室，點狼人殺卡才進大廳；對局中一律直接回遊戲。
+  const [enteredWolf, setEnteredWolf] = useState(false);
+  const enteredWolfRef = useRef(false);
+  enteredWolfRef.current = enteredWolf;
 
   // V4：進房就自動入座＋準備，少按幾個按鈕就能開局。
   const autoSeatedRef = useRef(false);
@@ -97,6 +102,8 @@ export default function App() {
       setErrorMsg(null);
       setAuth('idle');
       setEntryKey((k) => k + 1);
+      enteredWolfRef.current = false;
+      setEnteredWolf(false);
       autoSeatedRef.current = false;
       autoReadyRef.current = false;
       stopBgm(); // 回到輸入密碼畫面：BGM 立即停止，進場前不播。
@@ -232,7 +239,8 @@ export default function App() {
       setState(p);
       setErrorMsg(null); // Bug 17：清掉舊錯誤橫幅
       if (joinedRef.current || p.phase !== 'WAITING') {
-        setView(p.phase === 'WAITING' ? 'lobby' : 'game');
+        if (p.phase !== 'WAITING') { enteredWolfRef.current = true; setEnteredWolf(true); }
+        setView(p.phase !== 'WAITING' ? 'game' : enteredWolfRef.current ? 'lobby' : 'hub');
         setAuth('idle'); // 進房後結束登入／加入中的忙碌
       }
     };
@@ -251,8 +259,8 @@ export default function App() {
     };
 
     const onMessage = (m: ChatMessage) => {
-      // 只當即時通知；聊天列表以 state_update.messages 為唯一真值來源，不 append。
-      showToast(m);
+      // V11：聊天/發言在訊息流永遠可見，不再跳 toast 重複顯示；只有系統公告跳提示。
+      if (m.channel === 'system_log') showToast(m);
       playSfx('message');
     };
 
@@ -340,7 +348,7 @@ export default function App() {
 
   // V4：加入房間後自動入座（坐進下一個空位）並自動準備，一進來就能玩。
   useEffect(() => {
-    if (!joined || !state || state.phase !== 'WAITING') return;
+    if (!joined || !enteredWolf || !state || state.phase !== 'WAITING') return;
     const me = state.seats.find((s) => s.playerId === state.self.playerId);
     if (me) {
       if (!autoReadyRef.current && !me.ready) {
@@ -354,7 +362,7 @@ export default function App() {
       const empty = state.seats.find((s) => s.playerId === null);
       if (empty) typedSocket.emit('sit', { seatIndex: empty.index });
     }
-  }, [joined, state]);
+  }, [joined, enteredWolf, state]);
 
   // V4 BGM 場景（第二輪修正）：
   //   兩個模式的大廳（WAITING）→ 一律第二首（partyLobby）；
@@ -419,11 +427,19 @@ export default function App() {
     <div className="app-root">
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
       <div className="view-slot">
-        {view === 'lobby' ? (
+        {view === 'hub' ? (
+          <GameHub
+            state={state}
+            onEnterWolf={() => { enteredWolfRef.current = true; setEnteredWolf(true); setView(state.phase === 'WAITING' ? 'lobby' : 'game'); }}
+            onLeaveRoom={handleLeaveRoom}
+            muteButton={muteButton}
+          />
+        ) : view === 'lobby' ? (
           <Lobby
             state={state}
             onCloseRoom={handleCloseRoom}
             onLeaveRoom={handleLeaveRoom}
+            onBackToHub={() => { enteredWolfRef.current = false; setEnteredWolf(false); setView('hub'); }}
             onKickPlayer={handleKickPlayer}
             muteButton={muteButton}
           />
@@ -433,6 +449,7 @@ export default function App() {
             toast={toast}
             onDismissToast={() => setToast(null)}
             onCloseRoom={handleCloseRoom}
+            onBackToHub={() => { enteredWolfRef.current = false; setEnteredWolf(false); setView('hub'); }}
             muteButton={muteButton}
           />
         )}

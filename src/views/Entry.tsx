@@ -51,8 +51,8 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
       <div className="entry-topbar">{muteButton}</div>
       <form className="entry-card panel" onSubmit={submit} autoComplete="off">
         <Logo size={104} className="entry-logo" />
-        <h1 className="entry-title">暴牙狼人殺</h1>
-        <p className="entry-sub">請輸入密碼與暱稱</p>
+        <h1 className="entry-title">暴牙遊戲室</h1>
+        <p className="entry-sub">輸入暱稱與密碼，進去挑遊戲</p>
 
         <label className="field-label" htmlFor="entry-nickname">暱稱</label>
         <input
@@ -82,7 +82,7 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
         {(err ?? errorMsg) && <p className="entry-error">{err ?? errorMsg}</p>}
 
         <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
-          {busy ? '登入中…' : '進入'}
+          {busy ? '登入中…' : '進入遊戲室'}
         </button>
         <button
           type="button"

@@ -2157,3 +2157,214 @@ textarea.text-input { min-height: 96px; padding: 12px 14px; }
 @media (max-width: 1024px) {
   .announce-banner, .toast { margin: var(--space-2) var(--space-2) 0; }
 }
+
+/* =========================================================
+   V11 暴牙遊戲室＋操作邏輯打掉重來
+   原則：訊息永遠可見、輸入框固定底部、常用操作同屏、
+   所有可點元素都有按下反饋。實色填滿、去描邊。
+   ========================================================= */
+
+/* ---- 全站按下反饋 ---- */
+button, summary, select, input[type='checkbox'], input[type='range'] {
+  -webkit-tap-highlight-color: transparent;
+}
+button:not(:disabled), summary { cursor: pointer; }
+.btn, .icon-btn, .theme-btn, .tab-btn, .dock-tab, .ai-chip, .theme-card,
+.game-card, .copyright-link, .link-btn, .saved-chip .link-btn,
+.config-presets .btn, .stepper .btn-tiny, .bgm-mute-toggle {
+  transition: transform .08s ease, filter .08s ease, background-color .12s ease;
+}
+button:not(:disabled):active, summary:active {
+  transform: scale(.96);
+  filter: brightness(1.18) saturate(1.1);
+}
+.btn:not(:disabled):active { transform: translateY(2px) scale(.98); }
+.game-card:not(:disabled):active { transform: scale(.985); filter: brightness(1.12); }
+.theme-card:not(:disabled):active, .ai-chip:not(:disabled):active { transform: scale(.94); }
+button:disabled { cursor: not-allowed; transform: none; filter: none; }
+select.text-input:active { filter: brightness(1.1); }
+input[type='checkbox']:active { transform: scale(1.35); }
+
+/* ---- 暴牙遊戲室 ---- */
+.view-hub { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.hub-head {
+  flex: none; display: flex; align-items: flex-end; justify-content: space-between;
+  gap: var(--space-3); padding: 20px var(--space-4) var(--space-3);
+  background: var(--bg-head); color: var(--head-text);
+}
+.hub-kicker { margin: 0; font-size: .72rem; font-weight: 900; letter-spacing: .34em; color: var(--primary); }
+.hub-title {
+  margin: 2px 0 0; font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.05; font-weight: 900;
+  font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif; color: var(--head-text);
+}
+.hub-sub { margin: 6px 0 0; color: var(--mist); font-weight: 700; }
+.hub-notice {
+  flex: none; margin: var(--space-3) var(--space-4) 0; padding: var(--space-3) var(--space-4);
+  background: var(--primary); color: var(--on-primary); border-radius: var(--radius-card);
+  font-weight: 800; text-align: center; cursor: pointer; box-shadow: none;
+  animation: announce-in .2s ease-out;
+}
+.hub-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; scroll-snap-type: y proximity;
+  display: flex; flex-direction: column; gap: var(--space-4);
+  padding: var(--space-4); width: min(880px, 100%); margin: 0 auto;
+}
+.game-card {
+  scroll-snap-align: start; flex: none; width: 100%; text-align: left; border: none;
+  display: flex; align-items: center; gap: clamp(16px, 4vw, 36px);
+  padding: clamp(20px, 4vw, 36px); border-radius: 28px;
+  background: var(--panel); color: var(--ink);
+  box-shadow: 0 10px 0 rgba(0,0,0,.28);
+  font: inherit;
+}
+.game-card-wolf { background: var(--bg-head); color: var(--head-text); min-height: 240px; }
+.game-card-art { flex: none; display: flex; align-items: center; justify-content: center; }
+.game-card-wolf .wolf-logo { width: clamp(120px, 24vw, 176px); height: auto; }
+.game-glyph { width: clamp(96px, 20vw, 140px); height: auto; }
+.game-card-body { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.game-card-tag {
+  background: var(--primary); color: var(--on-primary); font-weight: 900;
+  padding: 4px 12px; border-radius: 999px; font-size: .85rem;
+}
+.game-card-coming .game-card-tag { background: var(--panel-2); color: var(--ink-soft); }
+.game-card-name {
+  font-size: clamp(1.7rem, 5vw, 2.8rem); font-weight: 900; line-height: 1.1;
+  font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
+}
+.game-card-desc { color: inherit; opacity: .78; font-weight: 650; line-height: 1.55; }
+.game-card-cta {
+  margin-top: 6px; background: var(--primary); color: var(--on-primary);
+  font-weight: 900; font-size: 1.05rem; padding: 12px 22px; border-radius: 14px;
+}
+.game-card-cta-soon { background: var(--panel-2); color: var(--ink-soft); }
+.game-card-dice { color: var(--god); }
+.game-card-draw { color: var(--good); }
+.game-card-bomb { color: var(--danger); }
+.game-card-coming .game-card-name, .game-card-coming .game-card-desc { color: var(--ink); }
+.game-card-coming { opacity: .92; }
+@keyframes hub-shake {
+  0%,100% { transform: translateX(0); } 20% { transform: translateX(-7px); }
+  40% { transform: translateX(7px); } 60% { transform: translateX(-5px); } 80% { transform: translateX(5px); }
+}
+.game-card.is-shaking { animation: hub-shake .42s ease; }
+.hub-foot { text-align: center; color: var(--body-muted); font-weight: 700; margin: var(--space-2) 0 var(--space-4); }
+@media (max-width: 560px) {
+  .hub-head { padding: 14px var(--space-3) var(--space-3); align-items: flex-start; }
+  .hub-scroll { padding: var(--space-3); gap: var(--space-3); }
+  .game-card { border-radius: 22px; gap: 14px; padding: 18px; }
+  .game-card-wolf { min-height: 0; }
+  .game-card-desc { font-size: .92rem; }
+  .game-card-cta { padding: 10px 16px; font-size: .98rem; }
+}
+
+/* ---- 大廳／遊戲共用：聊天永遠在、輸入框在底部 ---- */
+.chat-mine { background: var(--primary); color: var(--on-primary); }
+.chat-mine .chat-nick, .chat-mine .chat-time, .chat-mine .chat-tag { color: var(--on-primary); }
+.chat-god { background: var(--warn-soft); }
+.chat-god .chat-nick, .chat-god .chat-text, .chat-god .chat-tag { color: var(--on-warn-soft); font-weight: 750; }
+.composer { flex: none; }
+.composer-idle .text-input { opacity: .75; }
+.btn-back-hub { background: var(--primary); color: var(--on-primary); font-weight: 900; }
+
+/* 桌機：三欄同屏（玩家／設定或行動／訊息） */
+@media (min-width: 1025px) {
+  .lobby-grid { grid-template-columns: 280px minmax(440px, 1fr) 360px; }
+  .game-grid { grid-template-columns: 264px minmax(440px, 1fr) 380px; }
+  .pane-chat, .game-messages { display: flex; flex-direction: column; min-height: 0; }
+  .pane-chat .chat-scroll, .game-messages .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+}
+
+/* 手機／窄螢幕：不用分頁。玩家橫條＋主操作捲動＋聊天固定底部 */
+@media (max-width: 1024px) {
+  .view-lobby, .view-game { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+  .lobby-grid, .game-grid {
+    flex: 1; min-height: 0; display: flex; flex-direction: column;
+    gap: var(--space-2); padding: var(--space-2); overflow: hidden;
+  }
+  /* 玩家：橫向捲動小卡，不佔整屏 */
+  .pane-players, .game-left { flex: none; }
+  .pane-players .pane-head, .player-list-panel .panel-head { display: none; }
+  .pane-players .roster, .player-list {
+    display: flex; flex-direction: row; overflow-x: auto; gap: var(--space-2);
+    padding: var(--space-2); margin: 0; list-style: none;
+  }
+  .roster-row, .player-row {
+    flex: none; min-height: 44px; display: flex; align-items: center; gap: 6px;
+    padding: 8px 10px; border-radius: var(--radius-card);
+  }
+  .roster-badges, .player-flags { max-width: none; flex-wrap: nowrap; }
+  .pane-players .pane-actions { padding: 0 var(--space-2) var(--space-2); }
+  .pane-players .pane-hint { display: none; }
+  .game-left { display: flex; flex-direction: column; gap: var(--space-2); }
+  .player-list-panel { padding: 0; }
+  .self-role-panel { flex-direction: row; align-items: center; padding: var(--space-2) var(--space-3); gap: var(--space-3); }
+  .self-role-panel .panel-head { display: none; }
+  .self-role-body { display: flex; align-items: center; gap: var(--space-3); }
+  .self-role-body .role-avatar { width: 44px; height: 44px; }
+  /* 設定／行動：中間捲動區 */
+  .pane-settings, .game-right { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+  .settings-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .start-box { flex: none; }
+  /* 聊天／訊息流：固定底部，永遠看得到自己送的訊息 */
+  .pane-chat, .game-messages {
+    flex: none; height: 34dvh; min-height: 190px;
+    display: flex; flex-direction: column;
+  }
+  .pane-chat .pane-head, .feed-head { padding: 10px var(--space-3) 4px; }
+  .pane-chat .chat-scroll, .game-messages .chat-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .chat-form { padding: var(--space-2); }
+  .composer .btn { padding: 10px 12px; }
+  .public-flags, .small-mode-bar { max-height: 76px; overflow-y: auto; flex: none; }
+}
+@media (max-width: 560px) {
+  .pane-chat, .game-messages { height: 32dvh; }
+  .view-head-main h1 { font-size: 1.15rem; }
+  .view-sub { font-size: .8rem; }
+}
+
+/* V11 細節修正：訊息改訊息軟體式排版（暱稱一行、內容一行） */
+.chat-line { display: block; }
+.chat-line .chat-time { margin-right: 8px; font-size: .78rem; }
+.chat-line .chat-tag { margin-right: 6px; font-size: .8rem; font-weight: 800; }
+.chat-line .chat-nick { font-weight: 900; }
+.chat-line .chat-text { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+@media (min-width: 1025px) {
+  .pane-settings { display: flex; flex-direction: column; min-height: 0; }
+  .settings-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+  .start-box { flex: none; }
+  .game-right { overflow-y: auto; min-height: 0; }
+  .game-left { overflow-y: auto; min-height: 0; }
+}
+
+/* V11 細節修正 round2：手機頁首不溢出、玩家條不被擠掉 */
+@media (max-width: 1024px) {
+  .pane-players, .game-left, .pane-chat, .game-messages { flex-shrink: 0; }
+  .pane-settings, .game-right { flex: 1 1 0; }
+  .view-head { flex-wrap: nowrap; overflow: hidden; }
+  .view-head-main { min-width: 0; }
+  .view-head-main h1 { white-space: nowrap; }
+  .view-lobby .view-sub { display: none; }
+  .view-head-actions { flex: none; }
+  .public-flags, .small-mode-bar { max-height: none; overflow: visible; }
+  .public-flag { white-space: normal; }
+}
+@media (max-width: 560px) {
+  .view-head-actions .btn { padding: 8px 8px; font-size: .82rem; }
+  .theme-btn { padding: 0 8px; }
+}
+
+/* V11 細節修正 round3：蓋掉舊分頁 CSS（非 active pane 隱藏） */
+@media (max-width: 1024px) {
+  .lobby-grid .pane, .game-grid .pane, .game-left, .game-right, .game-messages { display: flex; flex-direction: column; }
+  .pane-players { flex: none; }
+  .roster-row .roster-avatar { display: inline-flex; }
+  .chat-tag { display: inline; }
+  .view-lobby .view-head-main h1 { font-size: 1.05rem; }
+}
+
+/* V11 細節修正 round4：手機頁首主題鈕只留圖示、公告條可換行 */
+@media (max-width: 560px) {
+  .view-head .theme-btn { font-size: 0; padding: 0 10px; }
+  .view-head .theme-btn .ui-icon { width: 20px; height: 20px; }
+  .public-flag { min-width: 0; overflow-wrap: anywhere; }
+}

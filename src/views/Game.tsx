@@ -9,7 +9,6 @@ import { playSfx } from '../audio.js';
 import Countdown from '../components/Countdown.js';
 import RoleCard from '../components/RoleCard.js';
 import RoleAvatar from '../components/RoleAvatar.js';
-import GodLog from '../components/GodLog.js';
 import NightPanel from '../components/NightPanel.js';
 import { IconWarning, PlayerAvatar } from '../components/Icons.js';
 
@@ -18,11 +17,12 @@ interface Props {
   toast: ChatMessage | null; // message 事件即時通知（不進聊天列表）
   onDismissToast: () => void;
   onCloseRoom: () => void;
+  onBackToHub: () => void;
   muteButton?: ReactNode;
 }
 
 // 對局頁：上方狀態列 + 中間兩欄（玩家／行動）+ 下方訊息列（上帝公告／發言紀錄分離）。
-export default function Game({ state, toast, onDismissToast, onCloseRoom, muteButton }: Props) {
+export default function Game({ state, toast, onDismissToast, onCloseRoom, onBackToHub, muteButton }: Props) {
   const { self, phase, privateInfo } = state;
   const isDead = self.alive === false;
   const isGameOver = phase === 'GAME_OVER';
@@ -43,10 +43,6 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
   const [ghostPick, setGhostPick] = useState('');
   const [ghostText, setGhostText] = useState('');
   const [ghostError, setGhostError] = useState<string | null>(null);
-  // V4：手機分頁（桌機三欄同時顯示，CSS 會忽略 is-active）
-  const [tab, setTab] = useState<'action' | 'players' | 'chat'>('action');
-  const [dockTab, setDockTab] = useState<'speech' | 'log'>('speech');
-  const [seenChat, setSeenChat] = useState(0);
   // V4：死亡／放逐／平安夜的全局提示（不用自己翻日誌）
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const lastAnnounceTs = useRef(0);
@@ -209,7 +205,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
   const iAmHunterShooter = state.hunterShooterId === self.playerId;
   // 發言紀錄：所有玩家發言（上帝公告 system_log 已分離到 GodLog；幽靈私聊另有專屬面板）。
   const chatMessages = state.messages.filter(
-    (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat',
+    (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat' || m.channel === 'system_log',
   );
   // V4：新出現的「出局／放逐／平安夜／遊戲結束」用大字提示，5 秒後自動消失。
   useEffect(() => {
@@ -229,20 +225,9 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
   useEffect(() => {
     const el = chatRef.current;
     if (!el) return;
-    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; }); });
     return () => window.cancelAnimationFrame(raf);
-  }, [chatMessages, dockTab, tab]);
-  // 未讀提示：不在訊息分頁時顯示新訊息數量。
-  useEffect(() => {
-    if (tab === 'chat') setSeenChat(chatMessages.length);
-  }, [tab, chatMessages.length]);
-  // 輪到自己或進入投票／結束時，自動切回「行動」分頁（手機）。
-  useEffect(() => {
-    if (phase === 'GAME_OVER' || VOTE_PHASES.includes(phase) || state.currentSpeakerId === self.playerId) {
-      setTab('action');
-    }
-  }, [phase, state.currentSpeakerId, self.playerId]);
-  const unreadChat = Math.max(0, chatMessages.length - seenChat);
+  }, [chatMessages]);
 
   return (
     <div className="view view-game">
@@ -309,17 +294,10 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
         </div>
       )}
 
-      <nav className="mobile-tabs" aria-label="對局分頁">
-        <button type="button" className={cls('tab-btn', tab === 'action' && 'is-active')} onClick={() => setTab('action')}>行動</button>
-        <button type="button" className={cls('tab-btn', tab === 'players' && 'is-active')} onClick={() => setTab('players')}>玩家</button>
-        <button type="button" className={cls('tab-btn', tab === 'chat' && 'is-active')} onClick={() => setTab('chat')}>
-          訊息 {unreadChat > 0 && <span className="tab-dot">{unreadChat}</span>}
-        </button>
-      </nav>
 
       <div className="game-grid">
         {/* 左欄：玩家列表 + 自己的角色卡 */}
-        <aside className={cls('game-left', 'pane', tab === 'players' && 'is-active')}>
+        <aside className={'game-left pane'}>
           <section className="panel player-list-panel">
             <header className="panel-head"><h2>玩家</h2></header>
             <ul className="player-list">
@@ -354,14 +332,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
         </aside>
 
         {/* 右欄：行動面板 */}
-        <aside className={cls('game-right', 'pane', tab === 'action' && 'is-active')}>
-          {/* 手機：行動分頁也看得到最新一則發言，不用切來切去 */}
-          {chatMessages.length > 0 && (
-            <button type="button" className="latest-line" onClick={() => setTab('chat')} title="打開訊息分頁">
-              <span className="latest-nick">{chatMessages[chatMessages.length - 1]!.nickname ?? '玩家'}：</span>
-              <span className="latest-text">{chatMessages[chatMessages.length - 1]!.text}</span>
-            </button>
-          )}
+        <aside className={'game-right pane'}>
           {/* 發言區（可連續多則） */}
           {SPEECH_PHASES.includes(phase) && (
             <section className={cls('panel', 'speech-panel', speechActive && 'speech-active')}>
@@ -370,23 +341,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
                 <>
                   <p className="turn-big">輪到你發言</p>
                   <p className="turn-sub">剩餘 <Countdown deadline={state.deadline} /></p>
-                  <form onSubmit={speak}>
-                    <textarea
-                      className="text-input speech-input"
-                      value={speechText}
-                      maxLength={MAX_MESSAGE}
-                      placeholder="輸入發言內容（可連續送出多則）"
-                      onChange={(e) => setSpeechText(e.target.value)}
-                    />
-                    <div className="action-row">
-                      <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>
-                        送出發言
-                      </button>
-                      <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>
-                        結束發言
-                      </button>
-                    </div>
-                  </form>
+                  <p className="mini-desc">在下方輸入框打字送出，可連續多則；講完按「結束發言」。</p>
                   <p className="mini-desc">同一輪可送出多則，按「結束發言」立即換下一位。</p>
                 </>
               ) : (
@@ -395,15 +350,7 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
                     輪到 {state.currentSpeakerNickname ?? nameOf(state.currentSpeakerId)} 發言
                   </p>
                   <p className="turn-sub">剩餘 <Countdown deadline={state.deadline} /></p>
-                  <textarea
-                    className="text-input speech-input"
-                    value=""
-                    maxLength={MAX_MESSAGE}
-                    placeholder="目前不是你的發言回合"
-                    disabled
-                    readOnly
-                  />
-                  <button type="button" className="btn btn-block" disabled>發言（未輪到你）</button>
+                  <p className="mini-desc">等他講完就輪到你，訊息都在右邊／下方即時更新。</p>
                 </>
               )}
             </section>
@@ -623,56 +570,74 @@ export default function Game({ state, toast, onDismissToast, onCloseRoom, muteBu
               ) : (
                 <p className="muted">尚未公開身分。</p>
               )}
-              <button type="button" className="btn btn-primary btn-block" onClick={backToLobby}>返回大廳</button>
-              <p className="muted">按下後回到等待大廳，可重新配置並開下一局。</p>
+              <div className="action-row over-actions">
+                <button type="button" className="btn btn-primary" onClick={backToLobby}>再來一局（回大廳）</button>
+                <button type="button" className="btn btn-ghost" onClick={() => { backToLobby(); onBackToHub(); }}>回遊戲室</button>
+              </div>
             </section>
           )}
         </aside>
 
-        {/* 下方訊息列：公告／發言切換，訊息自動捲到最新 */}
-        <div className={cls('game-messages', 'pane', tab === 'chat' && 'is-active')}>
-          <div className="dock-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={dockTab === 'speech'}
-              className={cls('dock-tab', dockTab === 'speech' && 'is-active')} onClick={() => setDockTab('speech')}>
-              發言
-            </button>
-            <button type="button" role="tab" aria-selected={dockTab === 'log'}
-              className={cls('dock-tab', dockTab === 'log' && 'is-active')} onClick={() => setDockTab('log')}>
-              公告
-            </button>
+        {/* V11 訊息流：發言＋上帝公告同一條，永遠可見；輸入框固定在流底部 */}
+        <div className="game-messages pane">
+          <header className="pane-head feed-head">
+            <h2>訊息</h2>
+            <span className="pane-sub">發言與公告都在這裡</span>
+          </header>
+          <div className="chat-scroll feed-scroll" ref={chatRef}>
+            {chatMessages.length === 0 ? (
+              <p className="log-empty">尚無訊息，流程開始後會即時出現在這裡。</p>
+            ) : (
+              chatMessages.map((m, i) => (
+                <div
+                  className={cls('chat-line', m.channel === 'system_log' && 'chat-god', m.senderId === self.playerId && 'chat-mine')}
+                  key={`${m.ts}-${m.channel}-${m.senderId ?? 'sys'}-${i}`}
+                >
+                  <span className="chat-time">{formatClock(m.ts)}</span>
+                  <span className="chat-tag">[{CHANNEL_LABELS[m.channel]}]</span>
+                  <span className="chat-nick">{m.channel === 'system_log' ? '上帝' : m.nickname ?? '玩家'}</span>
+                  <span className="chat-text">{m.text}</span>
+                </div>
+              ))
+            )}
           </div>
-          {dockTab === 'log' ? (
-            <GodLog state={state} />
+          {speechActive ? (
+            <form className="chat-form composer" onSubmit={speak}>
+              <input
+                className="text-input"
+                type="text"
+                value={speechText}
+                maxLength={MAX_MESSAGE}
+                placeholder="輪到你發言，輸入後送出…"
+                onChange={(e) => setSpeechText(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
+              <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>結束發言</button>
+            </form>
+          ) : isDead ? (
+            <form className="chat-form composer" onSubmit={sendDeadChat}>
+              <input
+                className="text-input"
+                type="text"
+                value={deadText}
+                maxLength={MAX_MESSAGE}
+                placeholder="對其他出局玩家發言…"
+                onChange={(e) => setDeadText(e.target.value)}
+              />
+              <button type="submit" className="btn btn-primary" disabled={deadText.trim().length === 0}>送出</button>
+            </form>
           ) : (
-            <>
-              <div className="chat-scroll" ref={chatRef}>
-                {chatMessages.length === 0 ? (
-                  <p className="log-empty">尚無玩家發言。</p>
-                ) : (
-                  chatMessages.map((m, i) => (
-                    <div className="chat-line" key={`${m.ts}-${m.channel}-${m.senderId ?? 'sys'}-${i}`}>
-                      <span className="chat-time">{formatClock(m.ts)}</span>
-                      <span className="chat-tag">[{CHANNEL_LABELS[m.channel]}]</span>
-                      <span className="chat-nick">{m.nickname ?? '玩家'}</span>
-                      <span className="chat-text">{m.text}</span>
-                    </div>
-                  ))
-                )}
-              </div>
-              {isDead && (
-                <form className="chat-form" onSubmit={sendDeadChat}>
-                  <input
-                    className="text-input"
-                    type="text"
-                    value={deadText}
-                    maxLength={MAX_MESSAGE}
-                    placeholder="對其他出局玩家發言"
-                    onChange={(e) => setDeadText(e.target.value)}
-                  />
-                  <button type="submit" className="btn btn-small" disabled={deadText.trim().length === 0}>送出</button>
-                </form>
-              )}
-            </>
+            <div className="chat-form composer composer-idle">
+              <input
+                className="text-input"
+                type="text"
+                placeholder={SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發言中…` : '目前是行動階段，看上方／左側操作'}
+                disabled
+                readOnly
+              />
+              <button type="button" className="btn" disabled>送出</button>
+            </div>
           )}
         </div>
       </div>

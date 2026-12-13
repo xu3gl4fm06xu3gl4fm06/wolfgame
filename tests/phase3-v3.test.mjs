@@ -78,7 +78,7 @@ test('V3-5 網站標題與入口標題皆為「暴牙狼人殺」，不得再有
   const html = read('index.html');
   assert.ok(html.includes('<title>暴牙狼人殺</title>'), 'index.html 標題應為「暴牙狼人殺」');
   const entry = read('src/views/Entry.tsx');
-  assert.ok(entry.includes('暴牙狼人殺'), '入口頁標題應為「暴牙狼人殺」');
+  assert.ok(entry.includes('暴牙遊戲室'), 'V11 入口頁標題應為「暴牙遊戲室」');
   for (const f of ['index.html', 'src/views/Entry.tsx', 'package.json']) {
     assert.equal(read(f).includes('私人狼人殺'), false, `${f} 不得再出現「私人狼人殺」`);
   }

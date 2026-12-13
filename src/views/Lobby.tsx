@@ -14,17 +14,17 @@ interface Props {
   state: PublicState;
   onCloseRoom: () => void;
   onLeaveRoom: () => void;
+  onBackToHub: () => void;
   onKickPlayer: (playerId: string) => void;
   muteButton?: ReactNode;
 }
 
-type LobbyTab = 'players' | 'settings' | 'chat';
 
 // 等待大廳（V4 重做）：
 // - 只顯示已入座的玩家，不再畫 10 個空位；加入就是自動坐進下一個位置。
 // - 桌機三欄（玩家／設定／聊天）、手機分頁；整個頁面不滾動，只有面板內部必要時才滾。
 // - 聊天訊息自動捲到最新。
-export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, muteButton }: Props) {
+export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, onKickPlayer, muteButton }: Props) {
   const { self, seats } = state;
   const seated = seatCount(state);
   const seatedPlayers = seats.filter((s) => s.playerId !== null);
@@ -36,7 +36,6 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
   const countMatches = smallMode ? true : configTotalNum === seated;
   const canStart = state.canStart && countMatches && !frozen;
 
-  const [tab, setTab] = useState<LobbyTab>('players');
   const [showManual, setShowManual] = useState(false);
   const [kickTarget, setKickTarget] = useState<PublicSeat | null>(null);
   const [substitutePick, setSubstitutePick] = useState('');
@@ -48,16 +47,10 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
   useEffect(() => {
     const el = chatRef.current;
     if (!el) return;
-    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    const raf = window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; window.requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; }); });
     return () => window.cancelAnimationFrame(raf);
-  }, [lobbyMessages, tab]);
+  }, [lobbyMessages]);
 
-  // 新訊息抵達時，若正在看聊天分頁就自動跟著跑；不在聊天分頁則顯示提示數量。
-  const [seenChat, setSeenChat] = useState(0);
-  useEffect(() => {
-    if (tab === 'chat') setSeenChat(lobbyMessages.length);
-  }, [tab, lobbyMessages.length]);
-  const unreadChat = Math.max(0, lobbyMessages.length - seenChat);
 
   const sendLobbyChat = (e: FormEvent) => {
     e.preventDefault();
@@ -121,12 +114,13 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
     <div className="view view-lobby">
       <header className="view-head">
         <div className="view-head-main">
-          <h1>等待大廳</h1>
+          <h1>狼人殺大廳</h1>
           <span className="view-sub">
             {smallMode ? '輕量模式' : '派對模式'}・{seated} / {seats.length} 人
           </span>
         </div>
         <div className="view-head-actions">
+          <button type="button" className="btn btn-small btn-back-hub" onClick={onBackToHub}>← 遊戲室</button>
           {muteButton}
           <button type="button" className="icon-btn" title="遊玩說明" aria-label="遊玩說明" onClick={() => setShowManual(true)}><IconBook size={19} /></button>
           <button type="button" className="btn btn-small btn-ghost" onClick={confirmLeave}>離開</button>
@@ -134,21 +128,10 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
         </div>
       </header>
 
-      <nav className="mobile-tabs" aria-label="大廳分頁">
-        <button type="button" className={cls('tab-btn', tab === 'players' && 'is-active')} onClick={() => setTab('players')}>
-          玩家 <span className="tab-count">{seated}</span>
-        </button>
-        <button type="button" className={cls('tab-btn', tab === 'settings' && 'is-active')} onClick={() => setTab('settings')}>
-          {iAmHost ? '設定' : '說明'}
-        </button>
-        <button type="button" className={cls('tab-btn', tab === 'chat' && 'is-active')} onClick={() => setTab('chat')}>
-          聊天 {unreadChat > 0 && <span className="tab-dot">{unreadChat}</span>}
-        </button>
-      </nav>
 
       <div className="lobby-grid">
         {/* 玩家：只列出已入座者 */}
-        <section className={cls('pane', 'pane-players', tab === 'players' && 'is-active')}>
+        <section className={'pane pane-players'}>
           <header className="pane-head">
             <h2>玩家</h2>
             <span className="pane-sub">{seated} / {seats.length} 人</span>
@@ -194,7 +177,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
         </section>
 
         {/* 設定（主持人）／說明（其他人） */}
-        <section className={cls('pane', 'pane-settings', tab === 'settings' && 'is-active')}>
+        <section className={'pane pane-settings'}>
           <div className="settings-scroll">
           {iAmHost ? (
             <>
@@ -256,7 +239,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
         </section>
 
         {/* 聊天 */}
-        <section className={cls('pane', 'pane-chat', tab === 'chat' && 'is-active')}>
+        <section className={'pane pane-chat lobby-chat-dock'}>
           <header className="pane-head">
             <h2>大廳聊天</h2>
             <span className="pane-sub">開局後清空</span>
@@ -266,7 +249,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onKickPlayer, m
               <p className="log-empty">尚無聊天訊息，打聲招呼吧。</p>
             ) : (
               lobbyMessages.map((m, i) => (
-                <div className="chat-line" key={`${m.ts}-${i}`}>
+                <div className={cls('chat-line', m.senderId === self.playerId && 'chat-mine')} key={`${m.ts}-${i}`}>
                   <span className="chat-time">{formatClock(m.ts)}</span>
                   <span className="chat-nick">{m.nickname ?? '玩家'}</span>
                   <span className="chat-text">{m.text}</span>
