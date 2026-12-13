@@ -1,8 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { MAX_PASSWORD_INPUT, MAX_NICKNAME } from '../../shared/constants.js';
 import Logo from '../components/Logo.js';
-import DocOverlay from '../components/DocOverlay.js';
-import manualMd from '../content/manual.md?raw';
 
 interface LoginResult {
   ok: boolean;
@@ -22,7 +20,6 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
   const [password, setPassword] = useState('');
   const [nickname, setNickname] = useState('');
   const [err, setErr] = useState<string | null>(null);
-  const [showManual, setShowManual] = useState(false);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -47,7 +44,7 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
 
   return (
     <div className="entry-wrap">
-      {/* 最上面：只有主題選擇。登入前不播 BGM，不需要靜音/音量控制。 */}
+      {/* V14 層級：登入頁屬網站層，只有主題選擇。狼人殺的 BGM／說明書／版權聲明登入進遊戲後才出現。 */}
       <div className="entry-topbar">{muteButton}</div>
       <form className="entry-card panel" onSubmit={submit} autoComplete="off">
         <Logo size={104} className="entry-logo" />
@@ -84,18 +81,8 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
         <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
           {busy ? '登入中…' : '進入遊戲室'}
         </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-block entry-manual-btn"
-          onClick={() => setShowManual(true)}
-        >
-          遊玩說明
-        </button>
         <p className="entry-foot">僅限受邀玩家，請勿分享密碼。</p>
       </form>
-      {showManual && (
-        <DocOverlay title="遊戲說明書" markdown={manualMd} onClose={() => setShowManual(false)} />
-      )}
     </div>
   );
 }

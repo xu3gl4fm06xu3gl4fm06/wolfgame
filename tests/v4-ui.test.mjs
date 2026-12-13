@@ -51,13 +51,14 @@ test('V4U-2 說明書與版權聲明檔案存在，且內容完整（不是空�
   assert.ok(copyright.includes('生效日期：2026-12-02'), '版權聲明應有生效日期');
 });
 
-test('V4U-3 登入頁有「遊玩說明」按鈕，點開可讀說明書；不需登入即可看', () => {
+test('V4U-3 V14：說明書屬狼人殺層，登入頁不顯示、大廳可開', () => {
   const entry = read('src/views/Entry.tsx');
-  assert.ok(entry.includes('遊玩說明'), '登入頁應有遊玩說明按鈕');
-  assert.ok(entry.includes('DocOverlay'), '應以覆蓋面板顯示說明書');
-  assert.ok(entry.includes("manual.md?raw"), '說明書內容應由 Markdown 檔載入');
-  assert.ok(entry.includes('showManual'), '應有開啟狀態');
-  // 說明書在 Entry（登入前）即可開啟：DocOverlay 掛在 Entry 內、不依賴登入
+  assert.equal(entry.includes('遊玩說明'), false, '登入頁不得有狼人殺說明書');
+  assert.equal(entry.includes('manual.md'), false, '登入頁不得載入說明書');
+  const lobby = read('src/views/Lobby.tsx');
+  assert.ok(lobby.includes('遊玩說明'), '狼人殺大廳應有遊玩說明按鈕');
+  assert.ok(lobby.includes('DocOverlay'), '應以覆蓋面板顯示說明書');
+  assert.ok(lobby.includes("manual.md?raw"), '說明書內容應由 Markdown 檔載入');
   const overlay = read('src/components/DocOverlay.tsx');
   assert.ok(overlay.includes('role="dialog"'), '應為可存取的對話框');
   assert.ok(overlay.includes('Escape'), '應可按 ESC 關閉');
@@ -72,7 +73,7 @@ test('V4U-4 登入後最下方有灰色小字「版權申明」，點開顯示�
   assert.ok(/\.copyright-link\s*\{[^}]*font-size:\s*0\.78rem/.test(css), '版權申明應為灰色小字');
   assert.ok(/\.copyright-link\s*\{[^}]*color:\s*#6f756d/.test(css), '版權申明應為灰色');
   // 必須在登入後才出現：footer 以 joined 為條件
-  assert.ok(/joined\s*&&\s*\(/.test(app), '版權入口應只在已加入後顯示');
+  assert.ok(app.includes("joined && view !== 'hub'"), '版權入口只在登入後的狼人殺內顯示，遊戲室不顯示');
 });
 
 test('V4U-5 Markdown 渲染器：支援標題／表格／清單／粗體，且不使用 innerHTML', () => {
@@ -97,30 +98,26 @@ test('V4U-6 網站標誌：有狼頭 SVG 與 favicon，登入頁顯示標誌', (
   assert.ok(entry.includes('entry-logo'), '標誌應有樣式類別');
 });
 
-test('V4U-7 BGM：兩個模式的大廳都播第二首，進對局一律第一首', () => {
+test('V4U-7 V14 BGM 分層：遊戲室網站曲、狼人殺大廳/對局專屬曲', () => {
   const bgm = read('src/bgm.ts');
-  assert.ok(bgm.includes("main: { url: '/audio/bgm-main.mp3'"), '第一首應為 bgm-main');
-  assert.ok(bgm.includes("partyLobby: { url: '/audio/bgm-party-lobby.mp3'"), '第二首應為 bgm-party-lobby');
+  assert.ok(bgm.includes("hub: { url: '/audio/bgm-hub.mp3'"), '網站層曲目');
+  assert.ok(bgm.includes("wolfLobby: { url: '/audio/bgm-wolf-lobby.mp3'"), '狼人殺大廳曲目');
+  assert.ok(bgm.includes("wolfGame: { url: '/audio/bgm-wolf-game.mp3'"), '狼人殺對局曲目');
   assert.ok(bgm.includes('loop = true'), '應循環播放');
   assert.ok(bgm.includes('FADE_OUT_MS') && bgm.includes('FADE_IN_MS'), '切換應有淡入淡出');
-  // 音量比前一版大（V6 調整為 0.52 / 0.48）
-  assert.ok(/main: \{ url: '\/audio\/bgm-main\.mp3', volume: 0\.[4-5][0-9]/.test(bgm), '第一首音量應調大');
-  assert.ok(/partyLobby: \{ url: '\/audio\/bgm-party-lobby\.mp3', volume: 0\.4/.test(bgm), '第二首音量應調大');
-
   const app = read('src/App.tsx');
-  assert.ok(app.includes("state.phase === 'WAITING' ? 'partyLobby' : 'main'"), '大廳第二首、對局第一首');
-  assert.equal(/state\.mode === 'small'[^\n]*setBgmScene/.test(app), false, '不得再依模式切換 BGM');
-
-  for (const f of ['public/audio/bgm-main.mp3', 'public/audio/bgm-party-lobby.mp3']) {
+  assert.ok(app.includes("view === 'hub' ? 'hub' : view === 'lobby' ? 'wolfLobby' : 'wolfGame'"), '依層級切換 BGM');
+  assert.ok(app.includes('label="網站 BGM"') && app.includes('label="狼人殺 BGM"'), 'BGM 控制依層級標示');
+  for (const f of ['public/audio/bgm-hub.mp3', 'public/audio/bgm-wolf-lobby.mp3', 'public/audio/bgm-wolf-game.mp3']) {
     assert.ok(existsSync(path.join(ROOT, f)), `${f} 應存在`);
     assert.ok(statSync(path.join(ROOT, f)).size > 500000, `${f} 應為正常長度的音檔`);
   }
-  assert.equal(bgm.includes('wolf-bgm.mp3'), false, '不得再引用舊素材');
+  assert.equal(existsSync(path.join(ROOT, 'public/audio/bgm-main.mp3')), false, '舊曲目應移除');
 });
 
 test('V4U-7b 靜音按鈕只有喇叭圖示，沒有多餘文字', () => {
   const app = read('src/App.tsx');
-  assert.ok(app.includes('<BgmControl />'), 'BGM 控制應為自繪喇叭圖示（V10）');
+  assert.ok(app.includes('<BgmControl label='), 'BGM 控制應為自繪喇叭圖示（V10）');
   const ctl = read('src/components/BgmControl.tsx');
   assert.ok(ctl.includes('IconSpeaker'), '應以自繪喇叭圖示表示狀態');
   assert.ok(ctl.includes('icon-btn mute-btn'), '應為圖示按鈕');
@@ -206,11 +203,11 @@ test('V4U-14 V12 訊息流永遠可見、輸入框在最底', () => {
   assert.ok(css.includes('.player-strip'), '玩家頭像列');
 });
 
-test('V4U-15 BGM 兩首沒有再顛倒：第一首較短（182 秒）、第二首較長（218 秒）', () => {
-  const main = statSync(path.join(ROOT, 'public/audio/bgm-main.mp3')).size;
-  const lobby = statSync(path.join(ROOT, 'public/audio/bgm-party-lobby.mp3')).size;
-  // 160kbps：182 秒 ≈ 4.27MB、218 秒 ≈ 5.37MB
-  assert.ok(main > 3.9e6 && main < 4.7e6, `第一首大小應約 4.2MB，實際 ${main}`);
-  assert.ok(lobby > 4.9e6 && lobby < 5.8e6, `第二首大小應約 5.3MB，實際 ${lobby}`);
-  assert.ok(lobby > main, '第二首（218 秒）應比第一首（182 秒）長');
+test('V4U-15 V14 三首免費授權 BGM 大小合理（96kbps）', () => {
+  const hub = statSync(path.join(ROOT, 'public/audio/bgm-hub.mp3')).size;
+  const lobby = statSync(path.join(ROOT, 'public/audio/bgm-wolf-lobby.mp3')).size;
+  const game = statSync(path.join(ROOT, 'public/audio/bgm-wolf-game.mp3')).size;
+  assert.ok(hub > 2e6 && hub < 3e6, `Carefree 約 2.4MB，實際 ${hub}`);
+  assert.ok(lobby > 1.2e6 && lobby < 2e6, `Sneaky Snitch 約 1.6MB，實際 ${lobby}`);
+  assert.ok(game > 2.4e6 && game < 3.4e6, `Darkest Child 約 2.8MB，實際 ${game}`);
 });

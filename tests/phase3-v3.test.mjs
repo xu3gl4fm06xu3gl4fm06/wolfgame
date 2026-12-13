@@ -103,21 +103,17 @@ test('V3-6 配色為陰森低對比：不得使用鮮豔高飽和色', () => {
 });
 
 // ---------- 第 23 項（V4 更新）：BGM 素材存在、已裁尾，且依模式分軌 ----------
-test('V3-7 BGM 素材存在、為專案內檔案，且已裁尾（V4：兩首分軌）', () => {
-  const main = path.join(ROOT, 'public/audio/bgm-main.mp3');
-  const lobby = path.join(ROOT, 'public/audio/bgm-party-lobby.mp3');
-  assert.ok(existsSync(main), '應有處理過的 BGM 素材 public/audio/bgm-main.mp3');
-  assert.ok(existsSync(lobby), '應有派對模式大廳 BGM public/audio/bgm-party-lobby.mp3');
-  assert.ok(statSync(main).size > 100000, 'BGM 檔案不應為空');
-  assert.ok(statSync(lobby).size > 100000, '大廳 BGM 檔案不應為空');
+test('V3-7 V14 BGM 素材存在且分層（網站/狼人殺大廳/對局）', () => {
+  for (const f of ['bgm-hub.mp3', 'bgm-wolf-lobby.mp3', 'bgm-wolf-game.mp3']) {
+    const fp = path.join(ROOT, 'public/audio', f);
+    assert.ok(existsSync(fp), `應有 BGM 素材 public/audio/${f}`);
+    assert.ok(statSync(fp).size > 100000, 'BGM 檔案不應為空');
+  }
   const src = read('src/bgm.ts');
-  assert.ok(src.includes('/audio/bgm-main.mp3'), 'BGM 模組應指向第一首');
-  assert.ok(src.includes('/audio/bgm-party-lobby.mp3'), 'BGM 模組應指向第二首');
+  assert.ok(src.includes('/audio/bgm-hub.mp3') && src.includes('/audio/bgm-wolf-lobby.mp3') && src.includes('/audio/bgm-wolf-game.mp3'));
   assert.ok(src.includes('loop'), 'BGM 應循環播放');
-  assert.ok(src.includes("'partyLobby'"), '應有派對大廳場景');
-  // 進密碼畫面之前不得播放：App 在未登入時呼叫 stopBgm、登入後依模式設定場景
   const app = read('src/App.tsx');
-  assert.ok(app.includes('setBgmScene'), 'App 應在進房後依模式／相位設定 BGM 場景');
+  assert.ok(app.includes('setBgmScene'), 'App 應依層級設定 BGM 場景');
   assert.ok(app.includes('stopBgm'), 'App 應在回入口時呼叫 stopBgm');
 });
 

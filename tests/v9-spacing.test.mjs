@@ -21,7 +21,6 @@ test('V9S-2 登入頁：標籤 6px、欄位組 14px、輸入框到主按鈕 16px
   assert.ok(/\.entry-card \.field-label \{ margin: 0 0 var\(--space-1\)/.test(audit));
   assert.ok(/\.entry-card \.text-input \{[^}]*margin: 0 0 14px/.test(audit), '輸入框下方應留 14px');
   assert.ok(/\.entry-card \.btn-primary \{ margin-top: 2px/.test(audit), '主按鈕再加 2px，合計 16px');
-  assert.ok(/\.entry-card \.entry-manual-btn \{ margin-top: var\(--space-3\)/.test(audit), '兩顆按鈕間 12px');
   assert.ok(/\.entry-error \{[^}]*margin: 0 0 14px/.test(audit), '錯誤訊息與按鈕間距一致');
 });
 

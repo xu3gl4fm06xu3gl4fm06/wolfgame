@@ -60,7 +60,7 @@ test('V10-4 登入畫面無 BGM 靜音/音量控制，只留主題', () => {
   const app = read('src/App.tsx');
   assert.ok(app.includes('const entryControls = <ThemePicker />'), '登入頁只給主題選擇');
   assert.ok(app.includes('muteButton={entryControls}'), 'Entry 不應收到 BGM 控制');
-  assert.ok(app.includes('<BgmControl />'), '大廳/遊戲保留 BGM 控制');
+  assert.ok(app.includes('<BgmControl label='), '大廳/遊戲保留 BGM 控制');
 });
 
 test('V10-5 BGM 音量：滑桿 0~100、localStorage、靜音連動、即時套用', () => {

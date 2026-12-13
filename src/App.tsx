@@ -350,17 +350,16 @@ export default function App() {
     }
   }, [joined, enteredWolf, state]);
 
-  // V4 BGM 場景（第二輪修正）：
-  //   兩個模式的大廳（WAITING）→ 一律第二首（partyLobby）；
-  //   進入對局（任何模式、任何相位）→ 一律第一首（main），不再隨模式切換。
+  // V14 BGM 分層：網站層（遊戲室）播網站 BGM；狼人殺大廳／對局播狼人殺專屬曲目。
+  // 登入頁不播（joined=false 即停）。
   useEffect(() => {
     if (!joined) {
       stopBgm();
       return;
     }
     if (!state) return;
-    setBgmScene(state.phase === 'WAITING' ? 'partyLobby' : 'main');
-  }, [joined, state?.phase]);
+    setBgmScene(view === 'hub' ? 'hub' : view === 'lobby' ? 'wolfLobby' : 'wolfGame');
+  }, [joined, state, view]);
 
   const renderToast = toast && (
     <div className="toast" role="status" onClick={() => setToast(null)}>
@@ -371,10 +370,17 @@ export default function App() {
   // 頁首控制：主題選擇＋BGM 音量（自繪喇叭圖示，點開滑桿面板）。
   // 登入前不播 BGM，登入畫面只給主題選擇，不給 BGM 控制。
   const entryControls = <ThemePicker />;
-  const muteButton = (
+  // V14：遊戲室只有網站 BGM；狼人殺內才有狼人殺 BGM（說明書／版權聲明同理，只在狼人殺內）。
+  const hubControls = (
     <>
       <ThemePicker />
-      <BgmControl />
+      <BgmControl label="網站 BGM" />
+    </>
+  );
+  const wolfControls = (
+    <>
+      <ThemePicker />
+      <BgmControl label="狼人殺 BGM" />
     </>
   );
 
@@ -418,7 +424,7 @@ export default function App() {
             state={state}
             onEnterWolf={() => { enteredWolfRef.current = true; setEnteredWolf(true); setView(state.phase === 'WAITING' ? 'lobby' : 'game'); }}
             onLeaveRoom={handleLeaveRoom}
-            muteButton={muteButton}
+            muteButton={hubControls}
           />
         ) : view === 'lobby' ? (
           <Lobby
@@ -427,19 +433,19 @@ export default function App() {
             onLeaveRoom={handleLeaveRoom}
             onBackToHub={() => { enteredWolfRef.current = false; setEnteredWolf(false); setView('hub'); }}
             onKickPlayer={handleKickPlayer}
-            muteButton={muteButton}
+            muteButton={wolfControls}
           />
         ) : (
           <Game
             state={state}
             onCloseRoom={handleCloseRoom}
             onBackToHub={() => { enteredWolfRef.current = false; setEnteredWolf(false); setView('hub'); }}
-            muteButton={muteButton}
+            muteButton={wolfControls}
           />
         )}
       </div>
       <span className="sr-only" aria-hidden="true">{joined ? '已加入' : '未加入'}</span>
-      {joined && (
+      {joined && view !== 'hub' && (
         <footer className="app-copyright">
           <button type="button" className="copyright-link" onClick={() => setShowCopyright(true)}>
             版權申明

@@ -54,9 +54,9 @@ test('V9-4 選擇面板分深色模式/淺色模式兩區塊，色票卡與選�
 test('V9-5 主題按鈕在 BGM 按鈕旁（V10 改自繪圖示＋音量控制）', () => {
   const app = read('src/App.tsx');
   const pickerAt = app.indexOf('<ThemePicker />');
-  const muteAt = app.indexOf('<BgmControl />');
+  const muteAt = app.indexOf('<BgmControl label=');
   assert.ok(pickerAt > -1 && muteAt > pickerAt, '主題選擇應在 BGM 按鈕旁');
-  assert.ok(app.includes('<BgmControl />'), 'BGM 應為自繪圖示＋音量控制');
+  assert.ok(app.includes('<BgmControl label="網站 BGM" />') && app.includes('<BgmControl label="狼人殺 BGM" />'), 'BGM 依層級標示');
   const entry = read('src/views/Entry.tsx');
   assert.ok(entry.includes('entry-topbar'), '登入頁最上面應有主題控制列');
 });

@@ -84,8 +84,8 @@ test('V6-5 BGM 快速切換場景有 transition guard，舊淡出回呼不重啟
   const bgm = read('src/bgm.ts');
   assert.ok(bgm.includes('transitionId'));
   assert.ok(bgm.includes('if (id !== transitionId) return;'));
-  assert.ok(bgm.includes("main: { url: '/audio/bgm-main.mp3'"));
-  assert.ok(bgm.includes("partyLobby: { url: '/audio/bgm-party-lobby.mp3'"));
+  assert.ok(bgm.includes("hub: { url: '/audio/bgm-hub.mp3'"));
+  assert.ok(bgm.includes("wolfGame: { url: '/audio/bgm-wolf-game.mp3'"));
 });
 
 test('V6-6 AI 記憶：聊天清空後新指控仍會更新懷疑分數', () => {

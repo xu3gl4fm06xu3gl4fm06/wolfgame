@@ -1342,6 +1342,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --head-text:#eaf2fa; --selected-muted:#a9c2d8;
   --on-god:#14102a;
   --logo-disc:#0d1d30; --logo-fur:#e8eef5; --logo-muzzle:#c9d8e8; --logo-accent:#63aee8; --logo-eye:#d64545;
+  --accent-2nd:#9b7ff2; --accent-3rd:#ff7a59; --pop-1:#ff7a59; --pop-2:#f2c14e; --pop-3:#3ecf8e; --pop-4:#9b7ff2; --pop-5:#f278b8; --pop-6:#38c6d9;
 }
 :root[data-theme='black-red'] {
   color-scheme: dark;
@@ -1356,6 +1357,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --head-text:#f5f1e8; --selected-muted:#5c554b;
   --on-god:#1d1230;
   --logo-disc:#171410; --logo-fur:#f5f1e8; --logo-muzzle:#d8d0bd; --logo-accent:#d43a2a; --logo-eye:#d43a2a;
+  --accent-2nd:#2ec4b6; --accent-3rd:#f2c14e; --pop-1:#ff8c42; --pop-2:#f2c14e; --pop-3:#2ec4b6; --pop-4:#e58bb1; --pop-5:#7fb4e8; --pop-6:#a3d97e;
 }
 :root[data-theme='violet-fog'] {
   color-scheme: dark;
@@ -1370,6 +1372,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --head-text:#f3ecfa; --selected-muted:#c4b2dc;
   --on-god:#1d1230;
   --logo-disc:#1d1230; --logo-fur:#f1e7f4; --logo-muzzle:#decdea; --logo-accent:#f0a35e; --logo-eye:#d94f70;
+  --accent-2nd:#38c6d9; --accent-3rd:#ff7a9e; --pop-1:#ff7a9e; --pop-2:#f2c14e; --pop-3:#3ecf8e; --pop-4:#38c6d9; --pop-5:#c77fb8; --pop-6:#ff9e57;
 }
 :root[data-theme='forest-hunt'] {
   color-scheme: dark;
@@ -1384,6 +1387,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --head-text:#eef5e9; --selected-muted:#aec7a6;
   --on-god:#1d1230;
   --logo-disc:#12241a; --logo-fur:#eef5e9; --logo-muzzle:#cfe0c4; --logo-accent:#d9b84a; --logo-eye:#d95f43;
+  --accent-2nd:#ff7a59; --accent-3rd:#38c6d9; --pop-1:#ff7a59; --pop-2:#e8c766; --pop-3:#7fd45e; --pop-4:#38c6d9; --pop-5:#f278b8; --pop-6:#2ec4b6;
 }
 
 /* ---- 淺色模式 ---- */
@@ -1400,6 +1404,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --head-text:#eef4fa; --selected-muted:#b7c9da;
   --on-god:#ffffff;
   --logo-disc:#16283f; --logo-fur:#e8eef5; --logo-muzzle:#c9d8e8; --logo-accent:#63aee8; --logo-eye:#c22e2e;
+  --accent-2nd:#7b5fc7; --accent-3rd:#e85d3d; --pop-1:#e85d3d; --pop-2:#d99a16; --pop-3:#1e9e6a; --pop-4:#7b5fc7; --pop-5:#d94f92; --pop-6:#1499b8;
 }
 :root[data-theme='stamp'] {
   color-scheme: light;
@@ -1414,6 +1419,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --head-text:#f7f3ea; --selected-muted:#c9c0b2;
   --on-god:#ffffff;
   --logo-disc:#171410; --logo-fur:#f5f1e8; --logo-muzzle:#d8d0bd; --logo-accent:#d43a2a; --logo-eye:#d43a2a;
+  --accent-2nd:#1d7a8c; --accent-3rd:#e07b39; --pop-1:#e07b39; --pop-2:#c9930a; --pop-3:#2f7d57; --pop-4:#5b4a8a; --pop-5:#c23b5e; --pop-6:#1d66a8;
 }
 :root[data-theme='lavender'] {
   color-scheme: light;
@@ -1428,6 +1434,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --head-text:#f6eff9; --selected-muted:#d8c6e8;
   --on-god:#ffffff;
   --logo-disc:#2c1c42; --logo-fur:#f1e7f4; --logo-muzzle:#decdea; --logo-accent:#f0a35e; --logo-eye:#c23b5e;
+  --accent-2nd:#1499b8; --accent-3rd:#e85d7a; --pop-1:#e85d7a; --pop-2:#d99a16; --pop-3:#1e9e6a; --pop-4:#1499b8; --pop-5:#a64fc2; --pop-6:#e07b39;
 }
 :root[data-theme='milk-tea'] {
   color-scheme: light;
@@ -1442,6 +1449,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --head-text:#fbf4e6; --selected-muted:#e3d0b4;
   --on-god:#ffffff;
   --logo-disc:#4a3421; --logo-fur:#fbf4e6; --logo-muzzle:#e8d5b5; --logo-accent:#c47b3a; --logo-eye:#b03a2e;
+  --accent-2nd:#5f8266; --accent-3rd:#c23b5e; --pop-1:#c23b5e; --pop-2:#b07d10; --pop-3:#3f7045; --pop-4:#1d7a8c; --pop-5:#8a4b9e; --pop-6:#d96c2c;
 }
 
 /* ---- 共用映射：V7 變數接到主題 token ---- */
@@ -2628,4 +2636,88 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .player-chip-avatar { width: 42px; height: 42px; }
   .player-chip-seat { right: -3px; }
   .game-scene-soon .game-scene-svg { height: 104px; }
+}
+
+/* =========================================================
+   V14 多色配色：每主題主色＋輔色(--accent-2nd)＋強調色(--accent-3rd)
+   ＋六色 pop 色票，套到背景光暈、卡片、玩家座號、暱稱、按鈕與場景，
+   不再整站同一個顏色。實色填滿、去描邊原則不變。
+   ========================================================= */
+body {
+  background:
+    radial-gradient(circle at 88% -6%, var(--pop-4) 0 84px, transparent 85px),
+    radial-gradient(circle at -10% 22%, var(--pop-6) 0 150px, transparent 151px),
+    radial-gradient(circle at 104% 78%, var(--pop-5) 0 130px, transparent 131px),
+    radial-gradient(circle at 12% 112%, var(--accent-3rd) 0 170px, transparent 171px),
+    var(--bg-deep);
+  background-blend-mode: soft-light, soft-light, soft-light, soft-light, normal;
+}
+/* 主按鈕：主色→輔色漸層；危險維持危險色 */
+.btn-primary { background: linear-gradient(120deg, var(--primary), var(--accent-2nd)); color: var(--on-primary); }
+.btn-primary:hover:not(:disabled) { background: linear-gradient(120deg, var(--primary-hover), var(--accent-2nd)); }
+.game-card-cta { background: linear-gradient(120deg, var(--primary), var(--accent-3rd)); color: var(--on-primary); }
+.feed-mine .feed-bubble, .feed-bubble.chat-mine { background: linear-gradient(130deg, var(--primary), var(--accent-2nd)); color: var(--on-primary); }
+/* 頂欄圖示鈕各一色：主題=主色、BGM=輔色、說明=強調色 */
+.view-head-actions .icon-btn { background: var(--primary); color: var(--on-primary); }
+.view-head-actions .bgm-control .icon-btn { background: var(--accent-2nd); color: #fff; }
+.view-head-actions .manual-btn { background: var(--accent-3rd); color: #fff; }
+.entry-topbar .icon-btn { background: var(--accent-2nd); color: #fff; }
+/* 登入卡：頂部多色條＋標題強調色 */
+.entry-card { position: relative; overflow: hidden; }
+.entry-card::before {
+  content: ''; position: absolute; inset: 0 0 auto 0; height: 8px;
+  background: linear-gradient(90deg, var(--pop-1), var(--pop-2), var(--pop-3), var(--pop-4), var(--pop-5), var(--pop-6));
+}
+.entry-title { color: var(--ink); }
+.entry-sub { color: var(--accent-3rd); font-weight: 750; }
+/* 遊戲室：標題與卡片多色 */
+.hub-kicker { color: var(--pop-5); }
+.hub-sub { color: var(--accent-2nd); font-weight: 750; }
+.game-card-tag { background: var(--pop-2); color: #241a02; }
+.game-card-soon-1 { color: var(--pop-4); }
+.game-card-soon-2 { color: var(--pop-3); }
+.game-card-soon-3 { color: var(--pop-5); }
+.game-card-coming .game-card-name { color: var(--ink); }
+.game-card-soon-kicker { color: var(--accent-3rd); }
+.hub-notice { background: var(--pop-2); color: #241a02; }
+/* 玩家座號徽章依座位輪色（1~6 循環） */
+.player-chip-seat { background: var(--pop-1); color: #fff; }
+.player-chip:nth-child(6n+2) .player-chip-seat { background: var(--pop-2); color: #241a02; }
+.player-chip:nth-child(6n+3) .player-chip-seat { background: var(--pop-3); color: #fff; }
+.player-chip:nth-child(6n+4) .player-chip-seat { background: var(--pop-4); color: #fff; }
+.player-chip:nth-child(6n+5) .player-chip-seat { background: var(--pop-5); color: #fff; }
+.player-chip:nth-child(6n) .player-chip-seat { background: var(--pop-6); color: #fff; }
+.player-chip { box-shadow: inset 0 4px 0 var(--pop-1); }
+.player-chip:nth-child(6n+2) { box-shadow: inset 0 4px 0 var(--pop-2); }
+.player-chip:nth-child(6n+3) { box-shadow: inset 0 4px 0 var(--pop-3); }
+.player-chip:nth-child(6n+4) { box-shadow: inset 0 4px 0 var(--pop-4); }
+.player-chip:nth-child(6n+5) { box-shadow: inset 0 4px 0 var(--pop-5); }
+.player-chip:nth-child(6n) { box-shadow: inset 0 4px 0 var(--pop-6); }
+.player-chip.is-me, .player-chip.is-picked { background: linear-gradient(140deg, var(--primary), var(--accent-2nd)); }
+.player-chip.is-speaking { background: var(--pop-2); }
+/* 聊天暱稱輪色、系統公告多色 */
+.feed-row:nth-child(6n+1) .feed-nick { color: var(--pop-1); }
+.feed-row:nth-child(6n+2) .feed-nick { color: var(--pop-6); }
+.feed-row:nth-child(6n+3) .feed-nick { color: var(--pop-3); }
+.feed-row:nth-child(6n+4) .feed-nick { color: var(--pop-4); }
+.feed-row:nth-child(6n+5) .feed-nick { color: var(--pop-5); }
+.feed-row:nth-child(6n) .feed-nick { color: var(--accent-3rd); }
+.feed-system { background: linear-gradient(120deg, var(--accent-2nd), var(--accent-3rd)); color: #fff; }
+/* 狀態列與底部操作區 */
+.chatroom-status strong { color: var(--pop-6); }
+.chatroom-count { color: var(--pop-1); }
+.role-chip { background: linear-gradient(120deg, var(--pop-4), var(--accent-2nd)); color: #fff; }
+.action-dock { box-shadow: inset 0 4px 0 var(--accent-3rd); }
+.dock-prompt-hot { color: var(--pop-1); }
+.flag-row .public-flag:nth-child(3n+1) { background: var(--pop-4); color: #fff; }
+.flag-row .public-flag:nth-child(3n+2) { background: var(--pop-3); color: #fff; }
+.flag-row .public-flag:nth-child(3n) { background: var(--pop-5); color: #fff; }
+/* 設定/角色庫陣營色用 pop 色票 */
+.camp-wolf { background: var(--pop-1); color: #fff; }
+.camp-god { background: var(--pop-4); color: #fff; }
+.camp-villager { background: var(--pop-3); color: #fff; }
+.camp-third { background: var(--pop-2); color: #241a02; }
+@media (max-width: 560px) {
+  .chatroom-status { min-width: 0; overflow: hidden; }
+  .chatroom-status > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }

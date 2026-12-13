@@ -1,23 +1,23 @@
-// V4 BGM：兩首專案素材，皆已由 ffmpeg 裁掉結尾並加上尾部漸弱（見 docs/phase4-rules.md 第 7 節）。
-//   - main        ：狼人殺BGM.mp3（第 1 首）→ 裁掉最後 1 秒、尾端 3 秒漸弱；循環。
-//                   用於「進入對局後」（派對模式與輕量模式都一樣）。
-//   - partyLobby  ：狼人殺BGM-2.mp3（第 2 首）→ 裁掉最後 9 秒、尾端 3 秒漸弱；循環。
-//                   用於「兩個模式的大廳（WAITING）」。
-//   註：V4.1 修正了第 1／第 2 首的對應（先前剛好顛倒）。
-// 登入進房後才播；回到輸入密碼畫面立即停止；與全域靜音共用同一個開關。
-// 不引入新依賴，直接用瀏覽器 HTMLAudioElement；切換曲目時做短交叉淡入淡出。
+// V14 BGM 分層：網站層與遊戲層各有自己的曲目，互不混用。
+//   - hub       ：暴牙遊戲室（網站層，輕鬆遊戲廳氛圍）
+//   - wolfLobby ：狼人殺大廳（懸疑但輕快，等待開局）
+//   - wolfGame  ：狼人殺對局（夜晚懸疑）
+// 曲目皆為免費授權音樂，曲名／作者／來源／授權見 src/content/copyright.md。
+// 登入頁不播；回到輸入密碼畫面立即停止；音量滑桿與靜音共用同一設定。
 import { subscribeMuted, getMuted } from './audio.js';
 
-export type BgmScene = 'none' | 'main' | 'partyLobby';
+export type BgmScene = 'none' | 'hub' | 'wolfLobby' | 'wolfGame';
+type TrackKey = Exclude<BgmScene, 'none'>;
 
 interface TrackDef {
   url: string;
   volume: number;
 }
 
-const TRACKS: Record<'main' | 'partyLobby', TrackDef> = {
-  main: { url: '/audio/bgm-main.mp3', volume: 0.52 },
-  partyLobby: { url: '/audio/bgm-party-lobby.mp3', volume: 0.48 },
+const TRACKS: Record<TrackKey, TrackDef> = {
+  hub: { url: '/audio/bgm-hub.mp3', volume: 0.42 },
+  wolfLobby: { url: '/audio/bgm-wolf-lobby.mp3', volume: 0.46 },
+  wolfGame: { url: '/audio/bgm-wolf-game.mp3', volume: 0.5 },
 };
 
 const FADE_OUT_MS = 420;
@@ -28,7 +28,7 @@ let scene: BgmScene = 'none';
 // V4：分頁切到背景／最小化時暫停 BGM，回到前景自動恢復。
 let pageHidden = false;
 let current: HTMLAudioElement | null = null;
-let currentKey: 'main' | 'partyLobby' | null = null;
+let currentKey: TrackKey | null = null;
 let fadeTimer: ReturnType<typeof setInterval> | null = null;
 let unsub: (() => void) | null = null;
 let autoplayBlocked = false;
@@ -77,7 +77,7 @@ function clearFade(): void {
   }
 }
 
-function ensureEl(key: 'main' | 'partyLobby'): HTMLAudioElement | null {
+function ensureEl(key: TrackKey): HTMLAudioElement | null {
   if (typeof window === 'undefined') return null;
   if (current && currentKey === key) return current;
   if (current) { current.pause(); current.currentTime = 0; }

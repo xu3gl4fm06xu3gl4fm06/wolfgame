@@ -99,7 +99,7 @@ test('V4F-7 UI：靜音鈕整合進頁首、字級清楚、遊戲內不顯示標
   assert.ok(css.includes('h1, h2, h3, .panel-head h2, .pane-head h2 { font-weight: 750; }'), '標題保持層級但不整頁粗體');
   // 靜音鈕由 App 傳進各頁頁首，不再有獨立 topbar 佔一列
   const app = read('src/App.tsx');
-  assert.ok(app.includes('muteButton={muteButton}'), 'App 應把靜音鈕傳給各頁');
+  assert.ok(app.includes('muteButton={hubControls}') && app.includes('muteButton={wolfControls}'), 'App 應把靜音鈕傳給各頁');
   assert.equal(app.includes('className="topbar"'), false, '不得再有獨立 topbar 列');
   const lobby = read('src/views/Lobby.tsx');
   assert.equal(lobby.includes('Logo'), false, '大廳頁首不得再放標誌');

@@ -7,7 +7,8 @@ import { IconSpeaker } from './Icons.js';
 
 const PREV_KEY = 'wolfgame.bgmVolume.prev';
 
-export default function BgmControl() {
+// V14：label 區分層級——遊戲室是「網站 BGM」，狼人殺內是「狼人殺 BGM」。
+export default function BgmControl({ label = 'BGM' }: { label?: string }) {
   const [muted, setMuted] = useMuted();
   const [volume, setVolume] = useState<number>(() => getBgmVolume());
   const [open, setOpen] = useState(false);
@@ -72,16 +73,16 @@ export default function BgmControl() {
         className="icon-btn mute-btn"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={silent ? 'BGM 目前靜音，點擊調整音量' : `BGM 音量 ${percent}%，點擊調整`}
-        title="BGM 音量"
+        aria-label={silent ? `${label} 目前靜音，點擊調整音量` : `${label} 音量 ${percent}%，點擊調整`}
+        title={`${label} 音量`}
         onClick={() => setOpen((v) => !v)}
       >
         <IconSpeaker size={20} on={!silent} />
       </button>
       {open && (
-        <div className="bgm-panel" role="dialog" aria-label="BGM 音量調整">
+        <div className="bgm-panel" role="dialog" aria-label={`${label} 音量調整`}>
           <div className="bgm-panel-head">
-            <span className="bgm-panel-title">BGM 音量</span>
+            <span className="bgm-panel-title">{label} 音量</span>
             <span className="bgm-percent">{silent ? '靜音' : `${percent}%`}</span>
           </div>
           <div className="bgm-panel-row">
@@ -102,7 +103,7 @@ export default function BgmControl() {
               max={100}
               step={1}
               value={percent}
-              aria-label="BGM 音量百分比"
+              aria-label={`${label} 音量百分比`}
               onChange={(e) => onSlide(Number(e.target.value) / 100)}
             />
           </div>

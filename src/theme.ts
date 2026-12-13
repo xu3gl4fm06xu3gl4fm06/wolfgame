@@ -6,19 +6,19 @@ export interface ThemeDef {
   id: string;
   name: string;
   mode: ThemeMode;
-  /** 色票卡三色塊：底色 / 面板色 / 主色（與 styles.css 對應主題同步） */
-  swatches: [string, string, string];
+  /** 色票卡五色塊：底色 / 面板色 / 主色 / 輔色 / 強調色（與 styles.css 對應主題同步） */
+  swatches: [string, string, string, string, string];
 }
 
 export const THEMES: ThemeDef[] = [
-  { id: 'ink-moon', name: '墨藍月夜', mode: 'dark', swatches: ['#08131f', '#182f47', '#63aee8'] },
-  { id: 'black-red', name: '黑紅暴牙', mode: 'dark', swatches: ['#0b0a09', '#1e1a17', '#d43a2a'] },
-  { id: 'violet-fog', name: '深紫夜霧', mode: 'dark', swatches: ['#150d24', '#2a1e40', '#f0a35e'] },
-  { id: 'forest-hunt', name: '森夜獵場', mode: 'dark', swatches: ['#0c1710', '#1a2f21', '#d9b84a'] },
-  { id: 'silver-moon', name: '冷月銀藍', mode: 'light', swatches: ['#dbe7f2', '#eef4fa', '#63aee8'] },
-  { id: 'stamp', name: '黑白紅印章', mode: 'light', swatches: ['#e8e2d4', '#f7f3ea', '#d43a2a'] },
-  { id: 'lavender', name: '紫霧粉霞', mode: 'light', swatches: ['#e6d9ef', '#f6eff9', '#f0a35e'] },
-  { id: 'milk-tea', name: '奶茶紙面', mode: 'light', swatches: ['#e9dcc8', '#fbf4e6', '#a86428'] },
+  { id: 'ink-moon', name: '墨藍月夜', mode: 'dark', swatches: ['#08131f', '#182f47', '#63aee8', '#9b7ff2', '#ff7a59'] },
+  { id: 'black-red', name: '黑紅暴牙', mode: 'dark', swatches: ['#0b0a09', '#1e1a17', '#d43a2a', '#2ec4b6', '#f2c14e'] },
+  { id: 'violet-fog', name: '深紫夜霧', mode: 'dark', swatches: ['#150d24', '#2a1e40', '#f0a35e', '#38c6d9', '#ff7a9e'] },
+  { id: 'forest-hunt', name: '森夜獵場', mode: 'dark', swatches: ['#0c1710', '#1a2f21', '#d9b84a', '#ff7a59', '#38c6d9'] },
+  { id: 'silver-moon', name: '冷月銀藍', mode: 'light', swatches: ['#dbe7f2', '#eef4fa', '#63aee8', '#7b5fc7', '#e85d3d'] },
+  { id: 'stamp', name: '黑白紅印章', mode: 'light', swatches: ['#e8e2d4', '#f7f3ea', '#d43a2a', '#1d7a8c', '#e07b39'] },
+  { id: 'lavender', name: '紫霧粉霞', mode: 'light', swatches: ['#e6d9ef', '#f6eff9', '#f0a35e', '#1499b8', '#e85d7a'] },
+  { id: 'milk-tea', name: '奶茶紙面', mode: 'light', swatches: ['#e9dcc8', '#fbf4e6', '#a86428', '#5f8266', '#c23b5e'] },
 ];
 
 export const DEFAULT_THEME = 'ink-moon';
