@@ -54,15 +54,15 @@ test('13 個第二階段角色皆 implemented:true，且都有 ROLE_HANDLERS', (
     assert.ok(ROLE_HANDLERS[d.id], `${d.name} 應有 handler`);
   }
   // v3 第 5、6 節新增 jailer / ghost，故改為動態判斷「所有 implemented 角色都有 handler」，
-  // 並明確斷言 21 個（6 既有 + 13 第二階段 + 2 v3）。
+  // 並明確斷言 23 個（6 既有 + 13 第二階段 + 2 v3 + 2 輕量專用）。
   assert.ok(ROLE_HANDLERS.jailer, '獄卒應有 handler');
   assert.ok(ROLE_HANDLERS.ghost, '幽靈應有 handler');
   const implemented = ROLE_DEFS.filter((d) => d.implemented);
-  assert.equal(implemented.length, 21, '6 + 13 + 2 = 21 個角色');
+  assert.equal(implemented.length, 23, '6 + 13 + 2 + 2 輕量專用 = 23 個角色');
   for (const d of implemented) {
     assert.ok(ROLE_HANDLERS[d.id], `${d.name}（${d.id}）應有 handler`);
   }
-  assert.equal(Object.keys(ROLE_HANDLERS).length, 21, '21 個角色皆須有 handler');
+  assert.equal(Object.keys(ROLE_HANDLERS).length, 23, '23 個角色皆須有 handler');
 });
 
 // ---------------------------------------------------------------------------

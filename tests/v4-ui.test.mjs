@@ -26,9 +26,9 @@ test('V4U-1 模式改名：對外一律「派對模式／輕量模式」，舊�
     }
   }
   assert.ok(read('src/components/ConfigPanel.tsx').includes('派對模式（5 人以上）'));
-  assert.ok(read('src/components/ConfigPanel.tsx').includes('輕量模式（3～4 人）'));
+  assert.ok(read('src/components/ConfigPanel.tsx').includes('輕量模式（3～6 人）'));
   const lobbySrc = read('src/views/Lobby.tsx');
-  assert.ok(lobbySrc.includes('輕量模式') && lobbySrc.includes('3～4 人'), '大廳應標示輕量模式與人數');
+  assert.ok(lobbySrc.includes('輕量模式') && lobbySrc.includes('3～6 人'), '大廳應標示輕量模式與人數');
   assert.ok(read('src/views/Game.tsx').includes('輕量模式'));
   // 內部代號保留 standard／small，文件需說明對應關係
   const rules = read('docs/phase4-rules.md');

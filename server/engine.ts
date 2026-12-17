@@ -1,7 +1,8 @@
 // 上帝驅動：進 phase 設 deadline、setTimeout 到點自動推進、advanceWhenAllReady 提前推進。
 // 本檔負責排程與廣播，狀態變更一律交給 game.ts 的純函式 transition。
 import type { RoomState, Phase, RoleId, Winner } from '../shared/types.js';
-import { transition, allActionsSubmitted } from './game.js';
+import { clampSmallDiscussSeconds } from '../shared/constants.js';
+import { transition, allActionsSubmitted, smallNightActors } from './game.js';
 import type { GameEvent } from './game.js';
 import { nightActors } from './roleHandlers.js';
 import { nicknameOf } from './state.js';
@@ -34,6 +35,9 @@ function secondsFor(state: RoomState, phase: Phase): number {
     case 'DAWN':
     case 'CHECK_WIN': return 1; // 結算展示極短，避免卡局
     case 'SHERIFF_ELECTION': return 1; // Phase 1 跳過
+    // V20 輕量模式：夜間每步用 nightSeconds；自由討論用 smallDiscussSeconds。
+    case 'SMALL_NIGHT': return cfg?.nightSeconds ?? 30;
+    case 'SMALL_DISCUSS': return clampSmallDiscussSeconds(cfg?.smallDiscussSeconds);
     default: return 0;
   }
 }
@@ -63,6 +67,9 @@ function timeoutEvent(phase: Phase): GameEvent | null {
     case 'LAST_WORDS': return { type: 'LAST_WORDS_NEXT' };
     case 'HUNTER_SHOOT': return { type: 'HUNTER_TIMEOUT' };
     case 'CHECK_WIN': return { type: 'CHECK_WIN_DONE' };
+    // V20 輕量模式：夜間逾時視為跳過進下一步；討論逾時進投票。
+    case 'SMALL_NIGHT': return { type: 'SMALL_NIGHT_TIMEOUT' };
+    case 'SMALL_DISCUSS': return { type: 'SMALL_DISCUSS_END' };
     default: return null;
   }
 }
@@ -82,7 +89,8 @@ export class GodEngine {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     const state = this.deps.getState();
     const secs = secondsFor(state, phase);
-    const actors = nightActors(state);
+    // V20 輕量夜晚的行動者依初始牌與當前步驟判定（your_turn 只送他們）。
+    const actors = phase === 'SMALL_NIGHT' ? smallNightActors(state) : nightActors(state);
     // 該夜晚階段沒有任何角色可動作（例如板子裡沒有守衛／女巫）：
     // 不要等 cfg.nightSeconds，30ms 後直接送 timeoutEvent 跳到下一階段。
     // apply → enterPhase 重設短 timer → callback 再 apply，鏈會自然走完整輪，不會無限遞迴。

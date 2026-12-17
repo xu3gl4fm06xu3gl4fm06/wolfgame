@@ -85,7 +85,7 @@ test('V4F-5 死亡／放逐／平安夜公告只進訊息流一次（V12）', ()
 
 test('V4F-6 AI Prompt 要求求勝、欺騙、針對他人發言', () => {
   const ai = read('server/ai.ts');
-  for (const key of ['非常想贏', '悍跳', '帶風向', '針對「別人剛剛說的話」', '明確立場']) {
+  for (const key of ['非常想贏', '悍跳', '帶風向', '針對「別人剛剛說的話」', '立場前後一致']) {
     assert.ok(ai.includes(key), `AI 規則應包含「${key}」`);
   }
 });

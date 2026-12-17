@@ -361,6 +361,14 @@ export default function App() {
     setBgmScene(view === 'hub' ? 'hub' : view === 'lobby' ? 'wolfLobby' : 'wolfGame');
   }, [joined, state, view]);
 
+  // V20 presence：畫面切換時回報位置，讓主頁狼人殺卡只算已進大廳的其他玩家。
+  // hub 畫面='hub'，lobby/game 畫面='wolf'；初次進入與重連後也會補送目前位置。
+  useEffect(() => {
+    if (!joined || !connected) return;
+    if (view === 'hub') typedSocket.emit('set_presence', { location: 'hub' });
+    else if (view === 'lobby' || view === 'game') typedSocket.emit('set_presence', { location: 'wolf' });
+  }, [joined, connected, view]);
+
   const renderToast = toast && (
     <div className="toast" role="status" onClick={() => setToast(null)}>
       [{toast.nickname ?? '上帝'}] {toast.text}

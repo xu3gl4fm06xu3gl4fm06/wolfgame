@@ -64,6 +64,13 @@ export function assertSpeakAllowed(state: RoomState, playerId: string): { ok: bo
   if (state.phase === 'DAY_VOTE' || state.phase === 'EXILE_PK') {
     return { ok: false, code: 'VOTE_PHASE_NO_SPEECH', message: '投票階段禁止發言' };
   }
+  // V20 輕量自由討論：所有存活入座玩家隨時可多次發言（交叉討論）。
+  if (state.phase === 'SMALL_DISCUSS') {
+    if (!seat || seat.alive !== true) {
+      return { ok: false, code: 'DEAD_CANNOT_SPEAK', message: '僅存活入座玩家可參與討論' };
+    }
+    return { ok: true };
+  }
   if (state.currentSpeakerId !== playerId) {
     return { ok: false, code: 'NOT_YOUR_TURN', message: '不是你的發言輪次' };
   }

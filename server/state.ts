@@ -20,9 +20,11 @@ import {
   MAX_PLAYERS,
   SMALL_MIN_PLAYERS,
   SMALL_MAX_PLAYERS,
+  SMALL_ONLY_ROLE_IDS,
   MAX_SEATS,
   configTotal,
   campOf,
+  smallStepRole,
 } from '../shared/constants.js';
 
 // ---------------------------------------------------------------------------
@@ -61,6 +63,7 @@ export function createInitialState(): RoomState {
     role: null,
     alive: null,
     isHost: false,
+    presence: 'hub', // V20：新入座預設在遊戲室主頁，進狼人殺大廳才由 set_presence 改 'wolf'
   }));
 
   return {
@@ -107,8 +110,12 @@ export function createInitialState(): RoomState {
     started: false,
     dayPhaseDoneThisRound: false,
     soulSwapCount: 0,
-    // V4 輕量模式：本局狼人數（派對模式恆為 0；只有 GAME_OVER 後由 revealedRoles 呈現）。
-    smallWolfCount: 0,
+    // V20 輕量模式（One Night 式）：中央牌／初始牌／夜間步驟與私有資訊。
+    centerCards: [],
+    smallInitialRoles: {},
+    smallNightStep: 'done',
+    smallNightInfo: {},
+    smallActed: {},
     lastActiveAt: Date.now(),
   };
 }
@@ -152,6 +159,7 @@ export function releaseSeat(seat: Seat): void {
   // V4：真人接手／離座時一定要清掉 AI 標記，否則真人會被顯示成 AI。
   seat.isAi = false;
   seat.aiTakeover = false;
+  seat.presence = 'hub'; // V20：座位清空後回到主頁預設，下一個入座者不繼承前人位置
 }
 
 /** 若目前沒有任何主持人，把第一個在座者設為主持人（在線真人優先）。 */
@@ -247,6 +255,10 @@ export function remapPlayerId(s: RoomState, oldId: string, newId: string): void 
   s.knightDuelUsed = record(s.knightDuelUsed);
   s.detectiveUsed = record(s.detectiveUsed);
   s.ghostUsed = record(s.ghostUsed);
+  // V20 輕量模式：初始牌／夜間資訊／已行動標記跟著人走。
+  s.smallInitialRoles = record(s.smallInitialRoles);
+  s.smallNightInfo = record(s.smallNightInfo);
+  s.smallActed = record(s.smallActed);
   if (s.revealedRoles) s.revealedRoles = record(s.revealedRoles);
 
   const na = s.nightActions;
@@ -341,13 +353,13 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
   const cfg = s.config ?? s.configDraft;
   const small = cfg.mode === 'small';
 
-  // V4：派對模式最少 5 人（真人不足請開 AI 補位或改玩輕量模式）；
-  // 輕量模式固定 3～4 人，角色由伺服端自動配牌，不檢查角色總數。
+  // 派對模式最少 5 人（真人不足請開 AI 補位或改玩輕量模式）；
+  // V20 輕量模式 3～6 人，牌組由伺服端依人數自動配（人數＋3 張），不檢查角色總數。
   if (small) {
     if (n < SMALL_MIN_PLAYERS || n > SMALL_MAX_PLAYERS) {
       return {
         ok: false,
-        reason: `輕量模式限 ${SMALL_MIN_PLAYERS}～${SMALL_MAX_PLAYERS} 人（目前 ${n} 人）；5 人以上請改用派對模式`,
+        reason: `輕量模式限 ${SMALL_MIN_PLAYERS}～${SMALL_MAX_PLAYERS} 人（目前 ${n} 人）${n > SMALL_MAX_PLAYERS ? '；人數更多請改用派對模式' : ''}`,
       };
     }
   } else if (n < MIN_PLAYERS || n > MAX_PLAYERS) {
@@ -378,6 +390,10 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
       const def = ROLE_BY_ID[rc.roleId];
       if (!def || !def.implemented) {
         return { ok: false, reason: `角色「${def?.name ?? String(rc.roleId)}」尚未開放，無法開局` };
+      }
+      // V20：強盜／搗蛋鬼僅輕量模式可用，派對模式設定含它們一律擋下。
+      if (SMALL_ONLY_ROLE_IDS.includes(rc.roleId)) {
+        return { ok: false, reason: `角色「${def.name}」僅輕量模式可用，請移除後再開局` };
       }
     }
   }
@@ -443,20 +459,29 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
   const selfSeat = findSeatByPlayerId(s, playerId);
   const selfRole: RoleId | null = selfSeat?.role ?? null;
   const selfAlive: boolean | null = selfSeat?.alive ?? null;
-  const selfCamp = selfRole !== null ? (ROLE_BY_ID[selfRole]?.camp ?? null) : null;
+  // V20 輕量模式：玩家只知道自己的「初始牌」＋夜間資訊；最終牌（seat.role）
+  // 可能已被強盜／搗蛋鬼換走，結算（GAME_OVER）才公開。因此 self.role 與
+  // 依角色裁剪的私有資訊一律以初始牌為準，避免最終牌面提前洩漏。
+  const smallMode = (s.config?.mode ?? s.configDraft.mode) === 'small';
+  const smallInitialRole: RoleId | null = smallMode ? (s.smallInitialRoles[playerId] ?? null) : null;
+  const effectiveRole: RoleId | null = smallMode ? smallInitialRole : selfRole;
+  const displayRole: RoleId | null = smallMode && s.phase !== 'GAME_OVER'
+    ? (smallInitialRole ?? selfRole)
+    : selfRole;
+  const selfCamp = effectiveRole !== null ? (ROLE_BY_ID[effectiveRole]?.camp ?? null) : null;
   const isWolf = selfCamp === 'wolf';
-  const isSeer = selfRole === 'seer';
-  const isWitch = selfRole === 'witch';
-  const isGuard = selfRole === 'guard';
-  const isCupid = selfRole === 'cupid';
-  const isWolfBeauty = selfRole === 'wolf_beauty';
-  const isCrow = selfRole === 'crow';
-  const isDetective = selfRole === 'detective_villager';
-  const isKnight = selfRole === 'knight';
-  const isElder = selfRole === 'elder';
-  const isWhiteWolfKing = selfRole === 'white_wolf_king';
-  const isJailer = selfRole === 'jailer';
-  const isGhost = selfRole === 'ghost';
+  const isSeer = effectiveRole === 'seer';
+  const isWitch = effectiveRole === 'witch';
+  const isGuard = effectiveRole === 'guard';
+  const isCupid = effectiveRole === 'cupid';
+  const isWolfBeauty = effectiveRole === 'wolf_beauty';
+  const isCrow = effectiveRole === 'crow';
+  const isDetective = effectiveRole === 'detective_villager';
+  const isKnight = effectiveRole === 'knight';
+  const isElder = effectiveRole === 'elder';
+  const isWhiteWolfKing = effectiveRole === 'white_wolf_king';
+  const isJailer = effectiveRole === 'jailer';
+  const isGhost = effectiveRole === 'ghost';
   const detectiveAvailable = isDetective && !s.detectiveUsed[playerId];
   const knightAvailable = isKnight && !s.knightDuelUsed[playerId];
   const elderAvailable = isElder && !s.elderSilenceUsed[playerId];
@@ -488,13 +513,13 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     playerId,
     seatIndex: selfSeat?.index ?? null,
     isHost: selfSeat?.isHost ?? false,
-    role: selfRole,
+    role: displayRole,
     alive: selfAlive,
   };
 
   // 狼隊資訊：只給狼陣營，內容只有 playerId，不含任何 role。
-  // V4 輕量模式：狼人之間**互不相認**（狼數 0/2/3 不確定，若互認會讓 2 狼 3 人局好人必敗）。
-  const smallMode = (s.config?.mode ?? s.configDraft.mode) === 'small';
+  // V20 輕量模式：狼互認資訊改走 smallNightInfo 私有文字（雙狼互知座位、
+  // 獨狼可看中央牌），wolfTeammates 一律為空，避免最終牌面洩漏。
   const wolfTeammates: string[] = isWolf && !smallMode
     ? s.seats
         .filter(
@@ -506,7 +531,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
         )
         .map((st) => st.playerId as string)
     : [];
-  const wolfTarget: string | null = isWolf ? s.nightActions.wolfTarget : null;
+  const wolfTarget: string | null = isWolf && !smallMode ? s.nightActions.wolfTarget : null;
 
   // 預言家結果：seerResult 維持當夜（向後相容）；seerHistory 為跨輪累積。
   const seerResult = isSeer && s.nightActions.seerResults[playerId]
@@ -526,7 +551,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     witchHasPoison: isWitch && !s.nightActions.witchPoisonUsed,
     witchVictimTonight: isWitch ? s.nightActions.wolfTarget : null,
     guardLastTarget: isGuard ? s.nightActions.lastGuardTarget : null,
-    canActNight: canActNight(s, selfRole, selfAlive),
+    canActNight: canActNight(s, effectiveRole, selfAlive),
     // 丘比特：僅本人看得到情侶對象（其餘 null）。
     loverPair: isCupid ? s.lovers : null,
     // 狼美人：僅本人看得到當夜魅惑對象。
@@ -553,6 +578,15 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     ghostChatForMe: isGhostViewer,
     // 對話對象 pid（幽靈↔死者互相可見）；其餘 null。
     ghostPartnerId,
+    // V20 輕量模式私有資訊：夜間資訊只給本人；smallCanAct 依初始牌與當前步驟判定。
+    smallNightInfo: smallMode ? [...(s.smallNightInfo[playerId] ?? [])] : [],
+    smallCanAct: smallMode
+      && s.phase === 'SMALL_NIGHT'
+      && selfAlive === true
+      && smallInitialRole !== null
+      && smallInitialRole === smallStepRole(s.smallNightStep)
+      && s.smallActed[playerId] !== true,
+    smallInitialRole,
   };
 
   // revealedRoles：僅 GAME_OVER 非 null。
@@ -640,7 +674,17 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     soulSwapCount: s.soulSwapCount,
     // V4：模式與輕量模式題目（公開；派對模式 smallTopic 恆為空字串）。
     mode: s.config?.mode ?? s.configDraft.mode,
-    smallTopic: (s.config?.mode ?? s.configDraft.mode) === 'small' ? s.configDraft.smallTopic : '',
+    smallTopic: smallMode ? s.configDraft.smallTopic : '',
+    // V20 輕量模式公開流程：夜間步驟與中央牌張數；牌面僅 GAME_OVER 公開。
+    smallNightStep: s.smallNightStep,
+    smallCenterCount: s.centerCards.length,
+    smallFinalCenter: smallMode && s.phase === 'GAME_OVER' ? [...s.centerCards] : null,
+    // V20：主頁狼人殺卡人數——只算已進狼人殺等待大廳的「其他」在線玩家；
+    // 自己、還在主頁選遊戲的人、離線者都不算；對局中恆 0（卡片顯示對局進行中）。
+    wolfLobbyWaitingCount: s.phase === 'WAITING'
+      ? s.seats.filter((st) => st.playerId !== null && st.playerId !== playerId
+          && st.online && st.presence === 'wolf').length
+      : 0,
   };
 }
 

@@ -863,14 +863,14 @@ test('P2-16 nightActors：各夜晚階段角色集合正確，cupid 僅第 1 夜
 // ---------- 第三階段（v3）補充：角色註冊 / 開局規則 / 0 秒 / 公開配置 ----------
 // 完整 P3 規則與資訊洩漏掃描另見 tests/phase3-rules.test.mjs、tests/phase3.test.mjs。
 
-test('P3-U1 v3 角色註冊：21 角色（含獄卒、幽靈）皆 implemented 且有 handler', () => {
+test('P3-U1 v3 角色註冊：23 角色（含獄卒、幽靈、強盜、搗蛋鬼）皆 implemented 且有 handler', () => {
   assert.equal(ROLE_BY_ID.jailer?.name, '獄卒');
   assert.equal(ROLE_BY_ID.ghost?.name, '幽靈');
   assert.equal(ROLE_BY_ID.jailer?.implemented, true);
   assert.equal(ROLE_BY_ID.ghost?.implemented, true);
   assert.equal(typeof ROLE_HANDLERS.jailer, 'function');
   assert.equal(typeof ROLE_HANDLERS.ghost, 'function');
-  assert.equal(IMPLEMENTED_ROLE_IDS.length, 21, '6 既有 + 13 第二階段 + 2 v3 = 21');
+  assert.equal(IMPLEMENTED_ROLE_IDS.length, 23, '6 既有 + 13 第二階段 + 2 v3 + 2 輕量專用 = 23');
 });
 
 test('P3-U2 canStartGame（v3 第 8 節）：無村民可開局、全狼不可', () => {

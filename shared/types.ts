@@ -24,17 +24,31 @@ export type RoleId =
   | 'cupid'
   // 第三階段新增
   | 'jailer'
-  | 'ghost';
+  | 'ghost'
+  // V20 輕量模式（One Night 式）專用，派對模式不可選
+  | 'robber'
+  | 'troublemaker';
 
 export type Camp = 'wolf' | 'god' | 'villager' | 'third';
 /**
- * V4 遊戲模式：
+ * 遊戲模式：
  * - 'standard'：派對模式，完整夜間流程，至少 5 人（真人不足 5 人時須靠 AI 補位）。
- * - 'small'：輕量模式，專為 3～4 人設計，沒有夜晚，討論後一次投票定勝負。
+ * - 'small'：輕量模式（V20 One Night 式），3～6 人；牌組＝人數＋3 張（含 3 張中央牌），
+ *   一夜依序行動（狼→預言家→強盜→搗蛋鬼）後天亮自由討論，最後同時投票一次定勝負。
  */
 export type GameMode = 'standard' | 'small';
-/** 勝負結果。'draw' 只會出現在輕量模式的 0 狼局（和平村卻放逐好人）。 */
+/** 勝負結果。'draw' 只會出現在輕量模式：場上最終無狼、卻有人被投出局（和平村破裂）。 */
 export type Winner = 'wolf' | 'good' | 'draw';
+/** V20 輕量模式夜間步驟（依初始牌行動；'done'＝夜晚結束）。 */
+export type SmallNightStep = 'wolf' | 'seer' | 'robber' | 'troublemaker' | 'done';
+/** V20 輕量模式夜間行動種類。 */
+export type SmallNightAction =
+  | 'wolf_peek_center'
+  | 'seer_peek_player'
+  | 'seer_peek_center'
+  | 'robber_swap'
+  | 'troublemaker_swap'
+  | 'skip';
 export type CheckResult = 'wolf' | 'good'; // 預言家查驗只區分「狼／非狼好人」
 export type WinCondition = 'slaughter_side' | 'slaughter_all';
 export type GuardWitchConflict = 'die' | 'live';
@@ -57,6 +71,9 @@ export type Phase =
   | 'LAST_WORDS'
   | 'HUNTER_SHOOT'
   | 'CHECK_WIN'
+  // V20 輕量模式：一夜依序行動 → 自由交叉討論 → DAY_VOTE 同時投票
+  | 'SMALL_NIGHT'
+  | 'SMALL_DISCUSS'
   | 'GAME_OVER';
 
 /** 伺服端回給客戶端的錯誤碼（第 7 節）。 */
@@ -127,6 +144,8 @@ export interface GameConfig {
   mode: GameMode;
   /** V4：輕量模式的討論題目（主持人可留空，上限 80 字）。 */
   smallTopic: string;
+  /** V20：輕量模式自由討論秒數（預設 180，合法範圍 60～600）。 */
+  smallDiscussSeconds: number;
 }
 
 export interface Seat {
@@ -142,6 +161,8 @@ export interface Seat {
   isAi?: boolean;
   /** V17：真人遊戲中離線，座位保留由 AI 接管（公開標示）；本人回來清除。 */
   aiTakeover?: boolean;
+  /** V20：目前所在畫面（'hub' 遊戲室主頁／'wolf' 狼人殺大廳或對局）；新入座預設 'hub'。 */
+  presence?: 'hub' | 'wolf';
 }
 
 export interface ChatMessage {
@@ -252,11 +273,17 @@ export interface RoomState {
    * 成功發動後，之後的夜晚不再抽取。
    */
   soulSwapCount: number;
-  /**
-   * V4 輕量模式：本局實際狼人數（0/2/3）。**不可公開**，只在 GAME_OVER 後由
-   * revealedRoles 自然呈現；派對模式恆為 0。
-   */
-  smallWolfCount: number;
+  // ---- V20 輕量模式（One Night 式）狀態；派對模式恆為空值／'done' ----
+  /** 中央牌（3 張，未發給任何玩家）。**不可公開**，僅 GAME_OVER 後由 smallFinalCenter 公開。 */
+  centerCards: RoleId[];
+  /** 每位玩家的初始牌（夜間依初始牌行動；seat.role 為當前／最終牌，可能已被交換）。 */
+  smallInitialRoles: Record<string, RoleId>;
+  /** 目前夜間步驟；無行動者的步驟由 game.ts 自動跳過。 */
+  smallNightStep: SmallNightStep;
+  /** 每人私有夜間資訊文字（互認／查看／交換結果）。只給本人，絕不進 system_log。 */
+  smallNightInfo: Record<string, string[]>;
+  /** 當前步驟已行動者（每步重置）。 */
+  smallActed: Record<string, boolean>;
 }
 
 // ---------- 伺服端視角裁剪後的公開狀態 ----------
@@ -279,7 +306,9 @@ export interface PublicSelf {
   playerId: string;
   seatIndex: number | null;
   isHost: boolean;
-  role: RoleId | null; // 只有自己看得到自己的角色
+  // 只有自己看得到自己的角色。輕量模式討論前顯示「初始牌」（最終牌可能已被換走，
+  // 結算才公開）；GAME_OVER 後為最終牌。
+  role: RoleId | null;
   alive: boolean | null;
 }
 
@@ -324,6 +353,13 @@ export interface PublicPrivateInfo {
   ghostChatForMe: boolean;
   /** 被喚醒的死者：幽靈的 playerId（僅該死者與幽靈可見）。 */
   ghostPartnerId: string | null;
+  // ---- V20 輕量模式私有資訊（僅本人；派對模式為空值）----
+  /** 自己的夜間資訊（互認／查看／交換結果）。 */
+  smallNightInfo: string[];
+  /** 當前夜間步驟輪到自己且尚未行動。 */
+  smallCanAct: boolean;
+  /** 自己的初始牌（最終牌可能已被換走，結算才公開）。 */
+  smallInitialRole: RoleId | null;
 }
 
 export interface PublicState {
@@ -373,10 +409,22 @@ export interface PublicState {
   aiRoster?: { id: string; displayName: string; work: string }[];
   /** V3 靈魂互換：本局已發動次數（公開；0 = 從未發動）。 */
   soulSwapCount: number;
-  /** V4：本局模式（公開；輕量模式前端會隱藏角色配置與夜晚相關提示）。 */
+  /** V4：本局模式（公開）。 */
   mode: GameMode;
   /** V4：輕量模式討論題目（公開；派對模式為空字串）。 */
   smallTopic: string;
+  // ---- V20 輕量模式公開資訊（不含任何人的牌面）----
+  /** 目前夜間步驟（公開流程；不透露誰在行動）。 */
+  smallNightStep: SmallNightStep;
+  /** 中央牌張數（輕量模式恆 3；派對模式 0）。 */
+  smallCenterCount: number;
+  /** 中央牌牌面，僅 GAME_OVER 公開，其餘一律 null。 */
+  smallFinalCenter: RoleId[] | null;
+  /**
+   * V20：已進入狼人殺等待大廳的「其他」在線玩家數（不含自己、不含還在主頁的人）。
+   * 僅 WAITING 時計算，非 WAITING 恆 0（主頁卡片顯示「對局進行中」）。
+   */
+  wolfLobbyWaitingCount: number;
 }
 
 // ---------- Socket.IO 事件協定（第 8 節） ----------
@@ -419,6 +467,15 @@ export interface RoomClosedPayload {
 export interface KickedPayload { message: string; }
 export interface KickPlayerPayload { playerId: string; }
 
+/** V20：輕量模式夜間行動（伺服端驗步驟／初始角色／目標合法性）。 */
+export interface SmallNightActionPayload {
+  action: SmallNightAction;
+  targetId?: string;
+  targetIds?: string[];
+  centerIndex?: number;
+  centerIndexes?: number[];
+}
+
 /** V3：主持人加入 AI 陪玩；personaIds 為要加入的角色 id（空陣列＝自動補滿全部）。 */
 export interface FillAiPayload { personaIds?: string[]; }
 export interface LeaveRoomAck { ok: boolean; error?: ErrorPayload; }
@@ -459,6 +516,8 @@ export interface ServerToClientEvents {
 
 export interface ClientToServerEvents {
   join: (p: JoinPayload, ack?: (r: { ok: boolean; error?: ErrorPayload }) => void) => void;
+  /** V20：回報目前所在畫面（主頁 'hub'／狼人殺大廳或對局 'wolf'），供主頁卡片人數計算。 */
+  set_presence: (p: { location: 'hub' | 'wolf' }) => void;
   sit: (p: SitPayload) => void;
   stand: () => void;
   ready: (p: ReadyPayload) => void;
@@ -492,6 +551,11 @@ export interface ClientToServerEvents {
   // ---- V3 第 20/21 項：主持人加入／移除 AI 陪玩 ----
   fill_ai: (p: FillAiPayload, ack?: (r: SkillAck) => void) => void;
   clear_ai: (ack?: (r: SkillAck) => void) => void;
+  // ---- V20 輕量模式 ----
+  /** 夜間行動（依 privateInfo.smallCanAct 顯示操作）。 */
+  small_night_action: (p: SmallNightActionPayload) => void;
+  /** 主持人提前結束自由討論，進入投票。 */
+  small_end_discussion: () => void;
 }
 
 export interface LoginRequest { password: string; nickname: string; }

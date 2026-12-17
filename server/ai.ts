@@ -1,16 +1,20 @@
-// V3 / 第 20、21 項：AI 陪玩。
+// AI 陪玩（V20 大腦重做）。
 //
 // 設計原則（避免 AI 作弊，也避免破壞既有「伺服器唯一權威」）：
 // - AI 只是「座位上的玩家」：playerId 為 `ai:<personaId>`，由一般 dealRoles 抽角色，
-//   不預先指定、不偷看他人角色。
-// - AI 只知道自己角色（與狼隊友，這是狼人殺本來就允許的資訊），
-//   不知道誰是 AI、誰是真人。
-// - AI 讀的是「公開頻道」訊息（system_log / public_speech），與真人看到的相同。
-// - 發言一輪只送一則（第 20 項要求），內容精簡、像真人；Gemini 失敗時
-//   退回該角色的範例台詞，確保遊戲不卡住。
+//   不預先指定、不偷看他人角色。真人離線接管座位也走同一套決策（中性語氣）。
+// - 所有判斷（理解局勢、懷疑／攻擊誰、用不用道具與技能、投誰或棄票）都由
+//   AI 模型自己決定（aiDecide）。程式只做四件事：組合法選項、組上下文
+//   （完整規則＋自己合法知道的私有資訊＋公開對話＋發言位置＋自己的 notes）、
+//   驗證模型回傳是否合法、把決策交給呼叫端執行。
+// - AI 只知道自己角色與合法私有資訊（狼隊友、查驗、輕量夜間資訊等），
+//   不知道誰是 AI、誰是真人；上下文絕不含他人角色（狼隊友與輕量夜間合法資訊除外）。
+// - 模型失敗／回傳不合法時走舊關鍵字 fallback（fallbackLine／aiVoteTarget 等），
+//   並以 source:'fallback' 標記與計數，確保遊戲不卡住。正常路徑不再用
+//   關鍵字懷疑分數或程式預定的發言計畫決定任何事。
 import type { RoomState, Seat, RoleId } from '../shared/types.js';
 import { ROLE_BY_ID, MAX_SEATS, campOf } from '../shared/constants.js';
-import { AI_PERSONAS, personaById, buildPersonaSystemPrompt, type AiPersona } from './aiPersonas.js';
+import { AI_PERSONAS, personaById } from './aiPersonas.js';
 import { generateAiText } from './gemini.js';
 import { seatedPlayers, livingPlayers, nicknameOf } from './state.js';
 import { roleCanAct } from './roleHandlers.js';
@@ -62,6 +66,7 @@ export function fillWithAi(state: RoomState, personaIds: string[], maxSeats: num
     empty.ready = true; // AI 一律視為已準備，主持人不需替它們按
     empty.isAi = true;
     empty.isHost = false;
+    empty.presence = 'wolf'; // AI 已進狼人殺大廳等待，主頁卡片人數要算牠們
     added += 1;
   }
   return added;
@@ -77,6 +82,7 @@ export function clearAiSeats(state: RoomState): number {
       seat.online = false;
       seat.ready = false;
       seat.isAi = false;
+      seat.presence = 'hub';
       seat.role = null;
       seat.alive = null;
       removed += 1;
@@ -116,13 +122,15 @@ interface AiMemory {
   fakeClaim: { targetId: string; camp: 'wolf' | 'good' } | null;
   /** V8：已用過的發言策略（輪替，避免每輪同一招）。 */
   strategiesUsed: string[];
+  /** V20：模型自己寫的私有筆記（判斷／計畫／假跳內容），下次決策時餵回去。 */
+  notes: string;
 }
 
 const aiMemory = new Map<string, AiMemory>();
 /** 全體 AI 最近說過的話：避免不同 AI 輪流講同一句備援台詞。 */
 const globalRecentLines: string[] = [];
 
-/** 開新局／回大廳／關房時呼叫，避免上一局的記憶污染下一局。 */
+/** 開新局／回大廳／關房時呼叫，避免上一局的記憶污染下一局（含 V20 notes 一併清除）。 */
 export function resetAiMemory(): void {
   aiMemory.clear();
   globalRecentLines.length = 0;
@@ -133,7 +141,7 @@ function memOf(playerId: string): AiMemory {
   if (!m) {
     m = {
       said: [], suspicion: new Map(), processedKeys: new Set(), lastVote: null, intendedVote: null,
-      lastStance: null, fakeClaim: null, strategiesUsed: [],
+      lastStance: null, fakeClaim: null, strategiesUsed: [], notes: '',
     };
     aiMemory.set(playerId, m);
   }
@@ -211,14 +219,47 @@ function updateSuspicion(state: RoomState, meId: string): void {
 
 function roleAbility(role: RoleId | null): string {
   if (!role) return '（尚未發牌）';
-  const def = ROLE_BY_ID[role];
+  const def = ROLE_BY_ID[role] ?? EXTRA_ROLE_DEFS[role as string];
+  if (!def) return `${role}（好人陣營）`;
   return `${def.name}（${def.camp === 'wolf' ? '狼人陣營' : def.camp === 'third' ? '第三方' : '好人陣營'}）：${def.desc}`;
 }
 
-/** 把 AI 自己合法知道的私有資訊整理成一段（要不要說出去由它自己決定）。 */
-function privateBrief(state: RoomState, meId: string, role: RoleId | null): string {
+/** 輕量模式專用角色的本地對照（shared 註冊表未含時也不至於查不到名稱）。 */
+const EXTRA_ROLE_DEFS: Record<string, { name: string; camp: string; desc: string }> = {
+  robber: { name: '強盜', camp: 'villager', desc: '夜間可與一名玩家交換牌，並查看自己的新牌；也可以不換。結算依最終牌面陣營。' },
+  troublemaker: { name: '搗蛋鬼', camp: 'villager', desc: '夜間可交換另外兩名玩家的牌，自己不看內容；也可以不換。被換的人不會被通知。' },
+};
+
+function roleNameOf(role: string | null | undefined): string {
+  if (!role) return '未指定';
+  return ROLE_BY_ID[role as RoleId]?.name ?? EXTRA_ROLE_DEFS[role]?.name ?? role;
+}
+
+function roleDescOf(role: string | null | undefined): string {
   if (!role) return '';
+  return ROLE_BY_ID[role as RoleId]?.desc ?? EXTRA_ROLE_DEFS[role]?.desc ?? '';
+}
+
+function roleCampOf(role: string | null | undefined): string {
+  if (!role) return 'villager';
+  return ROLE_BY_ID[role as RoleId]?.camp ?? EXTRA_ROLE_DEFS[role]?.camp ?? 'villager';
+}
+
+/**
+ * 把 AI 自己合法知道的私有資訊整理成一段（要不要說出去由它自己決定）。
+ * 輕量模式只讀 smallNightInfo（本人夜間合法資訊），絕不讀他人 seat.role／中央牌；
+ * 派對模式狼隊友是本來就允許知道的資訊。
+ */
+function privateBrief(state: RoomState, meId: string, role: RoleId | null): string {
   const out: string[] = [];
+  const small = state.config?.mode === 'small';
+  if (small) {
+    const info = ((state as unknown as Record<string, unknown>).smallNightInfo as Record<string, string[]> | undefined)?.[meId] ?? [];
+    if (info.length > 0) out.push(...info.map((x) => `- ${x}`));
+    else out.push('夜間你沒有取得額外資訊（或夜晚還沒輪到你）。');
+    return out.join('\n');
+  }
+  if (!role) return '你沒有額外的私有資訊。';
   if (role === 'seer') {
     const hist = state.seerHistory[meId] ?? [];
     if (hist.length === 0) out.push('你還沒有查驗結果。');
@@ -227,39 +268,69 @@ function privateBrief(state: RoomState, meId: string, role: RoleId | null): stri
   if (role === 'detective_villager') {
     const r = state.nightActions.detectiveResults[meId];
     if (r) out.push(`你查過 ${seatLabel(state, r.targetId)}，結果是${r.camp === 'wolf' ? '狼' : '好人'}。`);
+    else out.push(`你的偵探查驗${state.detectiveUsed[meId] ? '已用掉' : '還沒用（每局一次，夜晚查驗階段可用；送出不查驗也算用掉）'}。`);
   }
-  if (role === 'cupid' && state.lovers) {
-    out.push(`你牽的情侶是 ${seatLabel(state, state.lovers[0])} 與 ${seatLabel(state, state.lovers[1])}。`);
+  if (role === 'cupid') {
+    if (state.lovers) out.push(`你牽的情侶是 ${seatLabel(state, state.lovers[0])} 與 ${seatLabel(state, state.lovers[1])}。`);
+    else if (state.round === 1) out.push('你還沒連結情侶（僅第一夜可連結兩名存活玩家，可以包含你自己）。');
   }
   if (role === 'wolf_beauty' && state.nightActions.beautyCharmTarget) {
-    out.push(`你魅惑的是 ${seatLabel(state, state.nightActions.beautyCharmTarget)}。`);
+    out.push(`你目前魅惑的是 ${seatLabel(state, state.nightActions.beautyCharmTarget)}（你出局時他會殉情）。`);
   }
   if (role === 'witch') {
-    out.push(`解藥${state.nightActions.witchSaveUsed ? '已用掉' : '還在'}、毒藥${state.nightActions.witchPoisonUsed ? '已用掉' : '還在'}。`);
+    out.push(`解藥${state.nightActions.witchSaveUsed ? '已用掉' : '還在'}、毒藥${state.nightActions.witchPoisonUsed ? '已用掉' : '還在'}；同夜不可同時用兩瓶。`);
+    if (state.phase === 'NIGHT_WITCH') {
+      const victim = state.nightActions.wolfTarget;
+      out.push(victim
+        ? `今晚被狼刀的是 ${seatLabel(state, victim)}（解藥還在的話可以救他）。`
+        : '今晚沒有人被狼刀（狼隊空刀或目標被關押），解藥無人可救。');
+    }
   }
-  if (role === 'guard' && state.nightActions.lastGuardTarget) {
-    out.push(`你上一晚守的是 ${seatLabel(state, state.nightActions.lastGuardTarget)}，今晚不能連守同一人。`);
+  if (role === 'guard') {
+    if (state.nightActions.lastGuardTarget) {
+      out.push(`你上一晚守的是 ${seatLabel(state, state.nightActions.lastGuardTarget)}，今晚不能連守同一人。`);
+    }
+    if (state.phase === 'NIGHT_GUARD' && state.nightActions.guardTarget) {
+      out.push(`你今晚已選守 ${seatLabel(state, state.nightActions.guardTarget)}。`);
+    }
   }
-  if (role === 'jailer' && state.nightActions.lastJailTarget) {
-    out.push(`你上一晚關的是 ${seatLabel(state, state.nightActions.lastJailTarget)}，今晚不能連關同一人。`);
+  if (role === 'jailer') {
+    if (state.nightActions.lastJailTarget) {
+      out.push(`你上一晚關的是 ${seatLabel(state, state.nightActions.lastJailTarget)}，今晚不能連關同一人。`);
+    }
+    if (state.nightActions.jailTarget) {
+      out.push(`今晚被你關押的是 ${seatLabel(state, state.nightActions.jailTarget)}（他今晚技能無效且免疫狼刀）。`);
+    }
   }
-  if (role === 'knight') out.push(`騎士決鬥${state.knightDuelUsed[meId] ? '已用掉' : '還沒用，白天發言階段可用'}。`);
-  if (role === 'elder') out.push(`禁言技能${state.elderSilenceUsed[meId] ? '已用掉' : '還沒用，白天發言階段可用'}。`);
-  if (role === 'ghost') out.push(`幽靈對話${state.ghostUsed[meId] ? '已用掉' : '還沒用，可喚醒一名死者私聊'}。`);
+  if (role === 'crow' && state.nightActions.crowTarget) {
+    out.push(`你今晚已詛咒 ${seatLabel(state, state.nightActions.crowTarget)}。`);
+  }
+  if (role === 'knight') out.push(`騎士決鬥${state.knightDuelUsed[meId] ? '已用掉' : '還沒用，白天發言階段可用（決鬥到狼對方出局、決鬥到好人你出局）'}。`);
+  if (role === 'elder') out.push(`禁言技能${state.elderSilenceUsed[meId] ? '已用掉' : '還沒用，白天發言階段可用（指定一人下一輪不能發言）'}。`);
+  if (role === 'ghost') out.push(`幽靈對話${state.ghostUsed[meId] ? '已用掉' : '還沒用，可喚醒一名已出局玩家私聊'}。`);
+  if (role === 'white_wolf_king') out.push(`白狼王自爆${state.whiteWolfExploded ? '已用掉' : '還沒用，白天可自爆並帶走一人（或不帶），立即入夜且無遺言'}。`);
+  if (role === 'idiot' && state.idiotRevealed[meId]) out.push('你已翻牌免死過，現在沒有投票權，但仍可發言。');
   if (state.lovers && state.lovers.includes(meId)) {
     const other = state.lovers.find((x) => x !== meId);
     if (other) out.push(`你的情侶是 ${seatLabel(state, other)}，情侶一方出局另一方會殉情。`);
   }
-  const camp = campOf(role);
-  const small = state.config?.mode === 'small';
-  if (camp === 'wolf' && !small) {
+  if (campOf(role) === 'wolf') {
     const mates = state.seats
-      .filter((s) => s.playerId && s.playerId !== meId && s.role && campOf(s.role) === 'wolf')
-      .map((s) => seatLabel(state, s.playerId!));
-    out.push(mates.length > 0 ? `你的狼隊友是 ${mates.join('、')}。` : '這局沒有其他狼隊友。');
-  }
-  if (small) {
-    out.push('輕量模式的狼人之間互不相認：你沒有隊友，也不知道誰和你同陣營。');
+      .filter((x) => x.playerId && x.playerId !== meId && x.role && campOf(x.role) === 'wolf');
+    out.push(mates.length > 0
+      ? `你的狼隊友是 ${mates.map((x) => seatLabel(state, x.playerId!)).join('、')}。`
+      : '這局沒有其他狼隊友。');
+    if (state.phase === 'NIGHT_WOLF') {
+      const votes = state.nightActions.wolfVotes;
+      const lines = state.seats
+        .filter((x) => x.playerId && x.role && campOf(x.role) === 'wolf' && x.alive === true)
+        .map((x) => {
+          const t = votes[x.playerId!];
+          const who = x.playerId === meId ? '你自己' : seatLabel(state, x.playerId!);
+          return `${who}：${t ? `已選刀 ${seatLabel(state, t)}` : '尚未選擇'}`;
+        });
+      if (lines.length > 0) out.push(`狼隊今晚刀人選擇（多數決，平票取先達到最高票者）：${lines.join('；')}。`);
+    }
   }
   return out.length > 0 ? out.join('\n') : '你沒有額外的私有資訊。';
 }
@@ -282,7 +353,7 @@ function recentLog(state: RoomState, limit = 22): string {
     .join('\n');
 }
 
-/** AI 發言用的「局面摘要」。 */
+/** 舊版局面摘要（V20 起不再餵給模型；保留供診斷與舊測試相容，正常路徑用 buildAiContext）。 */
 function gameBrief(state: RoomState, meId: string, role: RoleId | null): string {
   const me = state.seats.find((s) => s.playerId === meId);
   const alive = livingPlayers(state)
@@ -290,7 +361,7 @@ function gameBrief(state: RoomState, meId: string, role: RoleId | null): string 
     .join('、');
   const mode = state.config?.mode === 'small'
     ? '輕量模式：沒有夜晚，討論一輪後只投一次票就結束；狼數不公開（可能 0 隻），狼人之間互不相認。'
-    : '派對模式：有夜晚與投票，狼人全滅則好人勝，非狼全滅則狼勝。';
+    : '派對模式：有夜晚與投票，狼人全滅則好人勝，非狼全滅則狼勝。存活恰剩 2 人、1 狼＋1 神職時，直接宣判狼人獲勝（避免 1:1 平票與夜間僵局）。';
   const m = memOf(meId);
   const said = m.said.length > 0
     ? `\n【你之前說過的話（不要重複、不要換句話說）】\n${m.said.slice(-8).map((x) => `- ${x}`).join('\n')}`
@@ -344,7 +415,7 @@ const STRATEGY_RULES = [
   '不要每則都在演個性、不要背設定、不要講「我是 AI／模型」、不要複述規則。',
   '不要重複你之前說過的話，也不要照抄別人剛講的句子；每次換不同開頭與不同對象。',
   '口語一點、像真人在群組打字；可以有情緒與口癖，但不要每句都用力演。',
-  '長度看情況：有時一句短話（15～30 字）就好，有時 2～3 句講清楚；不要每輪都一樣長。只輸出要送出的那則訊息，不加引號或說明。',
+  '長度看情況：有時一句短話（15～30 字）就好，有時 2～3 句講清楚；不要每輪都一樣長。',
   '不要自報座號、不要說「第幾次表態」、不要把證據清單逐條唸出來；挑最關鍵的一點講，像真人接話。',
   '別人都在投同一人時不要無腦跟票：沒有自己的理由就說不確定、問別的問題或盤第二嫌疑人。',
 ].join('\n');
@@ -1102,60 +1173,965 @@ function fallbackLine(state: RoomState, meId: string, role: RoleId | null): stri
 }
 
 
-/**
- * 產生 AI 的一則發言（一輪只送一則）。
- * 先讀公開訊息更新懷疑分數，再把「角色能力＋私有資訊＋最近對話＋自己說過的話」交給模型；
- * 模型失敗、輸出重複或空白時改用策略型備援句，保證遊戲不卡、也不再跳針。
- */
-export async function aiSpeakText(state: RoomState, aiPlayerId: string): Promise<string> {
-  const personaId = aiPersonaId(aiPlayerId);
-  const persona: AiPersona | undefined = personaById(personaId);
-  const seat = state.seats.find((s) => s.playerId === aiPlayerId);
-  const role = seat?.role ?? null;
-  const m = memOf(aiPlayerId);
-  updateSuspicion(state, aiPlayerId);
-  const plan = planSpeech(state, aiPlayerId, role);
+// ---------------------------------------------------------------------------
+// V20：AI 大腦重做 —— aiDecide 統一決策接口
+// 所有判斷由模型決定；程式只組合法選項、組上下文、驗證回傳、（呼叫端）執行。
+// 模型失敗／回傳不合法 → 舊 fallback 邏輯，並標 source:'fallback' 與計數。
+// ---------------------------------------------------------------------------
 
-  if (!persona) return fallbackLine(state, aiPlayerId, role);
+export type AiDecisionType =
+  | 'speech' | 'last_words' | 'vote' | 'night' | 'hunter' | 'small_night' | 'small_discuss';
 
-  const recent = state.messages
-    .filter((x) => x.channel === 'public_speech')
-    .slice(-8)
-    .map((x) => normalizeLine(x.text));
-  const accept = (text: string | null): text is string =>
-    !!text && speechQualityOk(text, plan, m) && !recent.includes(normalizeLine(text));
-
-  let text = await generateAiText(speechSystem(persona.id), gameBrief(state, aiPlayerId, role));
-  if (!accept(text)) {
-    // 品質閘門不過（重複／泛稱／沒證據／沒立場）→ 帶著計畫重寫一次，再不過就降級備援組句。
-    text = await generateAiText(
-      speechSystem(persona.id),
-      `${gameBrief(state, aiPlayerId, role)}\n\n上一稿不合格：太泛稱、沒引用證據或沒明確立場。請重寫：必須點名座位、用「」引用對方原話或票型、提出一個質疑問題、明確說投幾號，且與計畫立場一致。`,
-    );
-  }
-  if (!accept(text)) return fallbackLine(state, aiPlayerId, role);
-  const intent = /不要投|先不要投/.test(text) ? null : text.match(/投\s*(\d+)\s*號/);
-  if (intent) {
-    const targetSeat = state.seats.find((x) => x.index === Number(intent[1]) && x.alive === true);
-    if (targetSeat?.playerId && targetSeat.playerId !== aiPlayerId) {
-      m.intendedVote = targetSeat.playerId;
-      m.lastStance = { targetId: targetSeat.playerId, round: state.round, reason: plan.stanceReason };
-    }
-  } else if (plan.stanceTargetId) {
-    m.intendedVote = plan.stanceTargetId;
-    m.lastStance = { targetId: plan.stanceTargetId, round: state.round, reason: plan.stanceReason };
-  }
-  m.strategiesUsed.push(plan.strategy);
-  remember(m, text);
-  return text;
+export interface AiDecision {
+  source: 'model' | 'fallback';
+  /** speech/last_words 必有文字；small_discuss 可為 null（沉默）。 */
+  speech?: string | null;
+  /** vote：座位號，或 null＝棄票。 */
+  voteSeat?: number | null;
+  /** speech 附帶的預計投票（僅參考，投票時模型仍可改）。 */
+  intendedVoteSeat?: number | null;
+  /** night/small_night 動作名（見 legalLines 列出的字串）。 */
+  action?: string | null;
+  targetSeat?: number | null;
+  /** cupid 兩人、troublemaker 兩人。 */
+  targetSeats?: number[] | null;
+  /** 輕量獨狼看中央牌 0..2。 */
+  centerIndex?: number | null;
+  /** 輕量預言家看兩張中央牌。 */
+  centerIndexes?: number[] | null;
+  /** speech 決策可附帶的白天技能，模型自己決定用不用。 */
+  daySkill?: {
+    type: 'KNIGHT_DUEL' | 'ELDER_SILENCE' | 'WHITE_WOLF_EXPLODE' | 'GHOST_TALK';
+    targetSeat: number | null;
+  } | null;
+  /** 模型寫給未來自己的私有筆記（已截斷 400 字並存入記憶）。 */
+  notes?: string;
 }
 
-/** 大廳聊天時 AI 偶爾回一句（僅 WAITING；不影響對局）。 */
-export async function aiLobbyLine(aiPlayerId: string): Promise<string | null> {
-  const persona = personaById(aiPersonaId(aiPlayerId));
-  if (!persona) return null;
-  const system = buildPersonaSystemPrompt(persona.id, '等待開局中', 'good', '大廳聊天');
-  return generateAiText(system, '你正在等待遊戲開始，和其他玩家在大廳閒聊。用繁體中文說一句 25 字以內的輕鬆招呼。');
+type AiModelFn = (
+  system: string,
+  user: string,
+  opts: { maxOutputTokens: number; thinkingBudget: number },
+) => Promise<string | null>;
+
+let aiModelForTest: AiModelFn | null = null;
+
+/** 測試注入 mock 模型；傳 null 恢復真實 Gemini 呼叫。 */
+export function setAiModelForTest(fn: AiModelFn | null): void {
+  aiModelForTest = fn;
+}
+
+interface AiUsageStats {
+  calls: number;
+  fallbacks: number;
+  byType: Record<string, number>;
+  fallbackReasons: Record<string, number>;
+}
+
+const aiUsage: AiUsageStats = { calls: 0, fallbacks: 0, byType: {}, fallbackReasons: {} };
+
+export function getAiUsageStats(): AiUsageStats {
+  return {
+    calls: aiUsage.calls,
+    fallbacks: aiUsage.fallbacks,
+    byType: { ...aiUsage.byType },
+    fallbackReasons: { ...aiUsage.fallbackReasons },
+  };
+}
+
+export function resetAiUsageStats(): void {
+  aiUsage.calls = 0;
+  aiUsage.fallbacks = 0;
+  aiUsage.byType = {};
+  aiUsage.fallbackReasons = {};
+}
+
+/** 模型呼叫併發上限 2（排隊），控制 API 用量與避免同時打爆額度。 */
+const AI_MAX_CONCURRENT = 2;
+let aiActiveCalls = 0;
+const aiCallQueue: (() => void)[] = [];
+
+async function withAiSemaphore<T>(fn: () => Promise<T>): Promise<T> {
+  if (aiActiveCalls >= AI_MAX_CONCURRENT) {
+    await new Promise<void>((resolve) => aiCallQueue.push(resolve));
+  }
+  aiActiveCalls += 1;
+  try {
+    return await fn();
+  } finally {
+    aiActiveCalls -= 1;
+    const next = aiCallQueue.shift();
+    if (next) next();
+  }
+}
+
+// ---- 輕量模式欄位以結構化選用存取，避免與輕量模式實作的編譯順序耦合 ----
+
+interface SmallStateView {
+  centerCards?: string[];
+  smallNightStep?: string;
+  smallNightInfo?: Record<string, string[]>;
+  smallInitialRoles?: Record<string, string>;
+}
+
+function smallView(state: RoomState): SmallStateView {
+  return state as unknown as SmallStateView;
+}
+
+function isSmall(state: RoomState): boolean {
+  return state.config?.mode === 'small';
+}
+
+/** 輕量模式自己的初始牌（夜間依初始牌行動；最終牌可能已被換走，自己不知道）。 */
+function smallInitialRole(state: RoomState, playerId: string): string | null {
+  const init = smallView(state).smallInitialRoles?.[playerId];
+  if (init) return init;
+  return state.seats.find((x) => x.playerId === playerId)?.role ?? null;
+}
+
+/** 上下文裡「自己的角色」：輕量用初始牌（不可洩漏最終牌），派對用當前角色。 */
+function contextRole(state: RoomState, playerId: string): string | null {
+  if (isSmall(state)) return smallInitialRole(state, playerId);
+  return state.seats.find((x) => x.playerId === playerId)?.role ?? null;
+}
+
+function seatByIndex(state: RoomState, index: number): Seat | undefined {
+  return state.seats.find((x) => x.index === index);
+}
+
+function seatIndexOf(state: RoomState, playerId: string | null | undefined): number | null {
+  if (!playerId) return null;
+  return state.seats.find((x) => x.playerId === playerId)?.index ?? null;
+}
+
+function aliveOtherSeats(state: RoomState, meId: string): Seat[] {
+  return livingPlayers(state).filter((x) => x.playerId !== meId);
+}
+
+function seatListText(seats: Seat[]): string {
+  return seats.length > 0
+    ? seats.map((x) => `${x.index} 號 ${x.nickname ?? ''}`.trim()).join('、')
+    : '（無）';
+}
+
+/** 把模型回傳的座位值正規化成整數；不合法回 undefined，null 回 null。 */
+function asSeatNumber(v: unknown): number | null | undefined {
+  if (v === null || v === undefined) return null;
+  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+  if (typeof n !== 'number' || !Number.isInteger(n)) return undefined;
+  return n;
+}
+
+function asSeatArray(v: unknown): number[] | null | undefined {
+  if (v === null || v === undefined) return null;
+  if (!Array.isArray(v)) return undefined;
+  const out: number[] = [];
+  for (const item of v) {
+    const n = asSeatNumber(item);
+    if (n === undefined || n === null) return undefined;
+    out.push(n);
+  }
+  return out;
+}
+
+function cleanSpeech(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  let t = v.replace(/\s*\n\s*/g, ' ').trim().replace(/^["'「『]+|["'」』]+$/g, '').trim();
+  if (!t) return null;
+  if (t.length > 200) t = `${t.slice(0, 199)}…`;
+  return t;
+}
+
+// ---- 合法選項（程式組清單寫進 prompt，驗證時用同一套池子）----
+
+function votePool(state: RoomState, meId: string): Seat[] {
+  if (state.idiotRevealed[meId]) return []; // 白痴翻牌後無投票權，只能棄票
+  const others = aliveOtherSeats(state, meId);
+  if (state.phase === 'EXILE_PK') {
+    return others.filter((x) => state.pkCandidates.includes(x.playerId!));
+  }
+  return others;
+}
+
+interface DaySkillOption {
+  type: NonNullable<AiDecision['daySkill']>['type'];
+  label: string;
+  targets: Seat[];
+  allowNullTarget: boolean;
+}
+
+function daySkillOptions(state: RoomState, meId: string): DaySkillOption[] {
+  if (state.phase !== 'DAY_SPEECH' || isSmall(state)) return [];
+  const seat = state.seats.find((x) => x.playerId === meId);
+  if (!seat?.role || seat.alive !== true) return [];
+  const others = aliveOtherSeats(state, meId);
+  const out: DaySkillOption[] = [];
+  if (seat.role === 'knight' && !state.knightDuelUsed[meId]) {
+    out.push({ type: 'KNIGHT_DUEL', label: '騎士決鬥（決鬥到狼對方出局、決鬥到好人你出局，用完就沒了）', targets: others, allowNullTarget: false });
+  }
+  if (seat.role === 'elder' && !state.elderSilenceUsed[meId]) {
+    out.push({ type: 'ELDER_SILENCE', label: '長老禁言（指定一人下一輪不能發言，用完就沒了）', targets: others, allowNullTarget: false });
+  }
+  if (seat.role === 'ghost' && !state.ghostUsed[meId] && state.ghostPair === null) {
+    const dead = state.seats.filter((x) => x.playerId && x.playerId !== meId && x.alive === false);
+    if (dead.length > 0) {
+      out.push({ type: 'GHOST_TALK', label: '幽靈喚醒（喚醒一名已出局玩家私聊，用完就沒了）', targets: dead, allowNullTarget: false });
+    }
+  }
+  if (seat.role === 'white_wolf_king' && !state.whiteWolfExploded) {
+    out.push({ type: 'WHITE_WOLF_EXPLODE', label: '白狼王自爆（你出局並可帶走一人或不帶，立即入夜、無遺言）', targets: others, allowNullTarget: true });
+  }
+  return out;
+}
+
+interface NightSpec {
+  role: string | null;
+  /** 單一目標型動作名（kill/guard/check/jail/curse），null 代表非單一目標型。 */
+  action: string | null;
+  actionLabel: string;
+  targets: Seat[];
+  kind: 'single' | 'witch' | 'cupid' | 'skip_only';
+}
+
+function nightSpec(state: RoomState, meId: string): NightSpec {
+  const seat = state.seats.find((x) => x.playerId === meId);
+  const role = seat?.role ?? null;
+  const others = aliveOtherSeats(state, meId);
+  const na = state.nightActions;
+  if (!role) return { role, action: null, actionLabel: '無夜間行動', targets: [], kind: 'skip_only' };
+  if (roleCampOf(role) === 'wolf') {
+    const targets = others.filter((x) => roleCampOf(x.role) !== 'wolf');
+    return {
+      role, action: 'kill', targets, kind: 'single',
+      actionLabel: role === 'wolf_beauty'
+        ? '刀人（你選的目標同時是你今晚魅惑的對象：你出局時他會殉情；狼隊多數決決定最終刀誰）'
+        : '刀人（狼隊多數決決定最終刀誰）',
+    };
+  }
+  switch (role) {
+    case 'guard':
+      return {
+        role, action: 'guard', kind: 'single',
+        actionLabel: '守護一人（他今晚免疫狼刀；不可連守上一晚守的人）',
+        targets: others.filter((x) => x.playerId !== na.lastGuardTarget),
+      };
+    case 'seer':
+      return { role, action: 'check', kind: 'single', actionLabel: '查驗一人陣營（結果只有你知道；隱狼會顯示好人）', targets: others };
+    case 'detective_villager':
+      if (state.detectiveUsed[meId]) {
+        return { role, action: null, actionLabel: '偵探查驗已用掉，今晚無行動', targets: [], kind: 'skip_only' };
+      }
+      return { role, action: 'check', kind: 'single', actionLabel: '偵探查驗一人陣營（每局一次；不查驗也會把這次機會用掉）', targets: others };
+    case 'witch':
+      return { role, action: null, actionLabel: '用藥', targets: others, kind: 'witch' };
+    case 'jailer':
+      return {
+        role, action: 'jail', kind: 'single',
+        actionLabel: '關押一人（他今晚技能無效且免疫狼刀；不可連關上一晚關的人）',
+        targets: others.filter((x) => x.playerId !== na.lastJailTarget),
+      };
+    case 'crow':
+      return { role, action: 'curse', kind: 'single', actionLabel: '詛咒一人（明天投票時他被投的話得票額外加 1）', targets: others };
+    case 'cupid':
+      if (state.round === 1 && !state.lovers) {
+        return { role, action: 'link', actionLabel: '連結兩人為情侶（一方出局另一方殉情；可以包含你自己）', targets: livingPlayers(state), kind: 'cupid' };
+      }
+      return { role, action: null, actionLabel: '情侶已連結或非第一夜，今晚無行動', targets: [], kind: 'skip_only' };
+    default:
+      return { role, action: null, actionLabel: '你的角色今晚沒有夜間行動', targets: [], kind: 'skip_only' };
+  }
+}
+
+interface SmallNightSpec {
+  step: string;
+  initialRole: string | null;
+  /** 合法 action 字串清單。 */
+  actions: string[];
+  others: Seat[];
+  loneWolf: boolean;
+}
+
+function smallNightSpec(state: RoomState, meId: string): SmallNightSpec {
+  const step = String(smallView(state).smallNightStep ?? 'done').toLowerCase();
+  const initialRole = smallInitialRole(state, meId);
+  const others = seatedPlayers(state).filter((x) => x.playerId !== meId && x.alive !== false);
+  // 獨狼判定：初始牌為狼的在座玩家只有自己（中央的狼不算；狼本來就互認，
+  // 「只有我醒來」是狼合法知道的資訊，合法選項揭露這點不算洩漏）。
+  const init = smallView(state).smallInitialRoles;
+  const wolfCount = seatedPlayers(state).filter((x) => {
+    const r = init?.[x.playerId!] ?? x.role;
+    return r === 'werewolf';
+  }).length;
+  const loneWolf = initialRole === 'werewolf' && wolfCount <= 1;
+  let actions: string[] = ['skip'];
+  if (step === 'wolf' && initialRole === 'werewolf') {
+    actions = loneWolf ? ['wolf_peek_center', 'skip'] : ['skip'];
+  } else if (step === 'seer' && initialRole === 'seer') {
+    actions = ['seer_peek_player', 'seer_peek_center'];
+  } else if (step === 'robber' && initialRole === 'robber') {
+    actions = ['robber_swap', 'skip'];
+  } else if (step === 'troublemaker' && initialRole === 'troublemaker') {
+    actions = ['troublemaker_swap', 'skip'];
+  }
+  return { step, initialRole, actions, others, loneWolf };
+}
+
+/** 合法選項清單（寫進 prompt；座位一律列座位號）。 */
+function legalLines(state: RoomState, meId: string, type: AiDecisionType): string[] {
+  const lines: string[] = [];
+  if (type === 'speech' || type === 'last_words') {
+    lines.push('- speech：你要說的話（必填，口語、像真人，長度自然）。');
+    if (type === 'speech') {
+      lines.push(`- intendedVoteSeat：你目前預計投票的座位（可選 ${seatListText(aliveOtherSeats(state, meId))}），或 null＝還沒決定／傾向棄票。`);
+      const skills = daySkillOptions(state, meId);
+      if (skills.length > 0) {
+        for (const sk of skills) {
+          lines.push(`- daySkill（可選，用不用你決定）：{"type":"${sk.type}","targetSeat":座位號${sk.allowNullTarget ? '或 null' : ''}}＝${sk.label}；目標可選 ${seatListText(sk.targets)}。不用就填 null。`);
+        }
+      } else {
+        lines.push('- daySkill：你現在沒有可用的白天技能，填 null。');
+      }
+    }
+    return lines;
+  }
+  if (type === 'small_discuss') {
+    lines.push('- speech：你要說的話，或 null＝這一輪先沉默聽別人說（沒新資訊、沒要質疑或表態的人時，沉默比洗版好）。');
+    return lines;
+  }
+  if (type === 'vote') {
+    const pool = votePool(state, meId);
+    if (state.idiotRevealed[meId]) {
+      lines.push('- voteSeat：你已翻牌、沒有投票權，只能填 null（棄票）。');
+    } else if (state.phase === 'EXILE_PK') {
+      lines.push(`- voteSeat：PK 只能投候選人 ${seatListText(pool)}，或 null＝棄票。`);
+    } else {
+      lines.push(`- voteSeat：可投存活的其他玩家 ${seatListText(pool)}，或 null＝棄票（棄票是合法選擇，情報不足或不想誤殺時可以用，但棄票也可能放走狼）。`);
+    }
+    return lines;
+  }
+  if (type === 'hunter') {
+    lines.push(`- targetSeat：可開槍帶走存活的其他玩家 ${seatListText(aliveOtherSeats(state, meId))}，或 null＝不開槍。`);
+    return lines;
+  }
+  if (type === 'night') {
+    const spec = nightSpec(state, meId);
+    if (spec.kind === 'skip_only') {
+      lines.push(`- action："skip"（${spec.actionLabel}），targetSeat 填 null。`);
+    } else if (spec.kind === 'witch') {
+      const na = state.nightActions;
+      const victimSeat = seatIndexOf(state, na.wolfTarget);
+      if (!na.witchSaveUsed && na.wolfTarget && victimSeat !== null) {
+        lines.push(`- action："save"＝用解藥救今晚被刀的 ${victimSeat} 號（targetSeat 填 ${victimSeat}）。`);
+      } else {
+        lines.push(`- action："save" 不可用（${na.witchSaveUsed ? '解藥已用掉' : '今晚沒人被刀'}）。`);
+      }
+      if (!na.witchPoisonUsed) {
+        lines.push(`- action："poison"＝用毒藥毒殺一人，targetSeat 可選 ${seatListText(spec.targets)}。`);
+      } else {
+        lines.push('- action："poison" 不可用（毒藥已用掉）。');
+      }
+      lines.push('- action："skip"＝今晚不用藥（藥留著之後用；同夜本來就不可同時用兩瓶）。');
+    } else if (spec.kind === 'cupid') {
+      lines.push(`- action："link"，targetSeats 填兩個不同存活玩家的座位號（可選 ${seatListText(spec.targets)}，可以包含你自己）＝${spec.actionLabel}。`);
+      lines.push('- action："skip"＝不連結情侶（之後就沒機會了）。');
+    } else {
+      lines.push(`- action："${spec.action}"，targetSeat 可選 ${seatListText(spec.targets)}＝${spec.actionLabel}。`);
+      lines.push('- action："skip"，targetSeat 填 null＝今晚不行動。');
+    }
+    return lines;
+  }
+  // small_night
+  const spec = smallNightSpec(state, meId);
+  for (const a of spec.actions) {
+    if (a === 'wolf_peek_center') lines.push('- action："wolf_peek_center"，centerIndex 填 0、1 或 2＝你是獨狼，可偷看一張中央牌。');
+    else if (a === 'seer_peek_player') lines.push(`- action："seer_peek_player"，targetSeat 可選 ${seatListText(spec.others)}＝查看一名玩家的牌。`);
+    else if (a === 'seer_peek_center') lines.push('- action："seer_peek_center"，centerIndexes 填兩個不同的 0～2＝查看兩張中央牌。');
+    else if (a === 'robber_swap') lines.push(`- action："robber_swap"，targetSeat 可選 ${seatListText(spec.others)}＝與他交換牌並查看你的新牌（換完你的陣營可能就變了）。`);
+    else if (a === 'troublemaker_swap') lines.push(`- action："troublemaker_swap"，targetSeats 填兩個不同其他玩家的座位號（可選 ${seatListText(spec.others)}）＝交換他們兩人的牌，你不看內容。`);
+    else if (a === 'skip') {
+      lines.push(spec.step === 'wolf' && spec.initialRole === 'werewolf' && !spec.loneWolf
+        ? '- action："skip"＝你和狼隊友已互認（見私有資訊），這一步沒有其他行動。'
+        : '- action："skip"＝這一步不行動。');
+    }
+  }
+  if (spec.actions.length === 1 && spec.actions[0] === 'skip'
+    && !(spec.step === 'wolf' && spec.initialRole === 'werewolf')) {
+    lines.push('（這一步不是你的行動步驟，或你沒有可做的事，直接 skip。）');
+  }
+  return lines;
+}
+
+// ---- 規則簡報 ----
+
+const SMALL_ROLE_DESC: Record<string, string> = {
+  werewolf: '夜間與另一隻狼互認；若你是獨狼（另一張狼在中央），可偷看一張中央牌。最終牌是狼就是狼陣營。',
+  seer: '夜間可查看一名玩家的牌，或查看兩張中央牌。',
+  robber: '夜間可與一名玩家交換牌並查看自己的新牌，也可以不換。結算依最終牌面陣營。',
+  troublemaker: '夜間可交換另外兩名玩家的牌，自己不看內容，也可以不換。被換的人不會被通知。',
+  villager: '夜間沒有行動，靠討論與投票找狼。',
+};
+
+function partyRulesText(state: RoomState): string {
+  const configLines: string[] = [];
+  const pub = state.publicRoleConfig.filter((r) => r.count > 0);
+  const fromConfig = (state.config?.roles ?? []).filter((r) => r.count > 0);
+  if (pub.length > 0) {
+    for (const r of pub) configLines.push(`- ${r.name} ×${r.count}：${roleDescOf(r.roleId)}`);
+  } else if (fromConfig.length > 0) {
+    for (const r of fromConfig) configLines.push(`- ${roleNameOf(r.roleId)} ×${r.count}：${roleDescOf(r.roleId)}`);
+  } else {
+    configLines.push('- （本局配置未公開，依場上資訊推論。）');
+  }
+  return [
+    '【規則簡報｜派對模式】',
+    '流程：夜晚依序行動（獄卒關押 → 守衛守護／丘比特連結情侶（僅第一夜）／烏鴉詛咒 → 狼隊共同刀人（狼美人選的目標同時是魅惑對象）→ 女巫用藥 → 預言家／偵探查驗）→ 天亮公告出局者 → 白天依序輪流發言（每人一輪）→ 同時投票放逐（可棄票；平票進入 PK 只投候選人再投一次）→ 出局者遺言／獵人或狼王開槍 → 進入下一夜，直到分出勝負。',
+    '勝負：狼人全部出局＝好人勝；所有非狼玩家出局＝狼勝；存活恰剩 2 人且是 1 狼＋1 神職時直接判狼勝（避免 1:1 僵局；1 狼＋1 村民不直接判，照常進行）。',
+    '要點：情侶一方出局另一方殉情；被關押者當夜技能無效且免疫狼刀；守衛與獄卒不可連續兩晚選同一人；女巫解藥只能救當夜被刀者、同夜不可同時用兩瓶；白痴被放逐第一次翻牌免死但失去投票權；獵人／狼王被刀或被放逐可開槍（被毒、殉情、自爆不可）；白狼王白天可自爆帶人；騎士白天可決鬥一次；查驗只分狼／非狼，隱狼查驗顯示好人。',
+    '【本局角色配置（公開；只知道板子組成，不知道誰拿什麼）】',
+    ...configLines,
+  ].join('\n');
+}
+
+function smallRulesText(state: RoomState): string {
+  const n = seatedPlayers(state).length;
+  const pub = state.publicRoleConfig.filter((r) => r.count > 0);
+  const deckLines = pub.length > 0
+    ? pub.map((r) => `- ${r.name} ×${r.count}：${SMALL_ROLE_DESC[r.roleId] ?? roleDescOf(r.roleId)}`)
+    : [
+      `- 狼人 ×2：${SMALL_ROLE_DESC.werewolf}`,
+      `- 預言家 ×1：${SMALL_ROLE_DESC.seer}`,
+      `- 強盜 ×1：${SMALL_ROLE_DESC.robber}`,
+      `- 搗蛋鬼 ×1：${SMALL_ROLE_DESC.troublemaker}`,
+      `- 村民 ×${Math.max(0, n - 2)}：${SMALL_ROLE_DESC.villager}`,
+    ];
+  const discussSeconds = (state.config as unknown as Record<string, unknown> | null)?.smallDiscussSeconds;
+  return [
+    '【規則簡報｜輕量模式（One Night 式）】',
+    `牌組共 ${n + 3} 張（玩家 ${n} 人＋中央 3 張沒人拿）。只打一夜一天：夜間依序行動（狼互認，獨狼可看一張中央牌 → 預言家查看 → 強盜可交換並看新牌 → 搗蛋鬼可交換另外兩人）→ 天亮自由交叉討論${typeof discussSeconds === 'number' ? `（約 ${discussSeconds} 秒）` : ''} → 所有人同時投票一次（含棄票）→ 結算公開最終牌面。`,
+    '關鍵：夜間依「初始牌」行動，但勝負依「最終牌面」陣營——你的牌可能已被強盜／搗蛋鬼換走而你不知道（強盜換完會看到自己的新牌；其他人不會被通知）。討論時要盤誰可能被換、現在誰才是狼。',
+    '投票結算：得票最高者出局，平票最高者全部出局；全員同票（每人恰 1 票）或無人得票（全棄票）則無人出局。',
+    '勝負：出局者中有最終牌為狼的人＝好人勝；有人出局但出局者都不是狼、且場上最終有狼＝狼勝；有人出局但場上最終根本沒有狼（狼都在中央）＝平手（和平村破裂）；無人出局且場上最終沒有狼＝好人勝；無人出局但場上最終有狼＝狼勝。',
+    '【本局牌組（公開組成；誰拿什麼、中央放什麼不公開）】',
+    ...deckLines,
+  ].join('\n');
+}
+
+// ---- 上下文組裝 ----
+
+function decisionSystem(state: RoomState, meId: string): string {
+  const persona = isAiPlayer(meId) ? personaById(aiPersonaId(meId)) : undefined;
+  const lines: string[] = [
+    '你是繁體中文線上狼人殺的一位玩家，正在打一局真的對局。所有判斷都由你自己做：理解局勢、懷疑誰、攻擊誰、要不要用技能或道具、投誰或棄票——程式只提供合法選項並執行你的決定，不會替你想。',
+    '你非常想贏，要有算計與猜測：引用別人具體說過的話與票型、抓前後矛盾、預判對手下一步；立場前後一致，改立場要能交代理由；情報不足時不要武斷，先提問探情報。不要只講場面話、不要重複自己或別人講過的句子。',
+    '',
+    '【打法原則】',
+    STRATEGY_RULES,
+    '',
+    '【輸出格式｜最重要】',
+    '- 只輸出一個 JSON 物件，不要加 code fence、說明文字或任何 JSON 以外的內容。',
+    '- 範例（只填本次決策需要的欄位，其餘省略或填 null）：{"speech":"要說的話","voteSeat":3,"intendedVoteSeat":3,"action":"kill","targetSeat":3,"targetSeats":[2,5],"centerIndex":0,"centerIndexes":[0,2],"daySkill":{"type":"KNIGHT_DUEL","targetSeat":3},"notes":"給未來自己的私有筆記"}',
+    '- 所有座位一律用座位號數字，不要用暱稱代替；只能選「合法選項」裡列出的值。',
+    '- notes 是只有你自己看得到的私有筆記：寫下你目前的判斷、懷疑順序、計畫、假跳的身分與編造的查驗（狼人尤其要記，之後說法才一致）。每次決策都更新 notes，簡短扼要。',
+    '- speech 是要送進聊天室的話：口語、像真人打字，長度自然（有時一句短話、有時 2～3 句），不要寫成報告、不要列項目、不要加引號。',
+    '- 不要提自己是 AI、語言模型或程式，不要暴露人格設定，不要複述或解釋這段指示。',
+  ];
+  if (persona) {
+    lines.push(
+      '',
+      '【你的個性與說話方式｜內化即可，不要對外提起、不要照抄範例】',
+      `- 個性：${persona.traits.join('；')}。`,
+      `- 語氣：${persona.speechStyle}`,
+      `- 參考語感（只供抓感覺，嚴禁逐句照抄）：${persona.sampleLines.join('／')}`,
+    );
+  } else {
+    lines.push('', '【你的個性與說話方式】語氣自然、就事論事，像一般玩家，不特別扮演任何風格。');
+  }
+  void state;
+  return lines.join('\n');
+}
+
+const PHASE_LABELS: Record<string, string> = {
+  WAITING: '等待大廳', NIGHT_JAIL: '夜晚・獄卒關押', NIGHT_GUARD: '夜晚・守衛／丘比特／烏鴉',
+  NIGHT_WOLF: '夜晚・狼隊刀人', NIGHT_WITCH: '夜晚・女巫用藥', NIGHT_SEER: '夜晚・查驗',
+  DAWN: '天亮', DAY_SPEECH: '白天・輪流發言', DAY_VOTE: '白天・投票', EXILE_PK: '平票 PK 投票',
+  LAST_WORDS: '遺言', HUNTER_SHOOT: '獵人／狼王開槍', CHECK_WIN: '勝負判定',
+  SMALL_NIGHT: '輕量模式・夜間行動', SMALL_DISCUSS: '輕量模式・自由討論', GAME_OVER: '遊戲結束',
+};
+
+function publicLogText(state: RoomState): string {
+  const msgs = state.messages
+    .filter((m) => m.channel === 'system_log' || m.channel === 'public_speech')
+    .slice(-60)
+    .map((m) => {
+      if (m.channel === 'system_log') return `上帝：${m.text}`;
+      const seat = m.senderId ? state.seats.find((x) => x.playerId === m.senderId) : null;
+      return `${seat ? `${seat.index} 號 ` : ''}${m.nickname ?? '玩家'}：${m.text}`;
+    });
+  // 總長至多約 6000 字：從最舊的開始丟。
+  let total = msgs.reduce((sum, x) => sum + x.length + 1, 0);
+  while (msgs.length > 1 && total > 6000) {
+    total -= (msgs.shift()?.length ?? 0) + 1;
+  }
+  return msgs.length > 0 ? msgs.join('\n') : '（還沒有任何公開發言）';
+}
+
+function positionText(state: RoomState, meId: string, type: AiDecisionType): string {
+  if (type === 'speech' || type === 'last_words') {
+    const queue = type === 'last_words' && state.lastWordsQueue.length > 0
+      ? state.lastWordsQueue
+      : state.speechQueue;
+    const label = type === 'last_words' ? '遺言順序' : '發言順序';
+    const idx = queue.indexOf(meId);
+    if (idx < 0 || queue.length === 0) {
+      return `【你的${label}】現在輪到你${type === 'last_words' ? '留遺言' : '發言'}。`;
+    }
+    const before = queue.slice(0, idx).map((pid) => seatLabel(state, pid));
+    const after = queue.slice(idx + 1).map((pid) => seatLabel(state, pid));
+    const lines = [`【你的${label}】你是第 ${idx + 1} 位／共 ${queue.length} 位。`];
+    if (before.length > 0) lines.push(`前面已發言：${before.join('、')}。`);
+    if (after.length > 0) lines.push(`後面還沒發言：${after.join('、')}。`);
+    if (idx === queue.length - 1 && queue.length > 1) {
+      lines.push('你是最後一位，前面所有人都已發言完畢，你已聽完所有人，不可說要等別人講完，也不要說「先聽聽看後面的人怎麼說」——後面沒有人了。請直接總結你聽到的內容並表態。');
+    } else if (idx === 0 && queue.length > 1) {
+      lines.push('你是第一位，後面的人還沒發言；你可以先表態、提問或定調，但不要假裝已經聽過後面的人說話。');
+    }
+    return lines.join('\n');
+  }
+  if (type === 'small_discuss') {
+    const mine = state.messages.filter((m) => m.channel === 'public_speech' && m.senderId === meId).length;
+    const total = state.messages.filter((m) => m.channel === 'public_speech').length;
+    return `【討論形式】自由交叉討論，沒有固定順序，誰都可以隨時說話。你已發言 ${mine} 則，全場共 ${total} 則。討論結束後同時投票。`;
+  }
+  return '';
+}
+
+function decisionRequirement(type: AiDecisionType): string {
+  switch (type) {
+    case 'speech':
+      return '現在輪到你發言。決定你要說什麼（speech 必填）、目前預計投誰（intendedVoteSeat，可 null）、要不要用白天技能（daySkill，可 null），並更新 notes。發言要回應場上具體的人與說法，表明立場或提出質疑，不要講場面話。';
+    case 'last_words':
+      return '你已出局，現在是你的遺言。決定你要留下什麼話（speech 必填）：可以交代你知道的資訊、指出你懷疑的人、幫隊友鋪路，並更新 notes。';
+    case 'vote':
+      return '現在投票。依你聽到的發言、票型與私有資訊決定投誰或棄票（voteSeat 必填，null＝棄票），並更新 notes。不要無腦跟票；投誰要有你自己的理由。';
+    case 'night':
+      return '現在是夜晚，輪到你的角色行動。依合法選項決定 action 與目標，並更新 notes。想清楚這一步對你的陣營有什麼幫助、會不會暴露自己。';
+    case 'hunter':
+      return '你出局了，可以開槍帶走一人。決定 targetSeat（座位號）或 null（不開槍），並更新 notes。帶錯好人會害隊友，沒把握可以不開。';
+    case 'small_night':
+      return '現在是輕量模式夜間，輪到你的初始角色行動。依合法選項決定 action 與目標，並更新 notes。記住你看到／換到的資訊，討論時要用。';
+    case 'small_discuss':
+      return '現在是自由討論。決定你要不要說話：speech 填你要說的話，或 null 沉默。說話就要有內容——質疑、表態、盤邏輯、試探別人；沒新資訊就沉默，不要洗版。並更新 notes。';
+  }
+}
+
+/** 組 AI 決策上下文（供 aiDecide 使用，也供測試檢查）。絕不含他人角色。 */
+export function buildAiContext(
+  state: RoomState,
+  playerId: string,
+  type: AiDecisionType,
+): { system: string; user: string } {
+  const me = state.seats.find((x) => x.playerId === playerId);
+  const role = contextRole(state, playerId);
+  const small = isSmall(state);
+  const camp = roleCampOf(role);
+  const campText = camp === 'wolf' ? '狼人陣營' : camp === 'third' ? '第三方（歸入好人計勝負）' : '好人陣營';
+  const ability = small
+    ? (SMALL_ROLE_DESC[role ?? ''] ?? roleDescOf(role))
+    : roleDescOf(role);
+  const alive = livingPlayers(state);
+  const dead = state.seats.filter((x) => x.playerId && x.alive === false);
+  const publicStatus: string[] = [];
+  const idiotSeats = state.seats.filter((x) => x.playerId && state.idiotRevealed[x.playerId]);
+  if (idiotSeats.length > 0) publicStatus.push(`已翻牌失去投票權：${seatListText(idiotSeats)}`);
+  if (state.silencedThisDay) publicStatus.push(`本輪被禁言：${seatLabel(state, state.silencedThisDay)}`);
+  if (state.crowCurseForVote) publicStatus.push(`本輪投票被詛咒加票：${seatLabel(state, state.crowCurseForVote)}`);
+  if (state.lovers && !small) publicStatus.push('本局有情侶（不知道是誰）');
+  if (state.substituteId) publicStatus.push(`替補標記：${seatLabel(state, state.substituteId)}`);
+
+  const m = memOf(playerId);
+  const sections: string[] = [
+    small ? smallRulesText(state) : partyRulesText(state),
+    '',
+    '【你自己】',
+    `- 座位：${me ? `${me.index} 號 ${me.nickname ?? ''}`.trim() : '未知'}`,
+    small
+      ? `- 你抽到的初始角色：${roleNameOf(role)}（${campText}）：${ability}\n- 注意：你的最終牌可能已被換走，你不知道；結算依最終牌面。依你夜間知道的資訊推論你現在可能是什麼陣營。`
+      : `- 你的角色：${roleNameOf(role)}（${campText}）：${ability}`,
+    '',
+    '【你的私有資訊｜只有你知道，要不要說出去、怎麼說由你決定】',
+    privateBrief(state, playerId, role as RoleId | null),
+    '',
+    `【存活玩家】${seatListText(alive)}`,
+    `【已出局玩家】${dead.length > 0 ? seatListText(dead) : '（無）'}`,
+  ];
+  if (publicStatus.length > 0) sections.push(`【公開狀態】${publicStatus.join('；')}。`);
+  sections.push(
+    '',
+    `【目前進度】第 ${state.round} 輪・${PHASE_LABELS[state.phase] ?? state.phase}`,
+    '',
+    '【公開對話（上帝公告＋玩家發言，依時間排序；這是你聽到的全部公開資訊）】',
+    publicLogText(state),
+  );
+  const pos = positionText(state, playerId, type);
+  if (pos) sections.push('', pos);
+  sections.push(
+    '',
+    '【合法選項｜只能從這裡選】',
+    ...legalLines(state, playerId, type),
+    '',
+    '【你先前的私有筆記 notes】',
+    m.notes ? m.notes : '（尚無，這是你第一次決策）',
+    '',
+    '【本次決策】',
+    decisionRequirement(type),
+    '只輸出 JSON 物件，欄位依合法選項填寫，並附上更新後的 notes。',
+  );
+  return { system: decisionSystem(state, playerId), user: sections.join('\n') };
+}
+
+// ---- 驗證模型回傳 ----
+
+function validateDaySkill(
+  state: RoomState, meId: string, raw: Record<string, unknown>,
+): AiDecision['daySkill'] {
+  const v = raw.daySkill;
+  if (!v || typeof v !== 'object') return null;
+  const rec = v as Record<string, unknown>;
+  const opt = daySkillOptions(state, meId).find((x) => x.type === rec.type);
+  if (!opt) return null; // 不合法的附帶技能直接丟棄，不讓整則發言作廢
+  const target = asSeatNumber(rec.targetSeat);
+  if (target === undefined) return null;
+  if (target === null) return opt.allowNullTarget ? { type: opt.type, targetSeat: null } : null;
+  if (!opt.targets.some((x) => x.index === target)) return null;
+  return { type: opt.type, targetSeat: target };
+}
+
+/** 驗證並正規化模型決策；不合法回 null（呼叫端走 fallback，不重呼叫模型）。 */
+function validateDecision(
+  state: RoomState, meId: string, type: AiDecisionType, raw: Record<string, unknown>,
+): AiDecision | null {
+  if (type === 'speech' || type === 'last_words') {
+    const speech = cleanSpeech(raw.speech);
+    if (!speech) return null;
+    const intended = asSeatNumber(raw.intendedVoteSeat);
+    const intendedOk = intended !== undefined && intended !== null
+      && aliveOtherSeats(state, meId).some((x) => x.index === intended);
+    return {
+      source: 'model',
+      speech,
+      intendedVoteSeat: type === 'speech' && intendedOk ? intended : null,
+      daySkill: type === 'speech' ? validateDaySkill(state, meId, raw) : null,
+    };
+  }
+  if (type === 'small_discuss') {
+    if (raw.speech === null || raw.speech === undefined) return { source: 'model', speech: null };
+    const speech = cleanSpeech(raw.speech);
+    if (typeof raw.speech === 'string' && raw.speech.trim() === '') return { source: 'model', speech: null };
+    if (!speech) return null;
+    return { source: 'model', speech };
+  }
+  if (type === 'vote') {
+    if (!('voteSeat' in raw)) return null;
+    const v = asSeatNumber(raw.voteSeat);
+    if (v === undefined) return null;
+    if (v === null) return { source: 'model', voteSeat: null };
+    if (!votePool(state, meId).some((x) => x.index === v)) return null;
+    return { source: 'model', voteSeat: v };
+  }
+  if (type === 'hunter') {
+    if (!('targetSeat' in raw)) return null;
+    const v = asSeatNumber(raw.targetSeat);
+    if (v === undefined) return null;
+    if (v === null) return { source: 'model', targetSeat: null };
+    if (!aliveOtherSeats(state, meId).some((x) => x.index === v)) return null;
+    return { source: 'model', targetSeat: v };
+  }
+  if (type === 'night') {
+    const spec = nightSpec(state, meId);
+    const action = typeof raw.action === 'string' ? raw.action : null;
+    const target = asSeatNumber(raw.targetSeat);
+    if (target === undefined) return null;
+    if (spec.kind === 'skip_only') {
+      if ((action === 'skip' || action === null) && target === null) {
+        return { source: 'model', action: 'skip', targetSeat: null };
+      }
+      return null;
+    }
+    if (spec.kind === 'witch') {
+      const na = state.nightActions;
+      if (action === 'skip') return { source: 'model', action: 'skip', targetSeat: null };
+      if (action === 'save') {
+        const victimSeat = seatIndexOf(state, na.wolfTarget);
+        if (na.witchSaveUsed || !na.wolfTarget || victimSeat === null) return null;
+        if (target !== null && target !== victimSeat) return null;
+        return { source: 'model', action: 'save', targetSeat: victimSeat };
+      }
+      if (action === 'poison') {
+        if (na.witchPoisonUsed || target === null) return null;
+        if (!spec.targets.some((x) => x.index === target)) return null;
+        return { source: 'model', action: 'poison', targetSeat: target };
+      }
+      return null;
+    }
+    if (spec.kind === 'cupid') {
+      if (action === 'skip') return { source: 'model', action: 'skip', targetSeat: null, targetSeats: null };
+      if (action !== 'link') return null;
+      const pair = asSeatArray(raw.targetSeats);
+      if (!pair || pair.length !== 2 || pair[0] === pair[1]) return null;
+      if (!pair.every((idx) => spec.targets.some((x) => x.index === idx))) return null;
+      return { source: 'model', action: 'link', targetSeats: pair, targetSeat: null };
+    }
+    // single
+    if (action === 'skip' || (action === null && target === null) || (action === spec.action && target === null)) {
+      if (action === 'skip' && target !== null) return null;
+      return { source: 'model', action: 'skip', targetSeat: null };
+    }
+    if (action !== spec.action && action !== null) return null;
+    if (target === null || !spec.targets.some((x) => x.index === target)) return null;
+    return { source: 'model', action: spec.action, targetSeat: target };
+  }
+  // small_night
+  const spec = smallNightSpec(state, meId);
+  const action = typeof raw.action === 'string' ? raw.action : null;
+  if (!action || !spec.actions.includes(action)) return null;
+  if (action === 'skip') return { source: 'model', action: 'skip', targetSeat: null };
+  if (action === 'wolf_peek_center') {
+    const idx = asSeatNumber(raw.centerIndex);
+    if (idx === undefined || idx === null || idx < 0 || idx > 2) return null;
+    return { source: 'model', action, centerIndex: idx };
+  }
+  if (action === 'seer_peek_player' || action === 'robber_swap') {
+    const target = asSeatNumber(raw.targetSeat);
+    if (target === undefined || target === null) return null;
+    if (!spec.others.some((x) => x.index === target)) return null;
+    return { source: 'model', action, targetSeat: target };
+  }
+  if (action === 'seer_peek_center') {
+    const pair = asSeatArray(raw.centerIndexes);
+    if (!pair || pair.length !== 2 || pair[0] === pair[1]) return null;
+    if (!pair.every((idx) => idx >= 0 && idx <= 2)) return null;
+    return { source: 'model', action, centerIndexes: pair };
+  }
+  if (action === 'troublemaker_swap') {
+    const pair = asSeatArray(raw.targetSeats);
+    if (!pair || pair.length !== 2 || pair[0] === pair[1]) return null;
+    if (!pair.every((idx) => spec.others.some((x) => x.index === idx))) return null;
+    return { source: 'model', action, targetSeats: pair };
+  }
+  return null;
+}
+
+/** 容錯 JSON 解析：去 code fence、抓第一個平衡的 {...}。失敗回 null。 */
+function parseDecisionJson(text: string): Record<string, unknown> | null {
+  const stripped = text.replace(/```(?:json)?/gi, '').trim();
+  const tryParse = (s: string): Record<string, unknown> | null => {
+    try {
+      const v = JSON.parse(s) as unknown;
+      return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+    } catch {
+      return null;
+    }
+  };
+  const whole = tryParse(stripped);
+  if (whole) return whole;
+  const start = stripped.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < stripped.length; i += 1) {
+    const ch = stripped[i]!;
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth += 1;
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return tryParse(stripped.slice(start, i + 1));
+    }
+  }
+  return null;
+}
+
+// ---- Fallback 決策（舊關鍵字邏輯；正常路徑不走這裡）----
+
+function fallbackDecision(state: RoomState, meId: string, type: AiDecisionType): AiDecision {
+  const seat = state.seats.find((x) => x.playerId === meId);
+  const role = seat?.role ?? null;
+  const m = memOf(meId);
+  if (type === 'speech' || type === 'last_words') {
+    const speech = fallbackLine(state, meId, role);
+    let daySkill: AiDecision['daySkill'] = null;
+    if (type === 'speech') {
+      const sk = aiDaySkill(state, meId);
+      if (sk) {
+        const candidate = {
+          daySkill: { type: sk.type, targetSeat: seatIndexOf(state, sk.targetId) },
+        };
+        daySkill = validateDaySkill(state, meId, candidate);
+      }
+    }
+    return {
+      source: 'fallback',
+      speech,
+      intendedVoteSeat: seatIndexOf(state, m.intendedVote),
+      daySkill,
+    };
+  }
+  if (type === 'small_discuss') {
+    // fallback 時沉默，避免模型故障期間洗版（呼叫端可據 source 判斷）。
+    return { source: 'fallback', speech: null };
+  }
+  if (type === 'vote') {
+    const targetId = aiVoteTarget(state, meId);
+    const idx = seatIndexOf(state, targetId);
+    const ok = idx !== null && votePool(state, meId).some((x) => x.index === idx);
+    return { source: 'fallback', voteSeat: ok ? idx : null };
+  }
+  if (type === 'hunter') {
+    const targetId = aiVoteTarget(state, meId);
+    const idx = seatIndexOf(state, targetId);
+    const ok = idx !== null && aliveOtherSeats(state, meId).some((x) => x.index === idx);
+    return { source: 'fallback', targetSeat: ok ? idx : null };
+  }
+  if (type === 'night') {
+    const spec = nightSpec(state, meId);
+    if (spec.kind === 'skip_only') return { source: 'fallback', action: 'skip', targetSeat: null };
+    if (spec.kind === 'witch') {
+      const d = aiWitchAction(state, meId);
+      return { source: 'fallback', action: d.action, targetSeat: seatIndexOf(state, d.targetId) };
+    }
+    if (spec.kind === 'cupid') {
+      const pool = [...spec.targets];
+      if (pool.length >= 2) {
+        const a = pool.splice(Math.floor(Math.random() * pool.length), 1)[0]!;
+        const b = pool[Math.floor(Math.random() * pool.length)]!;
+        return { source: 'fallback', action: 'link', targetSeats: [a.index, b.index], targetSeat: null };
+      }
+      return { source: 'fallback', action: 'skip', targetSeat: null, targetSeats: null };
+    }
+    const targetId = aiNightTarget(state, meId);
+    const idx = seatIndexOf(state, targetId);
+    if (idx !== null && spec.targets.some((x) => x.index === idx)) {
+      return { source: 'fallback', action: spec.action, targetSeat: idx };
+    }
+    return { source: 'fallback', action: 'skip', targetSeat: null };
+  }
+  // small_night：預言家必須查看（隨機合法），其餘 skip 合法。
+  const spec = smallNightSpec(state, meId);
+  if (spec.actions.includes('seer_peek_player') && spec.others.length > 0) {
+    const t = spec.others[Math.floor(Math.random() * spec.others.length)]!;
+    return { source: 'fallback', action: 'seer_peek_player', targetSeat: t.index };
+  }
+  if (spec.actions.includes('seer_peek_center')) {
+    return { source: 'fallback', action: 'seer_peek_center', centerIndexes: [0, 1] };
+  }
+  return { source: 'fallback', action: 'skip', targetSeat: null };
+}
+
+function minimalDecision(type: AiDecisionType): AiDecision {
+  switch (type) {
+    case 'speech': return { source: 'fallback', speech: '我先聽大家怎麼說，暫定不下結論。', intendedVoteSeat: null, daySkill: null };
+    case 'last_words': return { source: 'fallback', speech: '我就說到這裡，大家保重，剩下的交給你們了。' };
+    case 'small_discuss': return { source: 'fallback', speech: null };
+    case 'vote': return { source: 'fallback', voteSeat: null };
+    case 'hunter': return { source: 'fallback', targetSeat: null };
+    case 'night':
+    case 'small_night': return { source: 'fallback', action: 'skip', targetSeat: null };
+  }
+}
+
+function recordFallback(type: AiDecisionType, reason: string): void {
+  aiUsage.fallbacks += 1;
+  aiUsage.fallbackReasons[reason] = (aiUsage.fallbackReasons[reason] ?? 0) + 1;
+  // 只寫類型與原因，不寫任何私有資訊。
+  console.warn(`[ai] fallback type=${type} reason=${reason}`);
+}
+
+/**
+* V20 統一 AI 決策：永遠回傳可用決策。
+* 模型成功且回傳合法 → source:'model'；失敗／不合法 → 舊 fallback，
+* source:'fallback' 並計入 getAiUsageStats()。解析失敗或不合法不重呼叫模型。
+* 輸出上限：發言類 maxOutputTokens 512（thinking 256）、決策類 320（thinking 128）；
+* Gemini 2.5 的 maxOutputTokens 含 thinking tokens，故可見輸出約 220／140 tokens。
+*/
+export async function aiDecide(
+  state: RoomState,
+  playerId: string,
+  type: AiDecisionType,
+): Promise<AiDecision> {
+  aiUsage.calls += 1;
+  aiUsage.byType[type] = (aiUsage.byType[type] ?? 0) + 1;
+  const speechLike = type === 'speech' || type === 'last_words' || type === 'small_discuss';
+  const opts = speechLike
+    ? { maxOutputTokens: 512, thinkingBudget: 256 }
+    : { maxOutputTokens: 320, thinkingBudget: 128 };
+
+  let rawText: string | null = null;
+  let modelError = false;
+  try {
+    rawText = await withAiSemaphore(async () => {
+      const { system, user } = buildAiContext(state, playerId, type);
+      if (aiModelForTest) return aiModelForTest(system, user, opts);
+      return generateAiText(system, user, { ...opts, json: true });
+    });
+  } catch {
+    modelError = true;
+  }
+
+  const doFallback = (reason: string): AiDecision => {
+    recordFallback(type, reason);
+    try {
+      return fallbackDecision(state, playerId, type);
+    } catch {
+      return minimalDecision(type);
+    }
+  };
+
+  if (modelError) return doFallback('model_error');
+  if (!rawText) return doFallback('no_model');
+  const raw = parseDecisionJson(rawText);
+  if (!raw) return doFallback('parse_error');
+  let decision: AiDecision | null = null;
+  try {
+    decision = validateDecision(state, playerId, type, raw);
+  } catch {
+    decision = null;
+  }
+  if (!decision) return doFallback('invalid_decision');
+
+  // 模型私有筆記：截斷 400 字存 per-player，下次決策餵回去。
+  const m = memOf(playerId);
+  if (typeof raw.notes === 'string' && raw.notes.trim()) {
+    m.notes = raw.notes.trim().slice(0, 400);
+    decision.notes = m.notes;
+  }
+  if (decision.speech) remember(m, decision.speech);
+  if (type === 'speech') {
+    m.intendedVote = decision.intendedVoteSeat != null
+      ? seatByIndex(state, decision.intendedVoteSeat)?.playerId ?? null
+      : null;
+  }
+  if (type === 'vote') {
+    m.lastVote = decision.voteSeat != null
+      ? seatByIndex(state, decision.voteSeat)?.playerId ?? null
+      : null;
+    m.intendedVote = null;
+  }
+  return decision;
+}
+
+/**
+* 相容舊接口：產生 AI 的一則發言。內部走 aiDecide（模型決定），
+* 模型失敗時 aiDecide 已降級為舊 fallbackLine。
+*/
+export async function aiSpeakText(state: RoomState, aiPlayerId: string): Promise<string> {
+  const d = await aiDecide(state, aiPlayerId, 'speech');
+  return d.speech ?? minimalDecision('speech').speech!;
 }
 
 /** 診斷／測試用：AI 人數。 */

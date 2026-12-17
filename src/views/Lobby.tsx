@@ -98,7 +98,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   const blockText = frozen
     ? '遊戲已開始'
     : smallMode
-      ? `已入座 ${seated} 人（輕量模式限 3～4 人）`
+      ? `已入座 ${seated} 人（輕量模式限 3～6 人）`
       : `已入座 ${seated} 人／配置 ${configTotalNum} 張牌` +
         (configTotalNum > seated
           ? `，還缺 ${configTotalNum - seated} 人`
@@ -199,7 +199,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
               <section className="panel guest-info">
                 <header className="panel-head"><h2>本局規則</h2></header>
                 <p className="pane-hint">
-                  {smallMode ? '輕量模式：3～4 人、沒有夜晚，討論一輪後只投一次票。'
+                  {smallMode ? '輕量模式：3～6 人，一夜行動（狼／預言家／強盜／搗蛋鬼）後自由討論，投票一次定勝負，另有 3 張中央牌。'
                     : '派對模式：5～10 人，有完整夜晚流程與全部角色。'}
                 </p>
                 <p className="pane-hint">主持人正在設定角色，設定好後按「開局」。</p>

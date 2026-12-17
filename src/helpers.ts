@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, configTotal, campOf } from '../shared/constants.js';
+import { DEFAULT_CONFIG, configTotal, campOf, clampSmallDiscussSeconds } from '../shared/constants.js';
 import type { ActionMeta, ChatMessage, GameConfig, PublicState, RoleCount, RoleId } from '../shared/types.js';
 
 // 完整 GameConfig：改角色時保留 DEFAULT_CONFIG 其餘欄位，避免送出不完整設定。
@@ -16,6 +16,7 @@ export function withRoles(roles: RoleCount[], base: GameConfig = DEFAULT_CONFIG)
     soulSwap: base.soulSwap === true,
     mode: base.mode === 'small' ? 'small' : 'standard',
     smallTopic: typeof base.smallTopic === 'string' ? base.smallTopic.slice(0, 80) : '',
+    smallDiscussSeconds: clampSmallDiscussSeconds(base.smallDiscussSeconds),
   };
 }
 

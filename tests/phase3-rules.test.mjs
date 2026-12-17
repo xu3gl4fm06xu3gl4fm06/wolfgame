@@ -62,10 +62,10 @@ function lobbyDraft(roles, n = roles.reduce((a, r) => a + r.count, 0)) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. 角色註冊（21 個角色）
+// 1. 角色註冊（23 個角色，含 2 輕量專用）
 // ---------------------------------------------------------------------------
-test('P3-1 v3 角色註冊：共 21 角色（19 既有 + 獄卒 + 幽靈）且皆有 handler', () => {
-  assert.equal(ROLE_DEFS.length, 21, '6 + 13 + 2 = 21 個角色');
+test('P3-1 v3 角色註冊：共 23 角色（19 既有 + 獄卒 + 幽靈 + 強盜 + 搗蛋鬼）且皆有 handler', () => {
+  assert.equal(ROLE_DEFS.length, 23, '6 + 13 + 2 + 2 輕量專用 = 23 個角色');
   assert.equal(ROLE_BY_ID.jailer?.name, '獄卒');
   assert.equal(ROLE_BY_ID.jailer?.camp, 'god');
   assert.equal(ROLE_BY_ID.jailer?.implemented, true);
@@ -74,7 +74,7 @@ test('P3-1 v3 角色註冊：共 21 角色（19 既有 + 獄卒 + 幽靈）且�
   assert.equal(ROLE_BY_ID.ghost?.implemented, true);
   assert.equal(typeof ROLE_HANDLERS.jailer, 'function');
   assert.equal(typeof ROLE_HANDLERS.ghost, 'function');
-  assert.equal(Object.keys(ROLE_HANDLERS).length, 21, '21 個角色皆須有 handler');
+  assert.equal(Object.keys(ROLE_HANDLERS).length, 23, '23 個角色皆須有 handler');
 });
 
 // ---------------------------------------------------------------------------
@@ -337,7 +337,7 @@ test('P3-14 資訊洩漏掃描：server/game.ts 所有 pushSystemLog 字串不�
   while ((m = re.exec(src)) !== null) logs.push(m[2]);
   assert.ok(logs.length > 0, '應至少抓到一則 system_log 字串（掃描 regex 是否失效？）');
 
-  // 21 個具體角色名（ROLE_DEFS.name）一律不得出現在全體可見的 system_log。
+  // 全部具體角色名（ROLE_DEFS.name）一律不得出現在全體可見的 system_log。
   const roleNames = ROLE_DEFS.map((r) => r.name);
   // 合法勝負宣告中的「狼人陣營／好人陣營／狼陣營」是**陣營名稱**，不是角色身分，
   // 掃描角色名前先把它們遮罩掉，避免誤報（仍會攔「預言家」「白狼王」等具體角色名）。

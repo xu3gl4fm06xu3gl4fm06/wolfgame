@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ROLE_DEFS, PRESET_QUICK_5, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG, MAX_SMALL_TOPIC } from '../../shared/constants.js';
+import {
+  ROLE_DEFS, PRESET_QUICK_5, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG, MAX_SMALL_TOPIC,
+  SMALL_ONLY_ROLE_IDS, SMALL_DISCUSS_OPTIONS, clampSmallDiscussSeconds, smallDeckFor, ROLE_BY_ID,
+} from '../../shared/constants.js';
 import type { GameConfig, RoleCount } from '../../shared/types.js';
 import { CAMP_LABELS } from '../labels.js';
 import { cls, countOf, setRoleCount, totalOf, withRoles, wolfGoodRatio } from '../helpers.js';
@@ -96,6 +99,13 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
   };
 
   const selectedIds = new Set(roles.map((r) => r.roleId));
+  // 輕量模式牌組組成（依目前入座人數夾進 3～6 顯示；開局以實際人數為準）。
+  const smallDeckText = (() => {
+    const n = Math.min(6, Math.max(3, seatedCount));
+    const counts = new Map<string, number>();
+    for (const r of smallDeckFor(n)) counts.set(r, (counts.get(r) ?? 0) + 1);
+    return [...counts.entries()].map(([id, c]) => `${ROLE_BY_ID[id as keyof typeof ROLE_BY_ID].name} ×${c}`).join('、');
+  })();
 
   return (
     <section className={cls('config-panel', 'panel', frozen && 'config-frozen')}>
@@ -122,14 +132,16 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
             disabled={disabled}
             onClick={() => onChange({ ...configDraft, mode: 'small' })}
           >
-            輕量模式（3～4 人）
+            輕量模式（3～6 人）
           </button>
         </div>
         {small ? (
           <p className="mini-desc">
-            輕量模式專為 3～4 人設計：<strong>沒有夜晚、沒有夜間行動</strong>，只有「村民」與「狼人」。
-            開局時由伺服端隨機決定狼數（3 人局 0 或 2 狼；4 人局 0、2 或 3 狼，<strong>不會剛好 1 狼</strong>），
-            狼數不公開，狼人之間也互不相認。討論一輪後只投票一次，投完直接判勝負。
+            輕量模式是 One Night 式玩法，<strong>3～6 人</strong>：牌組＝人數＋3 張
+            （{smallDeckText}），
+            其中 <strong>3 張放中央</strong>沒人拿到。一夜依序行動（狼互認／獨狼看中央牌→預言家查看→
+            強盜換牌→搗蛋鬼換別人的牌），天亮後自由交叉討論，最後同時投票一次，
+            勝負依<strong>最終牌面</strong>判定（牌可能已被換走）。
           </p>
         ) : (
           <p className="mini-desc">
@@ -153,11 +165,25 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
             disabled={disabled}
           />
           <p className="mini-desc">
-            輕量模式沒有夜間資訊，發言需要一個共同題目；留空也可以，大家自由討論。
+            天亮自由討論時的話題（選填）；留空也可以，大家直接盤身分。
           </p>
+          <label className="field-label" htmlFor="small-discuss-seconds">自由討論秒數</label>
+          <select
+            id="small-discuss-seconds"
+            className="text-input"
+            value={clampSmallDiscussSeconds(configDraft.smallDiscussSeconds)}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...configDraft, smallDiscussSeconds: clampSmallDiscussSeconds(Number(e.target.value)) })}
+          >
+            {SMALL_DISCUSS_OPTIONS.map((s) => (
+              <option key={s} value={s}>{s} 秒</option>
+            ))}
+          </select>
+          <p className="mini-desc">時間到自動進投票；主持人也可以提前結束討論。</p>
         </div>
       )}
 
+      {!small && (
       <div className="config-speech">
         <label className="field-label" htmlFor="speech-seconds">發言秒數（0 = 不限時）</label>
         <input
@@ -172,6 +198,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
         />
         <p className="mini-desc">0 代表不限秒數，由發言者按「結束發言」立即換人。</p>
       </div>
+      )}
 
       {!small && (
       <div className="config-soulswap">
@@ -240,7 +267,8 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
         <div className="role-library">
           <h3 className="mini-title">角色庫</h3>
           <ul className="role-list">
-            {ROLE_DEFS.map((def) => {
+            {/* 強盜／搗蛋鬼僅輕量模式可用，派對模式角色庫不顯示。 */}
+            {ROLE_DEFS.filter((def) => !SMALL_ONLY_ROLE_IDS.includes(def.id)).map((def) => {
               const phase2 = !def.implemented;
               const added = selectedIds.has(def.id);
               return (

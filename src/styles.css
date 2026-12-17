@@ -2521,6 +2521,12 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px;
 }
 .action-dock .btn-target { min-height: 48px; }
+.small-initial-role { display: flex; align-items: center; gap: 10px; }
+.small-initial-role .mini-desc { margin: 0; }
+.small-night-info { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.small-night-info .private-info { margin: 0; }
+.small-final-center { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.small-final-center .reveal-row { flex: 1; min-width: 96px; }
 .ghost-feed { max-height: 120px; overflow-y: auto; }
 .dock-over .reveal-list { max-height: 180px; overflow-y: auto; }
 

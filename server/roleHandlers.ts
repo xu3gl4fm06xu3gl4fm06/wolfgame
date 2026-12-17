@@ -216,6 +216,22 @@ const ghost: RoleHandler = (state, actorId) => {
   markSubmitted(state, actorId);
 };
 
+// ---------------------------------------------------------------------------
+// V20 輕量模式專用（強盜／搗蛋鬼）
+// 夜間行動由 game.ts 的 SMALL_NIGHT_ACTION 結算，不走派對模式 night_action；
+// 這裡只註冊 handler 讓「所有 implemented 角色皆有 handler」成立，派對模式
+// 開局驗證會擋下這兩個角色（state.ts canStartGame），不會被呼叫到。
+// ---------------------------------------------------------------------------
+
+/** 強盜：輕量模式夜間交換由 game.ts 結算。 */
+const robber: RoleHandler = (state, actorId) => {
+  markSubmitted(state, actorId);
+};
+/** 搗蛋鬼：輕量模式夜間交換由 game.ts 結算。 */
+const troublemaker: RoleHandler = (state, actorId) => {
+  markSubmitted(state, actorId);
+};
+
 export const ROLE_HANDLERS: Partial<Record<RoleId, RoleHandler>> = {
   // 第一階段
   guard,
@@ -241,6 +257,9 @@ export const ROLE_HANDLERS: Partial<Record<RoleId, RoleHandler>> = {
   // 第三階段
   jailer,
   ghost,
+  // V20 輕量模式專用
+  robber,
+  troublemaker,
 };
 
 /**

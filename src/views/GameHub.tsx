@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react';
 import type { PublicState } from '../../shared/types.js';
 import Logo from '../components/Logo.js';
 import RoomLogo from '../components/RoomLogo.js';
-import { seatCount } from '../helpers.js';
 
 interface Props {
   state: PublicState;
@@ -61,7 +60,9 @@ function SoonScene() {
 }
 
 export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyright, muteButton }: Props) {
-  const seated = seatCount(state);
+  // V20：只算已進入狼人殺等待大廳的其他玩家（伺服端 projectStateFor 計算），
+  // 不把自己與還在主頁選遊戲的人算進去。
+  const waiting = state.wolfLobbyWaitingCount ?? 0;
   const inGame = state.phase !== 'WAITING';
   const [shaking, setShaking] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -95,7 +96,7 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyrig
         <button type="button" className="game-card game-card-wolf" onClick={onEnterWolf}>
           <WolfScene />
           <span className="game-card-body">
-            <span className="game-card-tag">{inGame ? '對局進行中' : seated > 0 ? `${seated} 人在大廳等你` : '現在可開局'}</span>
+            <span className="game-card-tag">{inGame ? '對局進行中' : waiting > 0 ? `${waiting} 人在大廳等你` : '現在可開局'}</span>
             <span className="game-card-name">狼人殺</span>
             <span className="game-card-desc"><span>找狼、跳預言家、投票放逐。</span><span>真人＋AI 陪玩，5～10 人派對局。</span></span>
             <span className="game-card-cta">{inGame ? '回到對局 →' : '進入大廳 →'}</span>

@@ -1,19 +1,25 @@
-// V3 / 第 25 項：伺服端 Gemini 呼叫。
+// V20：伺服端 Gemini 呼叫（AI 大腦重做）。
 //
-// 查證結論（見 docs/phase3-v3-research.md）：
-// - 最便宜且最快的官方答案 = gemini-3.5-flash-lite（choosing-a-model.md「fastest, lowest-cost」）。
-// - 走 REST + `x-goog-api-key` header（官方 api-reference.md 明文；best-practices 建議 header 勝過 ?key=）。
-// - 不引入 @google/genai 等新依賴，避免新版 SDK 需要 Node>=22 與額外套件。
+// - 模型：gemini-2.5-flash-lite（便宜、快；判斷品質靠完整上下文與 notes 記憶補）。
+// - 走 REST + `x-goog-api-key` header，不引入 SDK 依賴。
 // - 兩把 key 只從伺服端環境變數讀，不進前端、不入檔案、不 log 值。
-// - 輪替語義為「故障備援」：任何時刻只用一把；只在 401/403（key 失效／外洩／
-//   專案受限）時切到另一把。429/408/5xx 用 exponential backoff 重試同一把。
-//   理由：官方「Rate limits are applied per project, not per API key」，且
-//   Google APIs Terms 4(d) 禁止用多 key 規避配額；故不把輪替當作增加額度手段。
+// - 輪替語義為「故障備援」：平常只用第一把；只在 401/403（key 失效／外洩／
+//   專案受限）時切到另一把。429/408/5xx／網路錯誤用同一把重試一次後放棄
+//   （官方明文 "Rate limits are applied per project, not per API key"，
+//   且 Google APIs Terms 4(d) 禁止用多 key 規避配額；輪替只是故障備援）。
+// - 逾時 12 秒；任何失敗回 null，呼叫端走 fallback，遊戲不卡住。
 
-const MODEL = 'gemini-3.5-flash-lite';
+const MODEL = 'gemini-2.5-flash-lite';
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
-const MAX_OUTPUT_TOKENS = 120;
-const MAX_TEXT = 120;
+
+export interface GenerateAiTextOptions {
+  /** 輸出 token 上限。注意 Gemini 2.5 的 maxOutputTokens 含 thinking tokens。 */
+  maxOutputTokens?: number;
+  /** thinking token 預算（0 = 不思考）。 */
+  thinkingBudget?: number;
+  /** true 時要求模型只輸出 JSON（responseMimeType=application/json），且不做引號清理。 */
+  json?: boolean;
+}
 
 interface GeminiPart { text?: string }
 interface GeminiCandidate { content?: { parts?: GeminiPart[] } }
@@ -33,35 +39,43 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** 去掉模型常見的引號、前後空白與過長內容。 */
-function clean(raw: string | undefined): string | null {
+/** 非 JSON 模式：去掉模型常見的引號與前後空白。JSON 模式原樣回傳（解析交給呼叫端）。 */
+function clean(raw: string | undefined, json: boolean): string | null {
   if (!raw) return null;
-  let t = raw.trim().replace(/^["'「『\s]+|["'」』\s]+$/g, '').trim();
-  if (!t) return null;
-  if (t.length > MAX_TEXT) t = `${t.slice(0, MAX_TEXT - 1)}…`;
-  return t;
+  const t = json
+    ? raw.trim()
+    : raw.trim().replace(/^["'「『\s]+|["'」』\s]+$/g, '').trim();
+  return t ? t : null;
 }
 
 /**
  * 產生一段 AI 文字；任何失敗回 null（呼叫端自行降級，不讓遊戲卡住）。
- * systemPrompt 由 aiPersonas.ts 產生，userPrompt 為當前局面摘要。
+ * 無 key 直接回 null，不打網路。
  */
-export async function generateAiText(systemPrompt: string, userPrompt: string): Promise<string | null> {
+export async function generateAiText(
+  systemPrompt: string,
+  userPrompt: string,
+  opts: GenerateAiTextOptions = {},
+): Promise<string | null> {
   const ks = keys();
-  const start = Math.floor(Math.random() * Math.max(1, ks.length)); // 隨機起點，但同時只用一把
+  if (ks.length === 0) return null;
+  const json = opts.json === true;
+  const generationConfig: Record<string, unknown> = {
+    maxOutputTokens: opts.maxOutputTokens ?? 256,
+    temperature: 0.85,
+    thinkingConfig: { thinkingBudget: opts.thinkingBudget ?? 0 },
+  };
+  if (json) generationConfig.responseMimeType = 'application/json';
   const payload = {
     systemInstruction: { parts: [{ text: systemPrompt }] },
     contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-    generationConfig: {
-      maxOutputTokens: MAX_OUTPUT_TOKENS,
-      temperature: 0.9,
-      thinkingConfig: { thinkingBudget: 0 },
-    },
+    generationConfig,
   };
 
   for (let k = 0; k < ks.length; k += 1) {
-    const key = ks[(start + k) % ks.length]!;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
+    const key = ks[k]!;
+    // 每把 key 最多打 2 次：第一次 + 對網路錯誤/408/429/5xx 的一次重試。
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       let res: Response;
       try {
         res = await fetch(ENDPOINT, {
@@ -71,30 +85,30 @@ export async function generateAiText(systemPrompt: string, userPrompt: string): 
           signal: AbortSignal.timeout(12000),
         });
       } catch {
-        // 網路錯誤：短暫重試同一把
-        if (attempt < 2) { await sleep(jitter(400 * 2 ** attempt)); continue; }
-        break;
+        // 網路錯誤／逾時：同 key 重試一次，再失敗就放棄（不換 key 燒額度）。
+        if (attempt === 0) { await sleep(jitter(400)); continue; }
+        return null;
       }
 
       if (res.ok) {
         try {
           const data = (await res.json()) as GeminiResponse;
           const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-          const out = clean(text);
-          if (out) return out;
-        } catch { /* 解析失敗當作本次無效 */ }
-        return null;
+          return clean(text, json);
+        } catch {
+          return null;
+        }
       }
 
       const status = res.status;
-      // key 失效／外洩／專案受限 → 換下一把（故障備援，不是增加額度）
+      // key 失效／外洩／專案受限 → 換下一把（故障備援，不是增加額度）。
       if (status === 401 || status === 403) break;
-      // 短期限流／伺服器錯誤 → 同一把 backoff 重試
+      // 短期限流／伺服器錯誤 → 同一把重試一次，再失敗就放棄。
       if (status === 408 || status === 429 || status >= 500) {
-        if (attempt < 2) { await sleep(jitter(400 * 2 ** attempt)); continue; }
-        break;
+        if (attempt === 0) { await sleep(jitter(400)); continue; }
+        return null;
       }
-      // 400/402 等用戶端錯誤不重試，也不換 key
+      // 400 等用戶端錯誤不重試，也不換 key。
       return null;
     }
   }

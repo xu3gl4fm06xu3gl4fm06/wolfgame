@@ -11,7 +11,7 @@ import type {
 import {
   SESSION_COOKIE, SPEECH_THROTTLE_MS, JWT_TTL_SECONDS,
   IDLE_RESET_MS, WAITING_SEAT_TTL_MS, ROLE_BY_ID, configTotal,
-  MAX_SMALL_TOPIC, SMALL_MAX_PLAYERS,
+  MAX_SMALL_TOPIC, SMALL_MAX_PLAYERS, clampSmallDiscussSeconds,
 } from '../shared/constants.js';
 import {
   verifyPassword, getClientIpFromRequest, getClientIpFromRaw,
@@ -32,9 +32,10 @@ import { withGuard, assertSpeakAllowed, assertDeadChatAllowed, assertLobbyChatAl
 import { GodEngine } from './engine.js';
 import { roleCanAct } from './roleHandlers.js';
 import {
-  isAiPlayer, fillWithAi, clearAiSeats, aiSpeakText, aiVoteTarget, aiNightTarget,
-  aiShouldActNow, publicAiRoster, seatedAiPersonaIds, resetAiMemory, aiWitchAction, aiDaySkill,
+  isAiPlayer, fillWithAi, clearAiSeats, aiDecide,
+  aiShouldActNow, publicAiRoster, seatedAiPersonaIds, resetAiMemory,
 } from './ai.js';
+import { smallNightActors } from './game.js';
 
 interface SocketData {
   playerId?: string;
@@ -339,6 +340,78 @@ function isAiDriven(state: RoomState, pid: string | null | undefined): boolean {
   return state.seats.find((x) => x.playerId === pid)?.aiTakeover === true;
 }
 
+function seatIdByIndex(state: RoomState, idx: number | null | undefined): string | null {
+  if (idx === null || idx === undefined) return null;
+  return state.seats.find((s) => s.index === idx)?.playerId ?? null;
+}
+
+function pushAiSpeech(state: RoomState, who: string, text: string): ChatMessage {
+  const msg: ChatMessage = {
+    channel: 'public_speech', senderId: who, nickname: nicknameOf(state, who), text, ts: Date.now(),
+  };
+  pushMessage(state, msg);
+  broadcaster.broadcast();
+  broadcaster.broadcastMessage(msg);
+  return msg;
+}
+
+// V20 輕量自由討論 AI 觸發節流：每人上限 4 則、冷卻 8 秒、全場錯開，避免洗版與燒額度。
+const SMALL_DISCUSS_AI_CAP = 4;
+const SMALL_DISCUSS_AI_COOLDOWN_MS = 8000;
+const smallDiscussAi = new Map<string, { count: number; lastAt: number }>();
+const smallDiscussPending = new Set<string>();
+let smallDiscussLastLineAt = 0;
+
+function maybeAiDiscussSpeak(pid: string, delayMs: number): void {
+  const rec = smallDiscussAi.get(pid) ?? { count: 0, lastAt: 0 };
+  smallDiscussAi.set(pid, rec);
+  if (rec.count >= SMALL_DISCUSS_AI_CAP || smallDiscussPending.has(pid)) return;
+  const now = Date.now();
+  const wait = Math.max(delayMs, rec.lastAt + SMALL_DISCUSS_AI_COOLDOWN_MS - now,
+    smallDiscussLastLineAt + 1500 - now, 0);
+  smallDiscussPending.add(pid);
+  later(() => {
+    void (async () => {
+      try {
+        const cur = getState();
+        if (cur.phase !== 'SMALL_DISCUSS' || !isAiDriven(cur, pid)) return;
+        const seat = findSeatByPlayerId(cur, pid);
+        if (!seat || seat.alive !== true) return;
+        const r = smallDiscussAi.get(pid)!;
+        if (r.count >= SMALL_DISCUSS_AI_CAP) return;
+        const decision = await aiDecide(cur, pid, 'small_discuss');
+        const nowState = getState();
+        if (nowState.phase !== 'SMALL_DISCUSS') return;
+        r.count += 1;
+        r.lastAt = Date.now();
+        smallDiscussLastLineAt = Date.now();
+        if (decision.speech) {
+          const msg = pushAiSpeech(nowState, pid, decision.speech);
+          maybeAiDiscussReplies(msg);
+        }
+      } finally {
+        smallDiscussPending.delete(pid);
+      }
+    })();
+  }, wait);
+}
+
+/** 有人發言後：被點名（座位號／暱稱）的 AI 優先回覆（受上限與冷卻節流）。 */
+function maybeAiDiscussReplies(msg: ChatMessage): void {
+  const state = getState();
+  if (state.phase !== 'SMALL_DISCUSS' || !msg.senderId) return;
+  let slot = 0;
+  for (const seat of livingPlayers(state)) {
+    const pid = seat.playerId!;
+    if (pid === msg.senderId || !isAiDriven(state, pid)) continue;
+    const mentioned = new RegExp(`${seat.index}\\s*號`).test(msg.text)
+      || (seat.nickname !== null && seat.nickname.length > 0 && msg.text.includes(seat.nickname));
+    if (!mentioned) continue;
+    maybeAiDiscussSpeak(pid, 1200 + slot * 1800 + Math.floor(Math.random() * 600));
+    slot += 1;
+  }
+}
+
 function driveAi(phase: Phase): void {
   const state = getState();
   if (!state.started) return;
@@ -346,122 +419,184 @@ function driveAi(phase: Phase): void {
 
   const guard = (fn: () => void, ms: number) => later(() => {
     const cur = getState();
-    // 相位已變（例如有人提早結束）就丟棄，避免重放。
     if (cur.phaseToken !== token || cur.phase !== phase) return;
     fn();
   }, ms);
 
+  // ---- 白天輪流發言／遺言：模型決定內容與是否用白天技能 ----
   if (phase === 'DAY_SPEECH' || phase === 'LAST_WORDS') {
     const speaker = state.currentSpeakerId;
     if (!isAiDriven(state, speaker)) return;
     guard(() => {
-      const cur = getState();
-      const who = cur.currentSpeakerId;
-      if (!isAiDriven(cur, who)) return;
-      // V7：AI 白天技能（騎士／長老／幽靈／白狼王），證據夠強才用。
-      if (cur.phase === 'DAY_SPEECH') {
-        const skill = aiDaySkill(cur, who!);
-        if (skill?.type === 'GHOST_TALK') {
-          cur.ghostUsed[who!] = true;
-          cur.ghostPair = [who!, skill.targetId];
-          cur.ghostChatOpen = true;
-          broadcaster.broadcast();
-        } else if (skill) {
-          engine.apply(skill);
-          return; // 決鬥／自爆會換相位；禁言不換相位但本輪發言到此為止
-        }
-      }
-      void aiSpeakText(cur, who!).then((text) => {
+      void (async () => {
+        const cur = getState();
+        const who = cur.currentSpeakerId;
+        if (!who || !isAiDriven(cur, who)) return;
+        const decision = await aiDecide(cur, who, phase === 'LAST_WORDS' ? 'last_words' : 'speech');
         const now = getState();
-        if (now.phaseToken !== token) return;
-        const msg: ChatMessage = {
-          channel: 'public_speech',
-          senderId: who,
-          nickname: nicknameOf(now, who),
-          text,
-          ts: Date.now(),
-        };
-        pushMessage(now, msg);
-        broadcaster.broadcast();
-        // 與真人發言一致：送 message 事件，前端才會顯示並播音效。
-        broadcaster.broadcastMessage(msg);
+        if (now.phaseToken !== token || now.currentSpeakerId !== who) return;
+        // 白天技能由模型在發言決策中一併決定（同一次呼叫，省額度）。
+        if (phase === 'DAY_SPEECH' && decision.daySkill) {
+          const skill = decision.daySkill;
+          const targetId = seatIdByIndex(now, skill.targetSeat);
+          if (skill.type === 'GHOST_TALK' && targetId) {
+            now.ghostUsed[who] = true;
+            now.ghostPair = [who, targetId];
+            now.ghostChatOpen = true;
+            broadcaster.broadcast();
+          } else if (skill.type === 'KNIGHT_DUEL' && targetId) {
+            engine.apply({ type: 'KNIGHT_DUEL', actorId: who, targetId });
+            return; // 決鬥結算會換相位
+          } else if (skill.type === 'WHITE_WOLF_EXPLODE') {
+            engine.apply({ type: 'WHITE_WOLF_EXPLODE', actorId: who, targetId });
+            return;
+          } else if (skill.type === 'ELDER_SILENCE' && targetId) {
+            engine.apply({ type: 'ELDER_SILENCE', actorId: who, targetId });
+            // 禁言不換相位；照舊語意本輪發言到此為止，推進下一位。
+            const after = getState();
+            if (after.phaseToken === token && after.currentSpeakerId === who) {
+              engine.apply({ type: 'SPEECH_NEXT' });
+            }
+            return;
+          }
+        }
+        const text = decision.speech?.trim() ? decision.speech : '我先聽大家怎麼說。';
+        pushAiSpeech(now, who, text);
         engine.apply({ type: now.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
-      });
+      })();
     }, 900 + Math.floor(Math.random() * 900));
     return;
   }
 
+  // ---- 投票（含 PK、輕量同時投票）：每位 AI 自己決定投誰或棄票 ----
   if (phase === 'DAY_VOTE' || phase === 'EXILE_PK') {
     const voters = livingPlayers(state)
       .map((s) => s.playerId!)
       .filter((pid) => isAiDriven(state, pid) && !(pid in state.votes));
     voters.forEach((pid, i) => {
       guard(() => {
-        const cur = getState();
-        if (pid in cur.votes) return;
-        const target = aiVoteTarget(cur, pid);
-        engine.apply(cur.phase === 'EXILE_PK'
-          ? { type: 'PK_VOTE', voterId: pid, targetId: target }
-          : { type: 'VOTE', voterId: pid, targetId: target });
-        engine.onActionComplete();
+        void (async () => {
+          const cur = getState();
+          if (pid in cur.votes) return;
+          const decision = await aiDecide(cur, pid, 'vote');
+          const now = getState();
+          if (now.phase !== phase || pid in now.votes) return;
+          engine.apply(phase === 'EXILE_PK'
+            ? { type: 'PK_VOTE', voterId: pid, targetId: seatIdByIndex(now, decision.voteSeat) }
+            : { type: 'VOTE', voterId: pid, targetId: seatIdByIndex(now, decision.voteSeat) });
+          engine.onActionComplete();
+        })();
       }, 700 + i * 420);
     });
     return;
   }
 
-  // AI 獵人／狼王開槍：原本沒有這個分支，AI 一律等到逾時而不開槍。
+  // ---- 獵人／狼王開槍：模型決定打誰或不開槍 ----
   if (phase === 'HUNTER_SHOOT') {
     const shooter = state.hunterPending;
     if (!isAiDriven(state, shooter)) return;
     guard(() => {
-      const cur = getState();
-      if (cur.hunterPending !== shooter) return;
-      const target = aiVoteTarget(cur, shooter!);
-      engine.apply({ type: 'HUNTER_SHOOT', shooterId: shooter!, targetId: target });
+      void (async () => {
+        const cur = getState();
+        if (cur.hunterPending !== shooter) return;
+        const decision = await aiDecide(cur, shooter!, 'hunter');
+        const now = getState();
+        if (now.hunterPending !== shooter) return;
+        engine.apply({ type: 'HUNTER_SHOOT', shooterId: shooter!, targetId: seatIdByIndex(now, decision.targetSeat) });
+      })();
     }, 900);
     return;
   }
 
-  // 夜間行動階段：讓符合條件的 AI 依序提交
+  // ---- V20 輕量夜晚：依步驟，AI 自己決定夜間行動（依序，後者看得到先前資訊）----
+  if (phase === 'SMALL_NIGHT') {
+    const actors = smallNightActors(state).filter((pid) => isAiDriven(state, pid));
+    if (actors.length === 0) return;
+    guard(() => {
+      void (async () => {
+        for (const pid of actors) {
+          const cur = getState();
+          if (cur.phase !== 'SMALL_NIGHT' || cur.phaseToken !== token) return;
+          if (!smallNightActors(cur).includes(pid)) continue;
+          const decision = await aiDecide(cur, pid, 'small_night');
+          const now = getState();
+          if (now.phase !== 'SMALL_NIGHT' || now.phaseToken !== token) return;
+          if (!smallNightActors(now).includes(pid)) continue;
+          engine.apply({
+            type: 'SMALL_NIGHT_ACTION', actorId: pid,
+            action: (decision.action ?? 'skip') as never,
+            targetId: seatIdByIndex(now, decision.targetSeat) ?? undefined,
+            targetIds: (decision.targetSeats ?? []).map((n) => seatIdByIndex(now, n)).filter((x): x is string => x !== null),
+            centerIndex: decision.centerIndex ?? undefined,
+            centerIndexes: decision.centerIndexes ?? undefined,
+          });
+        }
+      })();
+    }, 800);
+    return;
+  }
+
+  // ---- V20 輕量自由討論：AI 先各講一句開場，之後被點名才回（節流見上）----
+  if (phase === 'SMALL_DISCUSS') {
+    smallDiscussAi.clear();
+    smallDiscussPending.clear();
+    smallDiscussLastLineAt = 0;
+    const ais = livingPlayers(state).map((s) => s.playerId!).filter((pid) => isAiDriven(state, pid));
+    ais.forEach((pid, i) => {
+      maybeAiDiscussSpeak(pid, 1500 + i * 2600 + Math.floor(Math.random() * 800));
+    });
+    return;
+  }
+
+  // ---- 派對夜間行動：依序呼叫模型，狼隊後選者看得到隊友已選目標 ----
   const actors = livingPlayers(state)
     .map((s) => s.playerId!)
     .filter((pid) => isAiDriven(state, pid) && aiShouldActNow(state, pid));
-  actors.forEach((pid, i) => {
-    guard(() => {
-      const cur = getState();
-      if (!aiShouldActNow(cur, pid)) return;
-      const seat = cur.seats.find((s) => s.playerId === pid);
-      const role = seat?.role;
-      if (!role) return;
-      // AI 丘比特：原本不會送 CUPID_LINK，導致有 AI 丘比特的局情侶機制完全不存在。
-      if (role === 'cupid') {
-        const living = livingPlayers(cur).map((x) => x.playerId!).filter(Boolean);
-        if (living.length >= 2) {
-          const a = living[Math.floor(Math.random() * living.length)]!;
-          const rest = living.filter((x) => x !== a);
-          const b = rest[Math.floor(Math.random() * rest.length)]!;
-          engine.apply({ type: 'CUPID_LINK', actorId: pid, firstId: a, secondId: b });
-          cur.nightSubmitted[pid] = true;
-          engine.onActionComplete();
+  if (actors.length === 0) return;
+  guard(() => {
+    void (async () => {
+      for (const pid of actors) {
+        const cur = getState();
+        if (cur.phase !== phase || cur.phaseToken !== token) return;
+        if (!aiShouldActNow(cur, pid)) continue;
+        const seat = findSeatByPlayerId(cur, pid);
+        const role = seat?.role;
+        if (!role) continue;
+        const decision = await aiDecide(cur, pid, 'night');
+        const now = getState();
+        if (now.phase !== phase || now.phaseToken !== token) return;
+        if (!aiShouldActNow(now, pid)) continue;
+        if (role === 'cupid') {
+          const ids = (decision.targetSeats ?? [])
+            .map((n) => seatIdByIndex(now, n)).filter((x): x is string => x !== null);
+          if (ids.length >= 2) {
+            engine.apply({ type: 'CUPID_LINK', actorId: pid, firstId: ids[0]!, secondId: ids[1]! });
+            now.nightSubmitted[pid] = true;
+            engine.onActionComplete();
+          } else {
+            now.nightSubmitted[pid] = true;
+            engine.onActionComplete();
+          }
+          continue;
         }
-        return;
-      }
-      // AI 女巫：解藥救自己／跳神職／第一夜受害者；毒藥只毒被多人指控者。
-      if (role === 'witch') {
-        const decision = aiWitchAction(cur, pid);
+        if (role === 'witch') {
+          const action = decision.action === 'save' || decision.action === 'poison' ? decision.action : 'skip';
+          engine.apply({
+            type: 'NIGHT_ACTION', actorId: pid, role,
+            targetId: action === 'skip' ? null : seatIdByIndex(now, decision.targetSeat),
+            action,
+          });
+          engine.onActionComplete();
+          continue;
+        }
         engine.apply({
           type: 'NIGHT_ACTION', actorId: pid, role,
-          targetId: decision.targetId, action: decision.action,
+          targetId: decision.action === 'skip' ? null : seatIdByIndex(now, decision.targetSeat),
         });
         engine.onActionComplete();
-        return;
       }
-      const targetId = aiNightTarget(cur, pid);
-      engine.apply({ type: 'NIGHT_ACTION', actorId: pid, role, targetId });
-      // 與真人路徑一致：提交後檢查是否全員已行動，是就提前推進夜晚。
-      engine.onActionComplete();
-    }, 700 + i * 420);
-  });
+    })();
+  }, 700);
 }
 
 // ---------------------------------------------------------------------------
@@ -630,6 +765,7 @@ function detachPlayer(playerId: string): void {
     } else {
       // V17：遊戲中離線座位保留，由 AI 接管並標示，本人回來接回。
       seat.online = false;
+      seat.presence = 'hub';
       seat.aiTakeover = true;
       cancelSpeakerGrace(playerId);
     }
@@ -691,6 +827,7 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     sameNick.playerId = playerId;
     sameNick.nickname = nickname;
     sameNick.online = true;
+    sameNick.presence = 'hub';
     sameNick.aiTakeover = false; // V17：本人同暱稱接回，AI 接管結束
 
     // 等待大廳接管：若已有其他在線真人，主持已移交給在線者，不搶回；
@@ -716,6 +853,7 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
   free.playerId = playerId;
   free.nickname = nickname;
   free.online = true;
+  free.presence = 'hub';
   free.ready = false;
   free.isHost = isFirst;
   finishAttach(state, playerId, socketId);
@@ -960,6 +1098,7 @@ io.on('connection', (socket) => {
     // V4：模式與輕量模式題目（舊版前端不帶 → 派對模式、題目空字串）。
     cfg.mode = cfg.mode === 'small' ? 'small' : 'standard';
     cfg.smallTopic = typeof cfg.smallTopic === 'string' ? cfg.smallTopic.slice(0, MAX_SMALL_TOPIC) : '';
+    cfg.smallDiscussSeconds = clampSmallDiscussSeconds(cfg.smallDiscussSeconds);
     state.configDraft = cfg;
     broadcaster.broadcast();
   }));
@@ -974,6 +1113,7 @@ io.on('connection', (socket) => {
       return;
     }
     resetAiMemory(); // 新的一局：清空上一局的 AI 推理記憶
+    for (const s of seatedPlayers(state)) s.presence = 'wolf';
     engine.startFromWaiting(); // 自己做 config 快照、發牌、進 NIGHT_GUARD
   }));
 
@@ -1044,6 +1184,8 @@ io.on('connection', (socket) => {
     pushMessage(state, msg);
     broadcaster.broadcast();
     broadcaster.broadcastMessage(msg);
+    // V20 輕量自由討論：被點名的 AI 會回覆（節流在 maybeAiDiscussReplies）。
+    if (state.phase === 'SMALL_DISCUSS') maybeAiDiscussReplies(msg);
     // 注意：發言不推進輪次，只靠 end_speech 或逾時
   }));
 
@@ -1089,6 +1231,42 @@ io.on('connection', (socket) => {
     const evt = state.phase === 'EXILE_PK' ? 'PK_VOTE' : 'VOTE';
     engine.apply({ type: evt, voterId: playerId, targetId } as any);
     engine.onActionComplete();
+  }));
+
+  // V20：玩家目前位置（遊戲室主頁 hub／狼人殺 wolf），供主頁卡片人數計算。
+  on('set_presence', g('set_presence', ({ playerId }, data) => {
+    const state = getState();
+    const seat = findSeatByPlayerId(state, playerId);
+    if (!seat) return;
+    const loc = data.location === 'wolf' ? 'wolf' : 'hub';
+    if (seat.presence !== loc) {
+      seat.presence = loc;
+      broadcaster.broadcast();
+    }
+  }));
+
+  // V20 輕量夜晚行動（真人）：驗證在 game transition，非法行動不標記已行動。
+  on('small_night_action', g('small_night_action', ({ playerId }, data) => {
+    const state = getState();
+    if (state.phase !== 'SMALL_NIGHT') {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是輕量夜晚階段' }); return;
+    }
+    engine.apply({
+      type: 'SMALL_NIGHT_ACTION', actorId: playerId, action: data.action,
+      targetId: data.targetId ?? undefined, targetIds: data.targetIds,
+      centerIndex: data.centerIndex, centerIndexes: data.centerIndexes,
+    });
+  }));
+
+  // V20 輕量討論：主持人提前結束進投票。
+  on('small_end_discussion', g('small_end_discussion', ({ playerId }) => {
+    const state = getState();
+    const me = findSeatByPlayerId(state, playerId);
+    if (!me?.isHost) { socket.emit('error', { code: 'NOT_HOST', message: '僅主持人可結束討論' }); return; }
+    if (state.phase !== 'SMALL_DISCUSS') {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是討論階段' }); return;
+    }
+    engine.apply({ type: 'SMALL_DISCUSS_END' });
   }));
 
   on('hunter_shoot', g('hunter_shoot', ({ playerId }, data) => {

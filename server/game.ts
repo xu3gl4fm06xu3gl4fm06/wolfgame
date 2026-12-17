@@ -7,8 +7,11 @@
 // 情侶／魅惑／詛咒來源關聯；且「進入階段…」等流程雜訊不進 system_log。
 // 幽靈私聊（ghost_talk / ghost_reply）由 server/index.ts 直接處理，本檔不重複結算。
 import crypto from 'node:crypto';
-import { ROLE_BY_ID, campOf, soulSwapChancePct, pickSmallWolfCount } from '../shared/constants.js';
-import type { RoomState, DeathCause, Winner } from '../shared/types.js';
+import {
+  ROLE_BY_ID, campOf, soulSwapChancePct,
+  smallDeckFor, smallStepRole, SMALL_NIGHT_STEPS, clampSmallDiscussSeconds,
+} from '../shared/constants.js';
+import type { RoomState, DeathCause, Winner, SmallNightAction } from '../shared/types.js';
 import type { Phase, RoleId, CheckResult } from '../shared/types.js';
 import {
   findSeatByPlayerId, livingPlayers, seatedPlayers, nicknameOf,
@@ -40,7 +43,14 @@ export type GameEvent =
   | { type: 'ELDER_SILENCE'; actorId: string; targetId: string }
   | { type: 'WHITE_WOLF_EXPLODE'; actorId: string; targetId: string | null }
   | { type: 'CUPID_LINK'; actorId: string; firstId: string; secondId: string }
-  | { type: 'DESIGNATE_SUBSTITUTE'; playerId: string };
+  | { type: 'DESIGNATE_SUBSTITUTE'; playerId: string }
+  // ---- V20 輕量模式（One Night 式）----
+  | {
+      type: 'SMALL_NIGHT_ACTION'; actorId: string; action: SmallNightAction;
+      targetId?: string; targetIds?: string[]; centerIndex?: number; centerIndexes?: number[];
+    }
+  | { type: 'SMALL_NIGHT_TIMEOUT' }
+  | { type: 'SMALL_DISCUSS_END' };
 
 const PHASE_ORDER: Phase[] = [
   'NIGHT_JAIL', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER', 'DAWN',
@@ -62,6 +72,8 @@ export function nextPhaseAfter(state: RoomState, phase: Phase): Phase {
     case 'LAST_WORDS': return state.hunterPending ? 'HUNTER_SHOOT' : 'CHECK_WIN';
     case 'HUNTER_SHOOT': return 'CHECK_WIN';
     case 'CHECK_WIN': return state.winner ? 'GAME_OVER' : 'NIGHT_JAIL';
+    case 'SMALL_NIGHT': return 'SMALL_DISCUSS';
+    case 'SMALL_DISCUSS': return 'DAY_VOTE';
     default: return 'WAITING';
   }
 }
@@ -84,85 +96,278 @@ export function dealRoles(state: RoomState): void {
 }
 
 // ---------------------------------------------------------------------------
-// V4 輕量模式（3～4 人）：沒有夜晚、只有村民與狼人、狼數隨機且不公開。
+// V20 輕量模式（One Night 式，3～6 人）：
+// 牌組＝人數＋3 張（狼×2、預言家、強盜、搗蛋鬼、村民×(人數−2)），3 張中央牌。
+// 一夜依「初始牌」順序行動（狼→預言家→強盜→搗蛋鬼），天亮自由交叉討論，
+// 最後同時投票一次；勝負依「最終牌面」（seat.role，可能已被交換）判定。
+// 夜間資訊只寫 smallNightInfo（本人私有），絕不進 system_log。
 // ---------------------------------------------------------------------------
 
-/** 測試用：覆寫輕量模式狼數抽取的隨機來源（回傳 0～1）。 */
-let smallWolfRngOverride: (() => number) | null = null;
-export function setSmallWolfRngForTest(fn: (() => number) | null): void {
-  smallWolfRngOverride = fn;
+/** 測試用：覆寫洗牌結果（前 n 張發給玩家、後 3 張為中央牌）。 */
+let smallDeckOverride: RoleId[] | null = null;
+export function setSmallDeckForTest(deck: RoleId[] | null): void {
+  smallDeckOverride = deck ? [...deck] : null;
+}
+
+/** 清空所有輕量模式欄位（開新局／回大廳共用）。 */
+export function clearSmallState(state: RoomState): void {
+  state.centerCards = [];
+  state.smallInitialRoles = {};
+  state.smallNightStep = 'done';
+  state.smallNightInfo = {};
+  state.smallActed = {};
+}
+
+function smallSeatLabel(state: RoomState, pid: string): string {
+  const seat = findSeatByPlayerId(state, pid);
+  return seat ? `${seat.index} 號 ${seat.nickname ?? pid}` : pid;
+}
+
+function roleNameOf(role: RoleId): string {
+  return ROLE_BY_ID[role]?.name ?? role;
+}
+
+function pushSmallInfo(state: RoomState, pid: string, text: string): void {
+  const list = state.smallNightInfo[pid] ?? (state.smallNightInfo[pid] = []);
+  list.push(text);
+}
+
+/** 目前夜間步驟的應行動者（初始牌符合該步驟、存活入座者）。 */
+export function smallNightActors(state: RoomState): string[] {
+  const role = smallStepRole(state.smallNightStep);
+  if (!role) return [];
+  return seatedPlayers(state)
+    .filter((s) => s.alive === true && state.smallInitialRoles[s.playerId!] === role)
+    .map((s) => s.playerId!);
 }
 
 /**
- * 抽出本局狼數。
- * 優先序：測試覆寫 → 環境變數 SMALL_WOLF_COUNT（僅測試／驗收用）→ crypto 隨機。
- * 環境變數與覆寫都只影響「狼數」，不會洩漏給玩家；production 不應設定。
- */
-function pickSmallWolves(n: number): number {
-  if (smallWolfRngOverride) return pickSmallWolfCount(n, smallWolfRngOverride());
-  const raw = process.env.SMALL_WOLF_COUNT;
-  if (raw !== undefined && raw !== '') {
-    const v = Number(raw);
-    if (Number.isInteger(v) && v >= 0 && v < n) return v;
-  }
-  return pickSmallWolfCount(n, crypto.randomInt(0, 1_000_000) / 1_000_000);
-}
-
-/**
- * 輕量模式發牌：只發「狼人」與「村民」，狼數由伺服端隨機決定（0／2／3，視人數）。
- * 狼數不寫入任何公開欄位；GAME_OVER 後才由 revealedRoles 自然公開。
+ * 輕量模式發牌：洗牌組（人數＋3 張），前 n 張發給玩家、後 3 張為中央牌。
+ * seat.role 與 smallInitialRoles 同步寫入初始牌；之後強盜／搗蛋鬼只換 seat.role。
  */
 export function dealSmallRoles(state: RoomState): void {
   const seated = seatedPlayers(state);
   const n = seated.length;
-  const wolves = pickSmallWolves(n);
-  state.smallWolfCount = wolves;
-  const deck: RoleId[] = [];
-  for (let i = 0; i < wolves; i += 1) deck.push('werewolf');
-  while (deck.length < n) deck.push('villager');
-  for (let i = deck.length - 1; i > 0; i -= 1) {
-    const j = crypto.randomInt(0, i + 1);
-    [deck[i], deck[j]] = [deck[j]!, deck[i]!];
-  }
+  const deck = smallDeckOverride && smallDeckOverride.length === n + 3
+    ? [...smallDeckOverride]
+    : shuffleCopy(smallDeckFor(n));
+  clearSmallState(state);
   seated.forEach((seat, i) => {
-    seat.role = deck[i] ?? 'villager';
+    const role = deck[i] ?? 'villager';
+    seat.role = role;
     seat.alive = true;
+    state.smallInitialRoles[seat.playerId!] = role;
+    state.smallNightInfo[seat.playerId!] = [];
   });
+  state.centerCards = deck.slice(n, n + 3);
 }
 
 /**
- * 輕量模式：單次投票後的勝負判定。
- * - 放逐狼人 → 好人勝。
- * - 放逐村民 → 狼人勝；若本局其實沒有狼（0 狼局）→ 平手（和平村破裂）。
- * - 無人放逐（平票／全棄票）→ 有狼則狼人勝，0 狼則好人勝（和平村成立）。
- * 判定完直接進 GAME_OVER，不進一般 checkWin／遺言／開槍流程。
+ * 進入輕量夜晚：先寫狼的互認資訊（雙狼互知座位；獨狼可看一張中央牌；
+ * 無狼在場不寫），再從 wolf 步驟開始，無行動者的步驟自動跳過。
+ */
+function startSmallNight(state: RoomState): void {
+  const wolves = seatedPlayers(state)
+    .filter((s) => state.smallInitialRoles[s.playerId!] === 'werewolf')
+    .map((s) => s.playerId!);
+  if (wolves.length === 1) {
+    pushSmallInfo(state, wolves[0]!, '你是唯一的狼人（獨狼），可以查看一張中央牌。');
+  } else if (wolves.length >= 2) {
+    for (const pid of wolves) {
+      const others = wolves.filter((x) => x !== pid)
+        .map((x) => smallSeatLabel(state, x)).join('、');
+      pushSmallInfo(state, pid, `你是狼人，另一名狼人是 ${others}。`);
+    }
+  }
+  state.smallNightStep = 'wolf';
+  state.smallActed = {};
+  enter(state, 'SMALL_NIGHT');
+  if (smallNightActors(state).length === 0) advanceSmallNight(state);
+}
+
+/**
+ * 推進到下一個有行動者的夜間步驟；全部走完進自由討論。
+ * 每步 phaseToken 遞增，讓 engine 重設該步 deadline／timer 並通知行動者。
+ */
+function advanceSmallNight(state: RoomState): void {
+  const idx = SMALL_NIGHT_STEPS.indexOf(state.smallNightStep as typeof SMALL_NIGHT_STEPS[number]);
+  for (let i = idx + 1; i < SMALL_NIGHT_STEPS.length; i += 1) {
+    state.smallNightStep = SMALL_NIGHT_STEPS[i]!;
+    state.smallActed = {};
+    if (smallNightActors(state).length > 0) {
+      enter(state, 'SMALL_NIGHT');
+      return;
+    }
+  }
+  state.smallNightStep = 'done';
+  state.smallActed = {};
+  state.votes = {};
+  state.exileTarget = null;
+  state.currentSpeakerId = null;
+  state.speechQueue = [];
+  const secs = clampSmallDiscussSeconds(state.config?.smallDiscussSeconds);
+  pushSystemLog(state, `天亮了！自由討論 ${secs} 秒，時間到或主持人結束討論後同時投票。`);
+  enter(state, 'SMALL_DISCUSS');
+}
+
+function isOtherSeatedPlayer(state: RoomState, actorId: string, targetId: unknown): targetId is string {
+  if (typeof targetId !== 'string' || targetId === actorId) return false;
+  const seat = findSeatByPlayerId(state, targetId);
+  return !!seat && seat.alive === true;
+}
+
+function isValidCenterIndex(state: RoomState, idx: unknown): idx is number {
+  return typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < state.centerCards.length;
+}
+
+/**
+ * 輕量夜間行動結算。驗證不過一律原樣回傳（不標記已行動，可重送）：
+ * 只有該步驟初始角色本人、每人每步一次、目標為他人／合法中央索引。
+ * 效果只寫本人 smallNightInfo，不進 system_log。
+ */
+function handleSmallNightAction(
+  state: RoomState,
+  event: Extract<GameEvent, { type: 'SMALL_NIGHT_ACTION' }>,
+): void {
+  if (state.phase !== 'SMALL_NIGHT' || state.config?.mode !== 'small') return;
+  const actor = findSeatByPlayerId(state, event.actorId);
+  if (!actor || actor.alive !== true) return;
+  if (state.smallActed[event.actorId] === true) return;
+  const stepRole = smallStepRole(state.smallNightStep);
+  if (!stepRole || state.smallInitialRoles[event.actorId] !== stepRole) return;
+
+  const step = state.smallNightStep;
+  const action = event.action;
+  const wolvesInPlay = seatedPlayers(state)
+    .filter((s) => state.smallInitialRoles[s.playerId!] === 'werewolf').length;
+
+  if (action === 'skip') {
+    // 雙狼的 skip 是「確認互認資訊」；其餘角色的 skip 是放棄本步行動。
+    if (step === 'seer') pushSmallInfo(state, event.actorId, '你選擇不查看任何牌。');
+    if (step === 'robber') pushSmallInfo(state, event.actorId, '你選擇不交換牌。');
+    if (step === 'troublemaker') pushSmallInfo(state, event.actorId, '你選擇不交換任何人的牌。');
+  } else if (step === 'wolf' && action === 'wolf_peek_center') {
+    // 只有獨狼可看中央牌（雙狼已互認，不再看牌）。
+    if (wolvesInPlay !== 1 || !isValidCenterIndex(state, event.centerIndex)) return;
+    pushSmallInfo(
+      state, event.actorId,
+      `中央牌第 ${event.centerIndex + 1} 張是「${roleNameOf(state.centerCards[event.centerIndex]!)}」。`,
+    );
+  } else if (step === 'seer' && action === 'seer_peek_player') {
+    if (!isOtherSeatedPlayer(state, event.actorId, event.targetId)) return;
+    const target = findSeatByPlayerId(state, event.targetId)!;
+    pushSmallInfo(
+      state, event.actorId,
+      `你查看了 ${smallSeatLabel(state, event.targetId)} 的牌，是「${roleNameOf(target.role!)}」。`,
+    );
+  } else if (step === 'seer' && action === 'seer_peek_center') {
+    const idxs = event.centerIndexes;
+    if (!Array.isArray(idxs) || idxs.length !== 2) return;
+    if (!idxs.every((i) => isValidCenterIndex(state, i)) || idxs[0] === idxs[1]) return;
+    const [a, b] = idxs as [number, number];
+    pushSmallInfo(
+      state, event.actorId,
+      `你查看了中央牌第 ${a + 1} 張「${roleNameOf(state.centerCards[a]!)}」與第 ${b + 1} 張「${roleNameOf(state.centerCards[b]!)}」。`,
+    );
+  } else if (step === 'robber' && action === 'robber_swap') {
+    if (!isOtherSeatedPlayer(state, event.actorId, event.targetId)) return;
+    const target = findSeatByPlayerId(state, event.targetId)!;
+    const tmp = actor.role;
+    actor.role = target.role;
+    target.role = tmp;
+    pushSmallInfo(
+      state, event.actorId,
+      `你與 ${smallSeatLabel(state, event.targetId)} 交換了牌，你的新牌是「${roleNameOf(actor.role!)}」。`,
+    );
+  } else if (step === 'troublemaker' && action === 'troublemaker_swap') {
+    const ids = event.targetIds;
+    if (!Array.isArray(ids) || ids.length !== 2 || ids[0] === ids[1]) return;
+    if (!ids.every((id) => isOtherSeatedPlayer(state, event.actorId, id))) return;
+    const [a, b] = ids as [string, string];
+    const seatA = findSeatByPlayerId(state, a)!;
+    const seatB = findSeatByPlayerId(state, b)!;
+    const tmp = seatA.role;
+    seatA.role = seatB.role;
+    seatB.role = tmp;
+    pushSmallInfo(
+      state, event.actorId,
+      `你交換了 ${smallSeatLabel(state, a)} 與 ${smallSeatLabel(state, b)} 的牌，你不知道他們的新牌。`,
+    );
+  } else {
+    return; // 步驟與行動不相符
+  }
+
+  state.smallActed[event.actorId] = true;
+  if (smallNightActors(state).every((pid) => state.smallActed[pid] === true)) {
+    advanceSmallNight(state);
+  }
+}
+
+/**
+ * 輕量模式投票結算（同時投票、可棄票）：
+ * - 得票最高者全數出局（平票一起出局）；
+ * - 無人得票（全棄票）或全員各得恰好 1 票 → 無人出局。
+ * 勝負依最終牌面：有狼出局→好人勝；無狼出局且場上有狼存活→狼勝；
+ * 場上無狼且無人出局→好人勝（和平村）；場上無狼卻有人出局→平手。
  */
 function resolveSmallVote(state: RoomState): void {
-  const exiled = state.exileTarget ? findSeatByPlayerId(state, state.exileTarget) : null;
-  const wolves = state.smallWolfCount;
+  const alive = livingPlayers(state);
+  for (const s of alive) if (!(s.playerId! in state.votes)) state.votes[s.playerId!] = null;
+
+  const tally = new Map<string, number>();
+  for (const s of alive) {
+    const target = state.votes[s.playerId!];
+    if (!target) continue;
+    const targetSeat = findSeatByPlayerId(state, target);
+    if (!targetSeat || targetSeat.alive !== true) continue;
+    tally.set(target, (tally.get(target) ?? 0) + 1);
+  }
+  state.votes = {};
+
+  const max = Math.max(0, ...tally.values());
+  const everyoneOneVote = alive.length > 0
+    && tally.size === alive.length
+    && [...tally.values()].every((n) => n === 1);
+  const out: string[] = max === 0 || everyoneOneVote
+    ? []
+    : [...tally.entries()].filter(([, n]) => n === max).map(([pid]) => pid);
+
+  for (const pid of out) {
+    const seat = findSeatByPlayerId(state, pid);
+    if (seat) seat.alive = false;
+  }
+  state.exileTarget = out.length === 1 ? out[0]! : null;
+
+  const seated = seatedPlayers(state);
+  const wolvesInPlay = seated.filter((s) => s.role === 'werewolf');
+  const wolfOut = out.some((pid) => findSeatByPlayerId(state, pid)?.role === 'werewolf');
+  const wolfAlive = wolvesInPlay.some((s) => s.alive === true);
+
   let winner: Winner;
   let line: string;
-  if (exiled && exiled.role) {
-    if (campOf(exiled.role) === 'wolf') {
-      winner = 'good';
-      line = '好人陣營獲勝！';
-    } else if (wolves === 0) {
-      winner = 'draw';
-      line = '和平村破裂：本局沒有狼人，卻有好人被放逐，無人獲勝。';
-    } else {
-      winner = 'wolf';
-      line = '狼陣營獲勝！';
-    }
-  } else if (wolves === 0) {
+  if (wolfOut) {
     winner = 'good';
-    line = '好人陣營獲勝！沒有人被放逐，和平村成立。';
-  } else {
+    line = '好人陣營獲勝！有狼人被投出局。';
+  } else if (wolfAlive) {
     winner = 'wolf';
-    line = '狼陣營獲勝！本輪沒有放逐任何人。';
+    line = out.length === 0
+      ? '狼陣營獲勝！沒有狼人被投出局。'
+      : '狼陣營獲勝！被投出局的不是狼人。';
+  } else if (out.length === 0) {
+    winner = 'good';
+    line = '好人陣營獲勝！場上沒有狼人，也沒有人被投出局，和平村成立。';
+  } else {
+    winner = 'draw';
+    line = '和平村破裂：場上沒有狼人，卻有人被投出局，無人獲勝。';
   }
   state.winner = winner;
   state.revealedRoles = rolesOfAll(state);
-  pushSystemLog(state, `遊戲結束：${line}所有人身分已公開。`);
+
+  const outText = out.length > 0
+    ? `投票結果：${out.map((pid) => smallSeatLabel(state, pid)).join('、')} 出局。`
+    : `投票結果：無人出局${max === 0 ? '（全員棄票）' : '（全員各得 1 票）'}。`;
+  const centerText = state.centerCards.map((r) => roleNameOf(r)).join('、');
+  pushSystemLog(state, `${outText}遊戲結束：${line}中央牌是：${centerText}。所有人最終身分已公開。`);
   enter(state, 'GAME_OVER');
 }
 
@@ -174,17 +379,30 @@ function resolveSmallVote(state: RoomState): void {
  *  - 其餘平手未結束。
  * third（丘比特）歸入好人陣營計數。slaughter_side / slaughter_all 不再區分，
  * 也不再假設一定有村民／神職（第 9 項已放寬開局陣營規則）。
+ * V20 追加：派對模式存活恰 2 人、1 狼＋1 神職（camp==='god'；村民與丘比特不算）
+ * 直接判狼勝，否則 1:1 永遠平票僵局。1 狼＋1 村民不擴大判勝，維持原規則。
+ * 連鎖未結算完時延後這條新判定：獵人／狼王開槍待處理（hunterPending）或
+ * 遺言佇列未完，先回 null 讓連鎖跑完（開槍後進 CHECK_WIN 再判）；
+ * 情侶／魅惑殉情是 markDead 內同步結算，checkWin 被呼叫時已完成。
+ * 既有「狼全滅／非狼全滅」維持立刻判定，不受延後影響。
  */
 export function checkWin(state: RoomState): 'wolf' | 'good' | null {
   if (!state.started || state.phase === 'GAME_OVER') return state.winner === 'draw' ? null : state.winner;
-  // V4 輕量模式：沒有夜晚、沒有連續淘汰，勝負只在「單次投票結算」時判定，
-  // 因此死亡連鎖不得用一般規則提前判勝（例如 0 狼局一放逐就變好人勝）。
+  // V20 輕量模式：勝負只在「同時投票結算」時依最終牌面判定（resolveSmallVote），
+  // 夜間交換／討論期間不得用一般規則提前判勝。
   if (state.config?.mode === 'small') return state.winner === 'draw' ? null : state.winner;
   const alive = livingPlayers(state);
   const wolves = alive.filter((s) => campOf(s.role!) === 'wolf').length;
   const good = alive.filter((s) => campOf(s.role!) !== 'wolf').length;
   if (wolves === 0) return 'good';
   if (good === 0) return 'wolf';
+  if (
+    alive.length === 2 && wolves === 1
+    && alive.some((x) => campOf(x.role!) === 'god')
+    && !state.hunterPending && state.lastWordsQueue.length === 0
+  ) {
+    return 'wolf';
+  }
   return null;
 }
 
@@ -216,6 +434,7 @@ function phaseLabel(p: Phase): string {
     DAWN: '天亮', SHERIFF_ELECTION: '白天', DAY_SPEECH: '白天・輪麥發言',
     DAY_VOTE: '白天・投票', EXILE_PK: '平票 PK', LAST_WORDS: '遺言',
     HUNTER_SHOOT: '結算', CHECK_WIN: '勝負判定', GAME_OVER: '遊戲結束',
+    SMALL_NIGHT: '夜晚結算中', SMALL_DISCUSS: '白天・自由討論',
   };
   return map[p];
 }
@@ -605,7 +824,10 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.started = true;
       state.dayPhaseDoneThisRound = false;
       state.soulSwapCount = 0; // V3 靈魂互換：新的一局重新計次
-      state.smallWolfCount = 0; // V4：輕量模式狼數（派對模式恆為 0）
+      clearSmallState(state); // V20：輕量模式欄位歸零（派對模式恆為空值）
+      if (state.config) {
+        state.config.smallDiscussSeconds = clampSmallDiscussSeconds(state.config.smallDiscussSeconds);
+      }
       state.winner = null;
       state.revealedRoles = null;
       state.seerHistory = {}; // 新的一局：清空上一局查驗歷史
@@ -633,18 +855,26 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.pkCandidates = [];
       state.lastWordsQueue = [];
       state.hunterPending = null;
-      // V4 輕量模式：沒有夜晚，開局直接進討論；角色只有村民／狼人，狼數隨機且不公開。
+      // V20 輕量模式（One Night 式）：發牌＋3 張中央牌，進一夜依序行動。
       if (state.config?.mode === 'small') {
+        const n = seatedPlayers(state).length;
         dealSmallRoles(state);
-        state.publicRoleConfig = []; // 不公開板子組成（否則狼數一公開就沒有推理空間）
+        // 牌組組成是公開資訊（固定組成）；誰拿到什麼、中央放什麼不公開。
+        const counts = new Map<RoleId, number>();
+        for (const r of smallDeckFor(n)) counts.set(r, (counts.get(r) ?? 0) + 1);
+        state.publicRoleConfig = [...counts.entries()].map(([roleId, count]) => ({
+          roleId, name: roleNameOf(roleId), count,
+        }));
         state.round = 1;
+        state.speechQueue = [];
+        state.speakerIndex = 0;
+        state.currentSpeakerId = null;
         pushSystemLog(
           state,
-          `輕量模式開始！共 ${seatedPlayers(state).length} 人。本局沒有夜晚，討論後直接投票，角色數量不公開。`,
+          `輕量模式開始！共 ${n} 人，牌組 ${n + 3} 張（含 3 張中央牌）。夜晚依序行動，天亮後自由討論再同時投票。`,
         );
         if (state.config?.smallTopic) pushSystemLog(state, `討論題目：${state.config.smallTopic}`);
-        enter(state, 'DAY_SPEECH');
-        setupSpeech(state);
+        startSmallNight(state);
         return state;
       }
       dealRoles(state);
@@ -740,21 +970,8 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'VOTE_TIMEOUT': {
-      // V4 輕量模式：只有一次投票、沒有 PK；投完直接判勝負並結束。
+      // V20 輕量模式：同時投票一次、沒有 PK；最高票全數出局，依最終牌面判勝負。
       if (state.config?.mode === 'small') {
-        const aliveSmall = livingPlayers(state);
-        if (Object.keys(state.votes).length < aliveSmall.length) {
-          for (const st of aliveSmall) if (!(st.playerId! in state.votes)) state.votes[st.playerId!] = null;
-        }
-        const { top, max } = tallyVotes(state, null);
-        state.votes = {};
-        state.exileTarget = max > 0 && top.length === 1 ? top[0]! : null;
-        if (state.exileTarget) {
-          pushSystemLog(state, `${nicknameOf(state, state.exileTarget)} 遭放逐。`);
-          markDead(state, state.exileTarget, 'exile');
-        } else {
-          pushSystemLog(state, max === 0 ? '本輪無人獲得有效票，不放逐任何人。' : '本輪平票，不放逐任何人。');
-        }
         resolveSmallVote(state);
         return state;
       }
@@ -838,6 +1055,13 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'CHECK_WIN_DONE': {
+      // 連鎖優先：獵人／狼王開槍還沒結算（例如騎士決鬥打死狼王直進 CHECK_WIN），
+      // 先進 HUNTER_SHOOT，開槍／逾時後會再進 CHECK_WIN 判定，避免開槍被跳過、
+      // 也讓 V20「1 狼＋1 神職」延後判定在連鎖跑完後正確觸發。
+      if (state.hunterPending) {
+        enter(state, 'HUNTER_SHOOT');
+        return state;
+      }
       const w = checkWin(state);
       if (w) state.winner = w;
       if (state.winner) {
@@ -935,6 +1159,34 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       return state;
     }
 
+    // ---- V20 輕量模式（One Night 式）----
+
+    case 'SMALL_NIGHT_ACTION': {
+      handleSmallNightAction(state, event);
+      return state;
+    }
+
+    case 'SMALL_NIGHT_TIMEOUT': {
+      if (state.phase !== 'SMALL_NIGHT' || state.config?.mode !== 'small') return state;
+      // 未行動者視為跳過（私有提示，不進 system_log）。
+      for (const pid of smallNightActors(state)) {
+        if (state.smallActed[pid] !== true) {
+          pushSmallInfo(state, pid, '夜間時間到，你未行動，視為跳過。');
+        }
+      }
+      advanceSmallNight(state);
+      return state;
+    }
+
+    case 'SMALL_DISCUSS_END': {
+      if (state.phase !== 'SMALL_DISCUSS' || state.config?.mode !== 'small') return state;
+      state.votes = {};
+      state.exileTarget = null;
+      pushSystemLog(state, '討論結束，開始同時投票（可棄票）。');
+      enter(state, 'DAY_VOTE');
+      return state;
+    }
+
     case 'RESET_GAME': {
       // GAME_OVER 後回到等待大廳：保留入座者與主持人，清掉整局狀態。
       // 規則第 7 節：回到 WAITING 後清空 lobby_chat 重來。
@@ -948,7 +1200,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.phaseToken += 1;
       state.started = false;
       state.soulSwapCount = 0;
-      state.smallWolfCount = 0;
+      clearSmallState(state); // V20：中央牌／初始牌／夜間資訊全部清空
       state.winner = null;
       state.revealedRoles = null;
       state.config = null; // 下次開局重新快照 configDraft
@@ -1005,6 +1257,12 @@ export function allActionsSubmitted(state: RoomState): boolean {
   if (phase === 'DAY_VOTE' || phase === 'EXILE_PK') {
     const alive = livingPlayers(state).length;
     return Object.keys(state.votes).length >= alive;
+  }
+  // V20 輕量夜晚：全員行動完由 transition 直接推進下一步，這裡僅作語意完整；
+  // 推進後 smallActed 已重置，不會誤觸發 SMALL_NIGHT_TIMEOUT 跳步。
+  if (phase === 'SMALL_NIGHT') {
+    const actors = smallNightActors(state);
+    return actors.length > 0 && actors.every((pid) => state.smallActed[pid] === true);
   }
   // HUNTER_SHOOT 只能靠開槍／逾時推進；不可因其他事件呼叫 onActionComplete 就提前結算
   // （否則任何玩家送一個 vote 封包就能取消獵人／狼王的開槍）。

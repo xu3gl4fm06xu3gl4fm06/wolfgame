@@ -1,5 +1,5 @@
 // V10 角色立繪：全部改成 LOGO 設計語言——幾何多邊形、實色填滿、圓盤底、
-// 尖耳/怒眉/獠牙等共同造型，但 21 個角色各有明顯不同的輪廓與道具，一眼可辨。
+// 尖耳/怒眉/獠牙等共同造型，但每個角色各有明顯不同的輪廓與道具，一眼可辨。
 // 純原創 SVG，無圖片檔、無 AI 生成圖；顏色走主題變數＋陣營色，隨 8 種主題適配。
 import type { ReactNode } from 'react';
 import type { RoleId } from '../../shared/types.js';
@@ -313,6 +313,31 @@ const ART: Record<RoleId, ReactNode> = {
       <circle cx="31" cy="56" r="4" fill={EYE} opacity="0.55" />
       <circle cx="65" cy="56" r="4" fill={EYE} opacity="0.55" />
     </>
+  ),
+  // V20 輕量模式專用：強盜（眼罩＋錢袋）、搗蛋鬼（歪帽＋交換箭頭）。
+  robber: (
+    <Human clothes={DISC} eyes="dot" mouth="flat">
+      <path d="M27 38 Q28 14 48 14 Q68 14 69 38 L60 30 L36 30 Z" fill={DISC} />
+      <path d="M25 44 L71 44 L69 57 L27 57 Z" fill={DISC} />
+      <path d="M32 47 L44 47 L43 54 L33 54 Z M52 47 L64 47 L63 54 L53 54 Z" fill={WHITE} />
+      <circle cx="38" cy="50.5" r="2.6" fill={DISC} />
+      <circle cx="58" cy="50.5" r="2.6" fill={DISC} />
+      <path d="M70 66 Q84 72 82 84 Q80 94 70 94 Q60 94 58 84 Q56 72 70 66 Z" fill={WARN} />
+      <path d="M64 62 L76 62 L72 69 L68 69 Z" fill={MUZ} />
+      <circle cx="70" cy="82" r="5" fill={DISC} />
+      <path d="M70 78 L72 82 L70 86 L68 82 Z" fill={WARN} />
+    </Human>
+  ),
+  troublemaker: (
+    <Human clothes={WARN} eyes="dot" mouth="open">
+      <path d="M30 32 Q24 12 44 10 L62 16 L66 32 L56 26 L38 27 Z" fill={ACC} />
+      <path d="M62 16 L84 12 L80 22 L64 24 Z" fill={ACC} />
+      <path d="M32 42 L45 45 L44 48 L33 46 Z" fill={DISC} />
+      <path d="M51 45 L64 42 L63 46 L52 48 Z" fill={DISC} />
+      <circle cx="71" cy="76" r="13" fill={DISC} />
+      <path d="M63 70 L76 70 L72 65 L80 71 L72 77 L76 73 L63 73 Z" fill={WHITE} />
+      <path d="M79 83 L66 83 L70 88 L62 82 L70 76 L66 80 L79 80 Z" fill={WARN} />
+    </Human>
   ),
 };
 

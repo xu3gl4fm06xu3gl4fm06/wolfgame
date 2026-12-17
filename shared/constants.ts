@@ -1,5 +1,5 @@
 // 共用常數：前後端皆引用，避免數字散落各處。
-import type { GameConfig, RoleCount, RoleDef, RoleId } from './types.js';
+import type { GameConfig, RoleCount, RoleDef, RoleId, SmallNightStep } from './types.js';
 
 export const MAX_SEATS = 10;
 /**
@@ -8,11 +8,20 @@ export const MAX_SEATS = 10;
  */
 export const MIN_PLAYERS = 5;
 export const MAX_PLAYERS = 10;
-/** V4：輕量模式人數範圍（專為 3～4 人設計）。 */
+/** V20：輕量模式（One Night 式）人數範圍 3～6 人。 */
 export const SMALL_MIN_PLAYERS = 3;
-export const SMALL_MAX_PLAYERS = 4;
+export const SMALL_MAX_PLAYERS = 6;
 /** V4：輕量模式討論題目長度上限。 */
 export const MAX_SMALL_TOPIC = 80;
+/** V20：輕量模式中央牌張數（牌組＝人數＋3）。 */
+export const SMALL_CENTER_CARDS = 3;
+/** V20：輕量模式自由討論秒數（預設／合法範圍／主持人可選值）。 */
+export const SMALL_DISCUSS_DEFAULT_SECONDS = 180;
+export const SMALL_DISCUSS_MIN_SECONDS = 60;
+export const SMALL_DISCUSS_MAX_SECONDS = 600;
+export const SMALL_DISCUSS_OPTIONS = [60, 120, 180, 300, 600];
+/** V20：僅輕量模式可用的角色（派對模式設定 UI 過濾、開局驗證擋下）。 */
+export const SMALL_ONLY_ROLE_IDS: RoleId[] = ['robber', 'troublemaker'];
 
 // 密碼錯誤「超過」此數（第 MAX_ATTEMPTS+1 次）即永久封鎖該 IP，無 15 分鐘視窗。
 export const MAX_ATTEMPTS = 5;
@@ -72,6 +81,9 @@ export const ROLE_DEFS: RoleDef[] = [
   // ---- 第三階段（v3，規則見 docs/phase3-rules.md）----
   { id: 'jailer', name: '獄卒', camp: 'god', nightOrder: 0, desc: '每晚可關押一名存活玩家；被關押者當夜無法使用技能且免疫狼刀，不可連續兩晚關同一人。', implemented: true },
   { id: 'ghost', name: '幽靈', camp: 'god', nightOrder: null, desc: '每局一次可喚醒一名已出局玩家進行兩人私聊；只有幽靈與該死者看得到。', implemented: true },
+  // ---- V20 輕量模式專用（One Night 式；派對模式不可選，陣營依最終牌面判定）----
+  { id: 'robber', name: '強盜', camp: 'villager', nightOrder: null, desc: '輕量模式專用：夜間可與一名玩家交換牌，並查看自己的新牌；也可以不換。換到什麼牌，結算就依那張牌的陣營。', implemented: true },
+  { id: 'troublemaker', name: '搗蛋鬼', camp: 'villager', nightOrder: null, desc: '輕量模式專用：夜間可交換另外兩名玩家的牌，自己不看內容；也可以不換。被換的人不會被通知。', implemented: true },
 ];
 
 export const ROLE_BY_ID: Record<RoleId, RoleDef> = Object.fromEntries(
@@ -100,6 +112,7 @@ export const DEFAULT_CONFIG: GameConfig = {
   soulSwap: false, // V3 高階玩法：預設關閉，主持人可於等待大廳開啟
   mode: 'standard', // V4：預設派對模式；輕量模式由主持人切換
   smallTopic: '', // V4：輕量模式討論題目（可留空）
+  smallDiscussSeconds: SMALL_DISCUSS_DEFAULT_SECONDS, // V20：輕量模式自由討論秒數
 };
 
 // ---------------------------------------------------------------------------
@@ -122,20 +135,8 @@ export function soulSwapChancePct(drawIndex: number): number {
 }
 
 // ---------------------------------------------------------------------------
-// V4：輕量模式（3～4 人）規則常數
+// V20：輕量模式（One Night 式，3～6 人）規則常數
 // ---------------------------------------------------------------------------
-
-/**
- * 輕量模式允許的狼人數（不含 1 狼，因為狼人之間要能互相牽制／猜疑；
- * 對應參考資料「狼數不會剛好 1 隻」）。
- * - 3 人局：0 或 2 狼
- * - 4 人局：0、2 或 3 狼
- * 其餘座位一律補村民。狼數於開局時由伺服端隨機決定，且**不公開**。
- */
-export const SMALL_WOLF_CHOICES: Record<number, number[]> = {
-  3: [0, 2],
-  4: [0, 2, 3],
-};
 
 /** 該人數是否可玩輕量模式。 */
 export function isSmallModeSize(n: number): boolean {
@@ -143,14 +144,39 @@ export function isSmallModeSize(n: number): boolean {
 }
 
 /**
- * 依人數抽出本局狼數。rand01 由呼叫端提供（伺服端用 crypto，測試可注入固定值）。
- * 每個允許的狼數機率相同；人數不合法時回 0（呼叫端會先擋）。
+ * 輕量模式牌組組成（公開資訊）：人數＋3 張，3 張放中央。
+ * 狼人 ×2、預言家 ×1、強盜 ×1、搗蛋鬼 ×1、村民 ×(人數−2)。
+ * 3 人局村民 1 張、6 人局村民 4 張；誰拿到什麼、中央放什麼不公開。
  */
-export function pickSmallWolfCount(n: number, rand01: number): number {
-  const list = SMALL_WOLF_CHOICES[n];
-  if (!list || list.length === 0) return 0;
-  const r = Number.isFinite(rand01) ? Math.min(0.999999, Math.max(0, rand01)) : 0;
-  return list[Math.floor(r * list.length)] ?? list[0]!;
+export function smallDeckFor(n: number): RoleId[] {
+  const villagers = Math.max(0, Math.trunc(n) - 2);
+  return [
+    'werewolf', 'werewolf', 'seer', 'robber', 'troublemaker',
+    ...Array.from({ length: villagers }, () => 'villager' as RoleId),
+  ];
+}
+
+/** 夜間步驟順序（wolf→seer→robber→troublemaker）。 */
+export const SMALL_NIGHT_STEPS: Exclude<SmallNightStep, 'done'>[] = [
+  'wolf', 'seer', 'robber', 'troublemaker',
+];
+
+/** 該夜間步驟由哪個初始角色行動（'done' 為 null）。 */
+export function smallStepRole(step: SmallNightStep): RoleId | null {
+  switch (step) {
+    case 'wolf': return 'werewolf';
+    case 'seer': return 'seer';
+    case 'robber': return 'robber';
+    case 'troublemaker': return 'troublemaker';
+    default: return null;
+  }
+}
+
+/** 把討論秒數夾進合法範圍（60～600）；非有限值回預設 180。 */
+export function clampSmallDiscussSeconds(v: unknown): number {
+  const n = typeof v === 'number' ? v : Number(v);
+  if (!Number.isFinite(n)) return SMALL_DISCUSS_DEFAULT_SECONDS;
+  return Math.min(SMALL_DISCUSS_MAX_SECONDS, Math.max(SMALL_DISCUSS_MIN_SECONDS, Math.trunc(n)));
 }
 
 // 內建板子（第 7 節）

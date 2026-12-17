@@ -303,7 +303,7 @@ export function createConnLimiter(getTotalConnections: () => number): {
 const PHASES: Phase[] = [
   'WAITING', 'NIGHT_JAIL', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER', 'DAWN',
   'SHERIFF_ELECTION', 'DAY_SPEECH', 'DAY_VOTE', 'EXILE_PK', 'LAST_WORDS',
-  'HUNTER_SHOOT', 'CHECK_WIN', 'GAME_OVER',
+  'HUNTER_SHOOT', 'CHECK_WIN', 'GAME_OVER', 'SMALL_NIGHT', 'SMALL_DISCUSS',
 ];
 
 function isObj(v: unknown): v is Record<string, unknown> {
@@ -340,6 +340,9 @@ function isConfigOk(c: unknown): boolean {
   // V4：mode／smallTopic 允許省略（舊前端快取），有帶就必須合法。
   if (c.mode !== undefined && c.mode !== 'standard' && c.mode !== 'small') return false;
   if (c.smallTopic !== undefined && (typeof c.smallTopic !== 'string' || c.smallTopic.length > MAX_SMALL_TOPIC)) return false;
+  if (c.smallDiscussSeconds !== undefined
+    && (typeof c.smallDiscussSeconds !== 'number' || !Number.isFinite(c.smallDiscussSeconds)
+      || c.smallDiscussSeconds < 60 || c.smallDiscussSeconds > 600)) return false;
   // v3：speechSeconds 允許 0（不限時，DAY_SPEECH 不設 timer）；其餘秒數維持 1..3600，避免卡局。
   const speech = c.speechSeconds;
   if (typeof speech !== 'number' || !Number.isFinite(speech) || speech < 0 || speech > 3600) return false;
@@ -425,6 +428,27 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
     }
     case 'ghost_reply': {
       if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
+      return { ok: true, value: d };
+    }
+    case 'set_presence': {
+      if (d.location !== 'hub' && d.location !== 'wolf') return { ok: false, reason: 'location 不合法' };
+      return { ok: true, value: d };
+    }
+    case 'small_night_action': {
+      const actions = ['wolf_peek_center', 'seer_peek_player', 'seer_peek_center', 'robber_swap', 'troublemaker_swap', 'skip'];
+      if (typeof d.action !== 'string' || !actions.includes(d.action)) return { ok: false, reason: 'action 不合法' };
+      if (d.targetId !== undefined && d.targetId !== null && !isIdStr(d.targetId)) return { ok: false, reason: 'targetId 不合法' };
+      if (d.targetIds !== undefined && (!Array.isArray(d.targetIds) || d.targetIds.length > 2 || !d.targetIds.every((x) => isIdStr(x)))) {
+        return { ok: false, reason: 'targetIds 不合法' };
+      }
+      const idxOk = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 2;
+      if (d.centerIndex !== undefined && d.centerIndex !== null && !idxOk(d.centerIndex)) return { ok: false, reason: 'centerIndex 不合法' };
+      if (d.centerIndexes !== undefined && (!Array.isArray(d.centerIndexes) || d.centerIndexes.length > 2 || !d.centerIndexes.every(idxOk))) {
+        return { ok: false, reason: 'centerIndexes 不合法' };
+      }
+      return { ok: true, value: d };
+    }
+    case 'small_end_discussion': {
       return { ok: true, value: d };
     }
     case 'fill_ai': {

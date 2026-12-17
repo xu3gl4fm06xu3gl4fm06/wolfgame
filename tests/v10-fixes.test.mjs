@@ -12,7 +12,7 @@ const ROLE_IDS = [
   'guard', 'werewolf', 'witch', 'seer', 'hunter', 'villager', 'idiot', 'knight',
   'bear', 'elder', 'crow', 'white_wolf_king', 'wolf_beauty', 'wolf_king',
   'hidden_wolf', 'vote_villager', 'detective_villager', 'substitute_villager',
-  'cupid', 'jailer', 'ghost',
+  'cupid', 'jailer', 'ghost', 'robber', 'troublemaker',
 ];
 
 test('V10-1 狼人殺 LOGO 殘月收進圓盤、clipPath 裁切；favicon 為遊戲室標誌', () => {
@@ -25,9 +25,9 @@ test('V10-1 狼人殺 LOGO 殘月收進圓盤、clipPath 裁切；favicon 為遊
   assert.ok(favicon.includes('M64 30 L94 47 L64 64 L34 47 Z'), 'favicon 應為遊戲室骰子標誌');
 });
 
-test('V10-2 21 個角色立繪齊全，幾何實色、無舊線條符號', () => {
+test('V10-2 23 個角色立繪齊全，幾何實色、無舊線條符號', () => {
   const art = read('src/components/RoleAvatar.tsx');
-  assert.equal(ROLE_IDS.length, 21);
+  assert.equal(ROLE_IDS.length, 23);
   for (const id of ROLE_IDS) {
     assert.ok(new RegExp(`^  ${id}:`, 'm').test(art), `應有 ${id} 立繪`);
   }

@@ -16,6 +16,9 @@ export const PHASE_LABELS: Record<Phase, string> = {
   LAST_WORDS: '遺言',
   HUNTER_SHOOT: '開槍',
   CHECK_WIN: '勝負判定',
+  // V20 輕量模式：夜間標題保持中性，不點名當前步驟的角色。
+  SMALL_NIGHT: '夜晚',
+  SMALL_DISCUSS: '白天・自由討論',
   GAME_OVER: '遊戲結束',
 };
 
@@ -40,6 +43,7 @@ export const NIGHT_PHASES: Phase[] = [
   'NIGHT_WOLF',
   'NIGHT_WITCH',
   'NIGHT_SEER',
+  'SMALL_NIGHT',
 ];
 
 export const SPEECH_PHASES: Phase[] = ['DAY_SPEECH', 'LAST_WORDS'];
