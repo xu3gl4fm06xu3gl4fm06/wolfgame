@@ -23,7 +23,7 @@ import { isValidIp } from './banStore.js';
 export const PASSWORD_HASH = '489631a9175bf97ff589dd7003a1d1946c1d2d01fededd428325814df52da401';
 
 // 開發期間暫時鎖定：舊密碼保留不刪，但暫時不接受；改回 false 即恢復舊密碼。
-export const DEV_LOCK = true;
+export const DEV_LOCK = false;
 const DEV_PASSWORD_HASH = '54ef8a7851a94e0e53cdcee6ff51e50f9a550b9d567deba43a24b08d7ef13ea3';
 
 const HASH_BYTES = Buffer.from(DEV_LOCK ? DEV_PASSWORD_HASH : PASSWORD_HASH, 'hex');
