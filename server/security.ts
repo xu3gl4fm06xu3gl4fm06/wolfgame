@@ -60,6 +60,14 @@ export function verifyPassword(input: string): boolean {
   return crypto.timingSafeEqual(candidate, HASH_BYTES);
 }
 
+/** 開發鎖定期間輸入舊密碼：回 true 讓呼叫端顯示「開發維護中」且不記登入失敗（不觸發 IP ban）。 */
+export function isOldPasswordDuringDevLock(input: string): boolean {
+  if (!DEV_LOCK || typeof input !== 'string') return false;
+  const candidate = crypto.createHash('sha256').update(input, 'utf8').digest();
+  const oldBytes = Buffer.from(PASSWORD_HASH, 'hex');
+  return candidate.length === oldBytes.length && crypto.timingSafeEqual(candidate, oldBytes);
+}
+
 // ---------- 14.2 登入失敗永久封鎖（IP ban） ----------
 // 同一 IP 密碼錯誤「超過」MAX_ATTEMPTS（第 6 次）即永久列入黑名單。
 // V3：黑名單由外部免費儲存（GitHub Contents API）跨重啟保存；本 process

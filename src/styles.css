@@ -1764,6 +1764,7 @@ textarea.text-input { min-height: 96px; padding: 12px 14px; }
   line-height: 1.5;
 }
 .entry-foot { margin: var(--space-4) 0 0; line-height: 1.5; }
+.entry-maintenance { text-align: center; font-weight: 800; color: var(--primary); margin: 0 0 var(--space-4); }
 .entry-topbar { top: var(--space-4); right: var(--space-4); gap: var(--space-2); }
 
 /* ---- 大廳：玩家列 / 設定 / 聊天 ---- */
