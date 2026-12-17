@@ -74,11 +74,11 @@ test('V3-4 使用官方指定的最便宜最快模型，且 429 走 backoff、�
 });
 
 // ---------- 第 22 項：全站改名「狼人殺」 ----------
-test('V3-5 網站標題與入口標題皆為「狼人殺」，不得再有「私人狼人殺」', () => {
+test('V3-5 網站標題與入口標題皆為「遊戲室」，不得再有「私人狼人殺」', () => {
   const html = read('index.html');
-  assert.ok(html.includes('<title>狼人殺</title>'), 'index.html 標題應為「狼人殺」');
+  assert.ok(html.includes('<title>遊戲室</title>'), 'index.html 標題應為「遊戲室」');
   const entry = read('src/views/Entry.tsx');
-  assert.ok(entry.includes('暴牙遊戲室'), 'V11 入口頁標題應為「暴牙遊戲室」');
+  assert.ok(entry.includes('遊戲室'), 'V11 入口頁標題應為「遊戲室」');
   for (const f of ['index.html', 'src/views/Entry.tsx', 'package.json']) {
     assert.equal(read(f).includes('私人狼人殺'), false, `${f} 不得再出現「私人狼人殺」`);
   }

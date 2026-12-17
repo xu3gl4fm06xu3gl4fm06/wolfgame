@@ -56,7 +56,7 @@ export default function App() {
   const [authPhase, setAuthPhase] = useState<AuthPhase>('idle');
   // 進房後（或 room_closed/kicked/leave 後）遞增，強制重掛 Entry，讓表單回到空白。
   const [entryKey, setEntryKey] = useState(0);
-  // V11：登入先進暴牙遊戲室，點狼人殺卡才進大廳；對局中一律直接回遊戲。
+  // V11：登入先進遊戲室，點狼人殺卡才進大廳；對局中一律直接回遊戲。
   const [enteredWolf, setEnteredWolf] = useState(false);
   const enteredWolfRef = useRef(false);
   enteredWolfRef.current = enteredWolf;

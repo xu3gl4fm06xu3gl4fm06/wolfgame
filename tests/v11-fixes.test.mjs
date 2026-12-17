@@ -1,4 +1,4 @@
-// V11：暴牙遊戲室、訊息永遠可見、全站按下反饋、無分頁藏訊息。
+// V11：遊戲室、訊息永遠可見、全站按下反饋、無分頁藏訊息。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,13 +8,13 @@ import path from 'node:path';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(path.join(ROOT, rel), 'utf8');
 
-test('V11-1 登入先進暴牙遊戲室，狼人殺卡含 LOGO，其他卡即將推出可按有反饋', () => {
+test('V11-1 登入先進遊戲室，狼人殺卡含 LOGO，其他卡即將推出可按有反饋', () => {
   const app = read('src/App.tsx');
   assert.ok(app.includes("'hub'"), 'App 應有 hub 視圖');
   assert.ok(app.includes('GameHub'), 'App 應渲染遊戲室');
   assert.ok(app.includes('enteredWolf'), '點狼人殺卡才進大廳');
   const hub = read('src/views/GameHub.tsx');
-  assert.ok(hub.includes('暴牙遊戲室'));
+  assert.ok(hub.includes('遊戲室'));
   assert.ok(hub.includes('game-card-wolf') && hub.includes('<Logo'), '狼人殺卡放自繪狼頭頭像');
   assert.ok(hub.includes('即將推出'), '其他遊戲卡寫即將推出');
   for (const name of ['骰子王', '你畫我猜', '拆彈專家']) {
@@ -52,5 +52,5 @@ test('V11-4 回遊戲室路徑清楚：大廳可回、結束可回', () => {
   assert.ok(read('src/views/Lobby.tsx').includes('onBackToHub'));
   const game = read('src/views/Game.tsx');
   assert.ok(game.includes('回遊戲室') && game.includes('再來一局'));
-  assert.ok(read('src/views/Entry.tsx').includes('暴牙遊戲室'));
+  assert.ok(read('src/views/Entry.tsx').includes('遊戲室'));
 });

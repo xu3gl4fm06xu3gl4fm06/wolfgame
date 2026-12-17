@@ -2,25 +2,21 @@
   <defs><clipPath id="d"><circle cx="64" cy="64" r="61"/></clipPath></defs>
   <circle cx="64" cy="64" r="61" fill="#171410"/>
   <g clip-path="url(#d)">
-  <circle cx="64" cy="14" r="9" fill="#d43a2a"/>
-  <circle cx="70" cy="10" r="7.5" fill="#171410"/>
-  <path d="M14 58 L16 63 L21 63 L17 66 L18 71 L14 68 L10 71 L11 66 L7 63 L12 63 Z" fill="#f5f1e8" opacity="0.8"/>
-  <path d="M36 46 L16 14 L54 30 Z" fill="#f5f1e8"/>
-  <path d="M92 46 L112 14 L74 30 Z" fill="#f5f1e8"/>
-  <path d="M36 38 L26 21 L45 31 Z" fill="#171410" opacity="0.55"/>
-  <path d="M92 38 L102 21 L83 31 Z" fill="#171410" opacity="0.55"/>
-  <path d="M64 22 L80 30 L94 42 L106 60 L90 64 L102 82 L84 82 L86 98 L70 92 L64 108 L58 92 L42 98 L44 82 L26 82 L38 64 L22 60 L34 42 L48 30 Z" fill="#f5f1e8"/>
-  <path d="M44 34 L56 24 L64 36 L72 24 L84 34 L72 32 L64 42 L56 32 Z" fill="#d8d0bd"/>
-  <path d="M36 54 L58 60 L56 67 L38 63 Z" fill="#171410"/>
-  <path d="M92 54 L70 60 L72 67 L90 63 Z" fill="#171410"/>
-  <path d="M40 64 L56 67 L42 72 Z" fill="#d43a2a"/>
-  <path d="M88 64 L72 67 L86 72 Z" fill="#d43a2a"/>
-  <path d="M45 70 L83 70 L72 100 L64 106 L56 100 Z" fill="#d8d0bd"/>
-  <path d="M53 73 L75 73 L64 88 Z" fill="#171410"/>
-  <path d="M64 88 L64 96 L57 99 L71 99 Z" fill="#171410" opacity="0.35"/>
-  <path d="M43 96 Q64 107 85 96 L82 104 Q64 112 46 104 Z" fill="#171410"/>
-  <path d="M48 100 L56 102 L50 113 Z" fill="#ffffff"/>
-  <path d="M58 103 L63 103 L60 110 Z" fill="#ffffff"/>
-  <path d="M67 102 L83 98 L74 123 Z" fill="#ffffff"/>
+    <path d="M100 16 L103 25 L112 28 L103 31 L100 40 L97 31 L88 28 L97 25 Z" fill="#d43a2a"/>
+    <circle cx="24" cy="98" r="4" fill="#d43a2a"/>
+    <path d="M22 30 L24 36 L30 38 L24 40 L22 46 L20 40 L14 38 L20 36 Z" fill="#f5f1e8" opacity="0.8"/>
+    <path d="M64 30 L94 47 L64 64 L34 47 Z" fill="#d8d0bd"/>
+    <path d="M34 47 L64 64 L64 98 L34 81 Z" fill="#f5f1e8"/>
+    <path d="M64 64 L94 47 L94 81 L64 98 Z" fill="#d43a2a"/>
+    <circle cx="54" cy="47" r="4.2" fill="#171410"/>
+    <circle cx="74" cy="47" r="4.2" fill="#171410"/>
+    <circle cx="41" cy="59" r="4.2" fill="#171410"/>
+    <circle cx="49" cy="72" r="4.2" fill="#171410"/>
+    <circle cx="57" cy="85" r="4.2" fill="#171410"/>
+    <circle cx="71" cy="67" r="4" fill="#ffffff"/>
+    <circle cx="87" cy="58" r="4" fill="#ffffff"/>
+    <circle cx="79" cy="72" r="4" fill="#ffffff"/>
+    <circle cx="71" cy="85" r="4" fill="#ffffff"/>
+    <circle cx="87" cy="76" r="4" fill="#ffffff"/>
   </g>
 </svg>

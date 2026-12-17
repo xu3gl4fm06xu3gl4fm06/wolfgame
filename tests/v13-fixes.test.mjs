@@ -17,22 +17,22 @@ test('V13-1 玩家頭像是 10 種立繪造型，依座號穩定分配', () => {
   }
 });
 
-test('V13-2 全站改名狼人殺，遊戲室仍叫暴牙遊戲室', () => {
+test('V13-2 全站改名狼人殺，遊戲室就叫遊戲室', () => {
   for (const f of ['index.html', 'package.json', 'src/views/GameHub.tsx', 'src/components/Logo.tsx', 'src/content/manual.md', 'src/content/copyright.md', 'server/index.ts']) {
     assert.equal(read(f).includes('暴牙狼人殺'), false, `${f} 不得再有暴牙狼人殺`);
   }
-  assert.ok(read('index.html').includes('<title>狼人殺</title>'));
-  assert.ok(read('src/views/GameHub.tsx').includes('暴牙遊戲室'));
+  assert.ok(read('index.html').includes('<title>遊戲室</title>'));
+  assert.ok(read('src/views/GameHub.tsx').includes('遊戲室'));
   assert.ok(read('src/views/GameHub.tsx').includes('>狼人殺<') || read('src/views/GameHub.tsx').includes('狼人殺</span>'));
 });
 
-test('V13-3 新 LOGO：長吻、大獠牙、殘月，favicon 同步', () => {
+test('V13-3 狼人殺 LOGO：長吻、大獠牙、殘月，只屬狼人殺；favicon 為遊戲室標誌', () => {
   const logo = read('src/components/Logo.tsx');
   assert.ok(logo.includes('aria-label="狼人殺標誌"'));
   assert.ok(logo.includes('M67 102 L83 98 L74 123 Z'), '大獠牙');
   const fav = read('public/favicon.svg');
-  assert.ok(fav.includes('M67 102 L83 98 L74 123 Z'), 'favicon 同步大獠牙');
-  assert.ok(fav.includes('M64 22 L80 30'), 'favicon 同步頭型');
+  assert.ok(fav.includes('M64 30 L94 47 L64 64 L34 47 Z'), 'favicon 為遊戲室骰子');
+  assert.equal(fav.includes('M67 102'), false, 'favicon 不得再用狼頭');
 });
 
 test('V13-4 遊戲卡場景主視覺，即將推出只寫即將推出', () => {

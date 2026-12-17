@@ -45,7 +45,7 @@ test('V4U-2 說明書與版權聲明檔案存在，且內容完整（不是空�
 
   const copyright = read('src/content/copyright.md');
   assert.ok(copyright.includes('# 版權聲明'), '版權聲明只有一份');
-  for (const n of ['## 暴牙遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明']) {
+  for (const n of ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明']) {
     assert.ok(copyright.includes(n), `版權聲明應分段 ${n}`);
   }
   assert.ok(copyright.includes('生效日期：2026-12-02'), '版權聲明應有生效日期');

@@ -128,7 +128,7 @@ test('V17-1 版權聲明只在遊戲選擇頁面最下面，遊戲裡不放，�
   assert.ok(hub.includes('>版權聲明<'), '遊戲室底部有唯一版權入口');
   assert.equal(game.includes('版權'), false);
   assert.equal(lobby.includes('版權'), false);
-  for (const k of ['## 暴牙遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明']) {
+  for (const k of ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明']) {
     assert.ok(cr.includes(k), `版權聲明應分清楚 ${k}`);
   }
 });

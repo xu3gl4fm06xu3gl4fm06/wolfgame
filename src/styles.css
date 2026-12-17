@@ -1509,7 +1509,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .countdown { color: var(--primary); }
 .tab-dot { background: var(--danger); color: var(--on-danger); }
 
-/* 已選 / 深色牌面：selected token（黑紅暴牙是反轉白牌） */
+/* 已選 / 深色牌面：selected token（黑紅夜幕是反轉白牌） */
 .btn-target-active { background: var(--selected-bg); color: var(--selected-text); }
 .roster-avatar { background: var(--selected-bg); color: var(--selected-text); }
 .badge, .seat-ai-tag, .seat-self-tag, .host-tag, .me-tag {
@@ -2162,7 +2162,7 @@ textarea.text-input { min-height: 96px; padding: 12px 14px; }
 }
 
 /* =========================================================
-   V11 暴牙遊戲室＋操作邏輯打掉重來
+   V11 遊戲室＋操作邏輯打掉重來
    原則：訊息永遠可見、輸入框固定底部、常用操作同屏、
    所有可點元素都有按下反饋。實色填滿、去描邊。
    ========================================================= */
@@ -2188,7 +2188,7 @@ button:disabled { cursor: not-allowed; transform: none; filter: none; }
 select.text-input:active { filter: brightness(1.1); }
 input[type='checkbox']:active { transform: scale(1.35); }
 
-/* ---- 暴牙遊戲室 ---- */
+/* ---- 遊戲室 ---- */
 .view-hub { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .hub-head {
   flex: none; display: flex; align-items: flex-end; justify-content: space-between;
@@ -2654,7 +2654,10 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
 .action-dock { margin-top: 2px; }
 .dock-over { gap: 10px; }
 .hub-head { position: relative; z-index: 2; padding-bottom: 16px; }
-.hub-head-main { min-width: 0; }
+.hub-head-main { min-width: 0; display: flex; align-items: center; gap: 14px; }
+.hub-logo { flex: none; width: 56px; height: 56px; display: block; }
+.hub-head-text { min-width: 0; }
+@media (max-width: 560px) { .hub-logo { width: 46px; height: 46px; } .hub-head-main { gap: 11px; } }
 .hub-sub { line-height: 1.45; }
 .game-card-body { padding-top: 44px; }
 .game-card-body-soon { padding-top: 16px; }

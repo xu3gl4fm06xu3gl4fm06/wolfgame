@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { PublicState } from '../../shared/types.js';
 import Logo from '../components/Logo.js';
+import RoomLogo from '../components/RoomLogo.js';
 import { seatCount } from '../helpers.js';
 
 interface Props {
@@ -11,7 +12,7 @@ interface Props {
   muteButton?: ReactNode;
 }
 
-// V13 暴牙遊戲室：上下滑動挑遊戲。狼人殺卡是夜晚場景主視覺（月亮、松林、
+// V13 遊戲室：上下滑動挑遊戲。狼人殺卡是夜晚場景主視覺（月亮、松林、
 // 大狼頭立繪）；即將推出卡只寫「即將推出」，用不同色場景剪影撐設計感，
 // 按了搖晃＋提示但不進場。
 const COMING = [
@@ -75,9 +76,12 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyrig
     <div className="view view-hub">
       <header className="hub-head">
         <div className="hub-head-main">
-          <p className="hub-kicker">BAOYA ARCADE</p>
-          <h1 className="hub-title">暴牙遊戲室</h1>
-          <p className="hub-sub">上下滑動，挑一款進去玩</p>
+          <RoomLogo size={56} className="hub-logo" />
+          <div className="hub-head-text">
+            <p className="hub-kicker">GAME ROOM</p>
+            <h1 className="hub-title">遊戲室</h1>
+            <p className="hub-sub">上下滑動，挑一款進去玩</p>
+          </div>
         </div>
         <div className="view-head-actions">
           {muteButton}

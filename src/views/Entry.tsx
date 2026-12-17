@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { MAX_PASSWORD_INPUT, MAX_NICKNAME } from '../../shared/constants.js';
-import Logo from '../components/Logo.js';
+import RoomLogo from '../components/RoomLogo.js';
 
 interface LoginResult {
   ok: boolean;
@@ -47,8 +47,8 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
       {/* V14 層級：登入頁屬網站層，只有主題選擇。狼人殺的 BGM／說明書／版權聲明登入進遊戲後才出現。 */}
       <div className="entry-topbar">{muteButton}</div>
       <form className="entry-card panel" onSubmit={submit} autoComplete="off">
-        <Logo size={104} className="entry-logo" />
-        <h1 className="entry-title">暴牙遊戲室</h1>
+        <RoomLogo size={104} className="entry-logo" />
+        <h1 className="entry-title">遊戲室</h1>
         <p className="entry-sub">輸入暱稱與密碼，進去挑遊戲</p>
 
         <label className="field-label" htmlFor="entry-nickname">暱稱</label>

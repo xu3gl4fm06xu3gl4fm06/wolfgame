@@ -17,15 +17,15 @@ test('V18-1 版權入口只有一個，在遊戲選擇頁最下面，遊戲裡�
   }
 });
 
-test('V18-2 版權內容單一份，分暴牙遊戲室／狼人殺／即將推出遊戲三段', () => {
+test('V18-2 版權內容單一份，分遊戲室／狼人殺／即將推出遊戲三段', () => {
   const cr = read('src/content/copyright.md');
-  const heads = ['## 暴牙遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明'];
+  const heads = ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明'];
   for (const h of heads) assert.equal(cr.split(h).length - 1, 1, `${h} 只能出現一次`);
   assert.ok(cr.indexOf(heads[0]) < cr.indexOf(heads[1]) && cr.indexOf(heads[1]) < cr.indexOf(heads[2]), '三段順序');
   const hubPart = cr.slice(cr.indexOf(heads[0]), cr.indexOf(heads[1]));
   const wolfPart = cr.slice(cr.indexOf(heads[1]), cr.indexOf(heads[2]));
   const soonPart = cr.slice(cr.indexOf(heads[2]));
-  for (const k of ['LOGO', 'Carefree', 'Kevin MacLeod', 'CC BY 4.0']) assert.ok(hubPart.includes(k), `暴牙遊戲室段應有 ${k}`);
+  for (const k of ['LOGO', 'Carefree', 'Kevin MacLeod', 'CC BY 4.0']) assert.ok(hubPart.includes(k), `遊戲室段應有 ${k}`);
   for (const k of ['角色立繪', '恐怖BGM', 'EigHt', 'AI 陪玩角色']) assert.ok(wolfPart.includes(k), `狼人殺段應有 ${k}`);
   assert.ok(soonPart.includes('問號場景'), '即將推出段應寫場景歸屬');
   assert.equal(cr.includes('版權歸屬總覽'), false, '舊總覽表應併入三段，不再重複');

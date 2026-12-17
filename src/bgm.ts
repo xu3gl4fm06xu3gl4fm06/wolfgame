@@ -1,5 +1,5 @@
-// BGM 分層：新增曲目只加在遊戲選擇界面（暴牙遊戲室），狼人殺原本兩首不動。
-//   - hub       ：暴牙遊戲室新增網站 BGM《Carefree》Kevin MacLeod，CC BY 4.0。
+// BGM 分層：新增曲目只加在遊戲選擇界面（遊戲室），狼人殺原本兩首不動。
+//   - hub       ：遊戲室新增網站 BGM《Carefree》Kevin MacLeod，CC BY 4.0。
 //   - wolfLobby ：狼人殺大廳原本第 2 首（bgm-party-lobby.mp3），音量基準照舊。
 //   - wolfGame  ：狼人殺對局原本第 1 首（bgm-main.mp3），音量基準照舊。
 // 曲名／作者／來源／授權見 src/content/copyright.md。

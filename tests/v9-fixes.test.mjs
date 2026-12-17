@@ -14,7 +14,7 @@ test('V9-1 主題清單：深色與淺色各至少四種，名稱繁中', () => 
   const light = [...theme.matchAll(/mode: 'light'/g)].length;
   assert.ok(dark >= 4, `深色主題應至少 4 種，目前 ${dark}`);
   assert.ok(light >= 4, `淺色主題應至少 4 種，目前 ${light}`);
-  for (const name of ['墨藍月夜', '黑紅暴牙', '深紫夜霧', '森夜獵場', '冷月銀藍', '黑白紅印章', '紫霧粉霞', '奶茶紙面']) {
+  for (const name of ['墨藍月夜', '黑紅夜幕', '深紫夜霧', '森夜獵場', '冷月銀藍', '黑白紅印章', '紫霧粉霞', '奶茶紙面']) {
     assert.ok(theme.includes(name), `應有主題「${name}」`);
   }
 });
@@ -66,5 +66,5 @@ test('V9-6 新 LOGO：幾何狼頭＋大暴牙，顏色走主題變數，favicon
   assert.ok(logo.includes('var(--logo-disc)'), 'LOGO 顏色應隨主題適配');
   assert.ok(logo.includes('M67 102 L83 98 L74 123 Z'), '應保留垂出下巴外的大暴牙（收進圓盤內）');
   const favicon = read('public/favicon.svg');
-  assert.ok(favicon.includes('M67 102 L83 98 L74 123 Z'), 'favicon 應同步新 LOGO');
+  assert.ok(favicon.includes('M64 30 L94 47 L64 64 L34 47 Z'), 'favicon 應為遊戲室骰子標誌');
 });

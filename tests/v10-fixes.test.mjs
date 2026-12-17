@@ -15,14 +15,14 @@ const ROLE_IDS = [
   'cupid', 'jailer', 'ghost',
 ];
 
-test('V10-1 LOGO 殘月收進圓盤、clipPath 裁切，favicon 同步', () => {
+test('V10-1 狼人殺 LOGO 殘月收進圓盤、clipPath 裁切；favicon 為遊戲室標誌', () => {
   const logo = read('src/components/Logo.tsx');
   assert.ok(logo.includes('clipPath'), 'LOGO 應以圓盤裁切，邊緣無凸出');
   assert.ok(logo.includes('cx="64" cy="14" r="9"'), 'V13.1 殘月在頭頂、圓盤裁切內');
   assert.ok(!logo.includes('cx="83" cy="23"'), '舊殘月位置應移除');
   const favicon = read('public/favicon.svg');
   assert.ok(favicon.includes('clip-path'), 'favicon 應同步裁切');
-  assert.ok(favicon.includes('cx="64" cy="14"'), 'favicon 殘月應同步');
+  assert.ok(favicon.includes('M64 30 L94 47 L64 64 L34 47 Z'), 'favicon 應為遊戲室骰子標誌');
 });
 
 test('V10-2 21 個角色立繪齊全，幾何實色、無舊線條符號', () => {
