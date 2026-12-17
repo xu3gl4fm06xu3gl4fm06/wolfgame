@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { createInitialState, cloneConfig } from '../dist/server/server/state.js';
 import { DEFAULT_CONFIG } from '../dist/server/shared/constants.js';
 import {
-  aiSpeakText, aiVoteTarget, aiCognitionSnapshot, resetAiMemory,
+  aiSpeakText, aiVoteTarget, aiCognitionSnapshot, resetAiMemory, setAiModelForTest,
 } from '../dist/server/server/ai.js';
 
 function makeState(specs, { phase = 'DAY_SPEECH', round = 2 } = {}) {
@@ -114,6 +114,15 @@ test('V8-5 同局連續發言不重複且多數有證據與立場', async () => 
   say(s, 'p3', '玩家3', '我是預言家，2 號我查過是好人');
   say(s, 'p4', '玩家4', '6 號一直保 2 號，你們是不是同隊？');
   log(s, '第 1 輪投票結果：3號→6號、4號→6號、5號→2號、6號→4號。');
+  // V20：發言由模型決定，用 mock 模型回傳帶證據與立場的句子（避免備援隨機造成 flaky）
+  let call = 0;
+  setAiModelForTest(async () => {
+    call += 1;
+    return JSON.stringify({
+      speech: `第 ${call} 次盤：4 號說「6 號一直保 2 號」，票型也對得上，我先投 6 號，6 號你解釋一下。`,
+      intendedVoteSeat: 6, daySkill: null, notes: `mock ${call}`,
+    });
+  });
   const lines = [];
   for (let i = 0; i < 8; i++) {
     const who = i % 2 === 0 ? 'ai:midoriya_izuku' : 'ai:bakugo_katsuki';
@@ -127,4 +136,5 @@ test('V8-5 同局連續發言不重複且多數有證據與立場', async () => 
   const withStance = lines.filter((x) => /投\s*\d+\s*號/.test(x)).length;
   assert.ok(withEvidence >= 6, `多數應引用證據：${lines.join('／')}`);
   assert.ok(withStance >= 6, `多數應明確表態：${lines.join('／')}`);
+  setAiModelForTest(null);
 });

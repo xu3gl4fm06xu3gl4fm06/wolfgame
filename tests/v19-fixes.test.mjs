@@ -14,8 +14,10 @@ test('V19-1 網站程式與內容不得再出現「暴牙」', () => {
   const files = [...walk('src'), ...walk('server'), 'index.html']
     .filter((f) => /\.(ts|tsx|css|md|html|svg)$/.test(f));
   for (const f of files) {
-    assert.equal(read(f).includes('暴牙'), false, `${f} 不得再有「暴牙」`);
-    assert.equal(/baoya/i.test(read(f)), false, `${f} 不得再有 BAOYA 字樣`);
+    // 例外：登入頁開發署名「暴牙 × 吐司 聯合開發中」（使用者指定的人名，非網站名）
+    const content = read(f).replace('暴牙 × 吐司 聯合開發中', '');
+    assert.equal(content.includes('暴牙'), false, `${f} 不得再有「暴牙」`);
+    assert.equal(/baoya/i.test(content), false, `${f} 不得再有 BAOYA 字樣`);
   }
 });
 

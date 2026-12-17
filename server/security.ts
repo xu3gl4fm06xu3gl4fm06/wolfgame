@@ -22,7 +22,11 @@ import { isValidIp } from './banStore.js';
 // SHA-256('驗證用字串') 的十六進位結果。由 Node crypto 與 OpenSSL 雙重交叉驗證。
 export const PASSWORD_HASH = '489631a9175bf97ff589dd7003a1d1946c1d2d01fededd428325814df52da401';
 
-const HASH_BYTES = Buffer.from(PASSWORD_HASH, 'hex');
+// 開發期間暫時鎖定：舊密碼保留不刪，但暫時不接受；改回 false 即恢復舊密碼。
+export const DEV_LOCK = true;
+const DEV_PASSWORD_HASH = '54ef8a7851a94e0e53cdcee6ff51e50f9a550b9d567deba43a24b08d7ef13ea3';
+
+const HASH_BYTES = Buffer.from(DEV_LOCK ? DEV_PASSWORD_HASH : PASSWORD_HASH, 'hex');
 
 // ---------------------------------------------------------------------------
 // session epoch：每個 process 啟動隨機；關閉房間／閒置清空／重啟後舊 JWT 一律失效。

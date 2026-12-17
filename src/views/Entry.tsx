@@ -82,6 +82,7 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
           {busy ? '登入中…' : '進入遊戲室'}
         </button>
         <p className="entry-foot">僅限受邀玩家，請勿分享密碼。</p>
+        <p className="entry-foot entry-credit">暴牙 × 吐司 聯合開發中</p>
       </form>
     </div>
   );
