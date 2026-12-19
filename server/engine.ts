@@ -29,7 +29,7 @@ function secondsFor(state: RoomState, phase: Phase): number {
       return cfg?.nightSeconds ?? 30;
     case 'DAY_SPEECH': return cfg?.speechSeconds ?? 60;
     case 'DAY_VOTE':
-    case 'EXILE_PK': return cfg?.voteSeconds ?? 45;
+    case 'EXILE_PK': return 0; // 投票不限時，讓真人有時間整理想法
     case 'LAST_WORDS': return cfg?.lastWordsSeconds ?? 60;
     case 'HUNTER_SHOOT': return cfg?.nightSeconds ?? 30;
     case 'DAWN':

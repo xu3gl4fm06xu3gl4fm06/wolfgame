@@ -370,7 +370,7 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
   }
 
   if (small) {
-    const notReadySmall = players.filter((p) => !p.ready);
+    const notReadySmall = players.filter((p) => !p.ready && p.isAi !== true);
     if (notReadySmall.length > 0) {
       return { ok: false, reason: `尚有 ${notReadySmall.length} 位玩家未準備` };
     }
@@ -416,7 +416,7 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
     return { ok: false, reason: '不可全部都是狼人，至少需要 1 名非狼角色' };
   }
 
-  const notReady = players.filter((p) => !p.ready);
+  const notReady = players.filter((p) => !p.ready && p.isAi !== true);
   if (notReady.length > 0) {
     return { ok: false, reason: `尚有 ${notReady.length} 位玩家未準備` };
   }
@@ -683,7 +683,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     // 自己、還在主頁選遊戲的人、離線者都不算；對局中恆 0（卡片顯示對局進行中）。
     wolfLobbyWaitingCount: s.phase === 'WAITING'
       ? s.seats.filter((st) => st.playerId !== null && st.playerId !== playerId
-          && st.online && st.presence === 'wolf').length
+          && st.online && st.presence === 'wolf' && st.isAi !== true).length
       : 0,
   };
 }

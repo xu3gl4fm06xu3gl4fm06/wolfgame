@@ -463,7 +463,13 @@ function driveAi(phase: Phase): void {
         }
         const text = decision.speech?.trim() ? decision.speech : '我先聽大家怎麼說。';
         pushAiSpeech(now, who, text);
-        engine.apply({ type: now.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
+        // 閱讀節奏：依字數停留，讓真人看完、整理想法再換下一位。
+        const readMs = Math.min(14000, Math.max(5000, text.length * 220));
+        later(() => {
+          const cur2 = getState();
+          if (cur2.phaseToken !== token || cur2.currentSpeakerId !== who) return;
+          engine.apply({ type: cur2.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
+        }, readMs);
       })();
     }, 900 + Math.floor(Math.random() * 900));
     return;
@@ -544,7 +550,7 @@ function driveAi(phase: Phase): void {
     smallDiscussLastLineAt = 0;
     const ais = livingPlayers(state).map((s) => s.playerId!).filter((pid) => isAiDriven(state, pid));
     ais.forEach((pid, i) => {
-      maybeAiDiscussSpeak(pid, 1500 + i * 2600 + Math.floor(Math.random() * 800));
+      maybeAiDiscussSpeak(pid, 2000 + i * 6000 + Math.floor(Math.random() * 1000));
     });
     return;
   }

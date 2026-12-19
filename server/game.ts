@@ -1194,7 +1194,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       for (const s of state.seats) {
         s.role = null;
         s.alive = null;
-        s.ready = false;
+        s.ready = s.isAi === true; // AI 回大廳自動準備，不需真人踢掉重加
       }
       state.phase = 'WAITING';
       state.phaseToken += 1;
