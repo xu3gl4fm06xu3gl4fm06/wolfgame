@@ -2056,7 +2056,7 @@ function recordFallback(type: AiDecisionType, reason: string): void {
 * V20 統一 AI 決策：永遠回傳可用決策。
 * 模型成功且回傳合法 → source:'model'；失敗／不合法 → 舊 fallback，
 * source:'fallback' 並計入 getAiUsageStats()。解析失敗或不合法不重呼叫模型。
-* 輸出上限：發言類 maxOutputTokens 512（thinking 256）、決策類 320（thinking 128）；
+* 輸出上限：發言類 maxOutputTokens 1024、決策類 640（thinking 計入上限，Gemini 3.x 用 thinkingLevel）；
 * Gemini 2.5 的 maxOutputTokens 含 thinking tokens，故可見輸出約 220／140 tokens。
 */
 export async function aiDecide(
@@ -2068,8 +2068,8 @@ export async function aiDecide(
   aiUsage.byType[type] = (aiUsage.byType[type] ?? 0) + 1;
   const speechLike = type === 'speech' || type === 'last_words' || type === 'small_discuss';
   const opts = speechLike
-    ? { maxOutputTokens: 512, thinkingBudget: 256 }
-    : { maxOutputTokens: 320, thinkingBudget: 128 };
+    ? { maxOutputTokens: 1024, thinkingBudget: 256 }
+    : { maxOutputTokens: 640, thinkingBudget: 128 };
 
   let rawText: string | null = null;
   let modelError = false;

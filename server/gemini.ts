@@ -1,6 +1,7 @@
 // V20：伺服端 Gemini 呼叫（AI 大腦重做）。
 //
-// - 模型：gemini-2.5-flash-lite（便宜、快；判斷品質靠完整上下文與 notes 記憶補）。
+// - 模型：gemini-3.1-flash-lite（新金鑰可呼叫的最便宜 Flash-Lite；
+//   gemini-2.5-flash-lite 已不開放新使用者，呼叫回 404，V20 上線後 AI 因此全走備援）。
 // - 走 REST + `x-goog-api-key` header，不引入 SDK 依賴。
 // - 兩把 key 只從伺服端環境變數讀，不進前端、不入檔案、不 log 值。
 // - 輪替語義為「故障備援」：平常只用第一把；只在 401/403（key 失效／外洩／
@@ -9,7 +10,7 @@
 //   且 Google APIs Terms 4(d) 禁止用多 key 規避配額；輪替只是故障備援）。
 // - 逾時 12 秒；任何失敗回 null，呼叫端走 fallback，遊戲不卡住。
 
-const MODEL = 'gemini-2.5-flash-lite';
+const MODEL = 'gemini-3.1-flash-lite';
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
 export interface GenerateAiTextOptions {
@@ -60,10 +61,12 @@ export async function generateAiText(
   const ks = keys();
   if (ks.length === 0) { console.warn('[ai] gemini fail reason=no_key'); return null; }
   const json = opts.json === true;
+  // Gemini 3.x 用 thinkingLevel（LOW/MEDIUM），不用 2.5 的 thinkingBudget。
+  const budget = opts.thinkingBudget ?? 0;
   const generationConfig: Record<string, unknown> = {
     maxOutputTokens: opts.maxOutputTokens ?? 256,
     temperature: 0.85,
-    thinkingConfig: { thinkingBudget: opts.thinkingBudget ?? 0 },
+    thinkingConfig: { thinkingLevel: budget > 128 ? 'MEDIUM' : 'LOW' },
   };
   if (json) generationConfig.responseMimeType = 'application/json';
   const payload = {

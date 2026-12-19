@@ -64,7 +64,7 @@ test('V3-3 Gemini 金鑰只從環境變數讀取，程式碼中不得出現任�
 
 test('V3-4 使用官方指定的最便宜最快模型，且 429 走 backoff、只有 401/403 才換 key', () => {
   const src = read('server/gemini.ts');
-  assert.ok(src.includes('gemini-2.5-flash-lite'), 'V20 應使用便宜的 gemini-2.5-flash-lite');
+  assert.ok(src.includes('gemini-3.1-flash-lite'), '應使用新金鑰可呼叫的便宜 gemini-3.1-flash-lite（2.5 已對新使用者回 404）');
   assert.ok(src.includes('x-goog-api-key'), '應使用官方建議的 x-goog-api-key 標頭');
   assert.ok(/401/.test(src) && /403/.test(src), '401/403 才切換備援金鑰');
   assert.ok(/429/.test(src), '429 應以 backoff 重試同一把金鑰');
