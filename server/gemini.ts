@@ -58,7 +58,7 @@ export async function generateAiText(
   opts: GenerateAiTextOptions = {},
 ): Promise<string | null> {
   const ks = keys();
-  if (ks.length === 0) return null;
+  if (ks.length === 0) { console.warn('[ai] gemini fail reason=no_key'); return null; }
   const json = opts.json === true;
   const generationConfig: Record<string, unknown> = {
     maxOutputTokens: opts.maxOutputTokens ?? 256,
@@ -87,6 +87,7 @@ export async function generateAiText(
       } catch {
         // 網路錯誤／逾時：同 key 重試一次，再失敗就放棄（不換 key 燒額度）。
         if (attempt === 0) { await sleep(jitter(400)); continue; }
+        console.warn('[ai] gemini fail reason=network_or_timeout');
         return null;
       }
 
@@ -94,13 +95,17 @@ export async function generateAiText(
         try {
           const data = (await res.json()) as GeminiResponse;
           const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-          return clean(text, json);
+          const cleaned = clean(text, json);
+          if (!cleaned) console.warn('[ai] gemini fail reason=empty_response');
+          return cleaned;
         } catch {
+          console.warn('[ai] gemini fail reason=bad_response_json');
           return null;
         }
       }
 
       const status = res.status;
+      console.warn(`[ai] gemini fail reason=http_${status}`);
       // key 失效／外洩／專案受限 → 換下一把（故障備援，不是增加額度）。
       if (status === 401 || status === 403) break;
       // 短期限流／伺服器錯誤 → 同一把重試一次，再失敗就放棄。
