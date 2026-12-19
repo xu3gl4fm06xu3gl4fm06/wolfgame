@@ -793,7 +793,7 @@ function detachPlayer(playerId: string): void {
  * 不再允許「用暱稱直接搶走別人的線上座位」。
  */
 function attachSeat(playerId: string, nickname: string, socketId: string): AttachResult {
-  const state = getState();
+  let state = getState();
 
   // 1. 既有 session resume
   const seat = findSeatByPlayerId(state, playerId);
@@ -843,6 +843,13 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
   }
 
   // 3. 全新玩家
+  // GAME_OVER 且無真人在線（主持已離線）：自動回大廳清空，否則新玩家永遠進不來。
+  if (state.phase === 'GAME_OVER' && !anySeatedOnline()) {
+    engine.stop();
+    resetAiMemory();
+    resetState();
+    state = getState();
+  }
   if (state.phase !== 'WAITING') {
     return { ok: false, code: 'GAME_IN_PROGRESS', message: '遊戲進行中，無法加入新玩家' };
   }
