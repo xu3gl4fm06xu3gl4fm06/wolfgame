@@ -14,7 +14,7 @@ import {
   MAX_SMALL_TOPIC, SMALL_MAX_PLAYERS, clampSmallDiscussSeconds,
 } from '../shared/constants.js';
 import {
-  verifyPassword, isOldPasswordDuringDevLock, getClientIpFromRequest, getClientIpFromRaw,
+  verifyPassword, getClientIpFromRequest, getClientIpFromRaw,
   getClientIpFromSocket, signSession, verifySession, parseCookie,
   createConnLimiter, validateLoginBody,
   bumpSessionEpoch, isSessionRevoked, revokeSession, clearRevokedSessions,
@@ -171,11 +171,6 @@ app.post('/api/login', (req, res) => {
     return;
   }
   if (!verifyPassword(body.value!.password)) {
-    if (isOldPasswordDuringDevLock(body.value!.password)) {
-      // 開發維護中：舊密碼不算錯誤、不記失敗次數、不觸發 IP ban。
-      res.status(403).json({ code: 'DEV_MAINTENANCE', message: '開發維護中，暫時不開放' });
-      return;
-    }
     // 密碼相關資訊絕不進 log 或回應；錯誤記數，超過門檻即靜默封鎖。
     if (noteFailedLogin(ip)) {
       dropBannedSockets(ip);
@@ -933,10 +928,6 @@ io.on('connection', (socket) => {
         return;
       }
       if (!verifyPassword(payload.password)) {
-        if (isOldPasswordDuringDevLock(payload.password)) {
-          reject('BAD_PASSWORD', '開發維護中，暫時不開放');
-          return;
-        }
         // 密碼相關資訊絕不進 log 或回應；與 /api/login 共用同一組記數。
         if (noteFailedLogin(limIp)) {
           dropBannedSockets(limIp);

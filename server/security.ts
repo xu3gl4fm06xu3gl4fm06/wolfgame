@@ -22,11 +22,8 @@ import { isValidIp } from './banStore.js';
 // SHA-256('驗證用字串') 的十六進位結果。由 Node crypto 與 OpenSSL 雙重交叉驗證。
 export const PASSWORD_HASH = '489631a9175bf97ff589dd7003a1d1946c1d2d01fededd428325814df52da401';
 
-// 開發期間暫時鎖定：舊密碼保留不刪，但暫時不接受；改回 false 即恢復舊密碼。
-export const DEV_LOCK = false;
-const DEV_PASSWORD_HASH = '54ef8a7851a94e0e53cdcee6ff51e50f9a550b9d567deba43a24b08d7ef13ea3';
 
-const HASH_BYTES = Buffer.from(DEV_LOCK ? DEV_PASSWORD_HASH : PASSWORD_HASH, 'hex');
+const HASH_BYTES = Buffer.from(PASSWORD_HASH, 'hex');
 
 // ---------------------------------------------------------------------------
 // session epoch：每個 process 啟動隨機；關閉房間／閒置清空／重啟後舊 JWT 一律失效。
@@ -60,13 +57,6 @@ export function verifyPassword(input: string): boolean {
   return crypto.timingSafeEqual(candidate, HASH_BYTES);
 }
 
-/** 開發鎖定期間輸入舊密碼：回 true 讓呼叫端顯示「開發維護中」且不記登入失敗（不觸發 IP ban）。 */
-export function isOldPasswordDuringDevLock(input: string): boolean {
-  if (!DEV_LOCK || typeof input !== 'string') return false;
-  const candidate = crypto.createHash('sha256').update(input, 'utf8').digest();
-  const oldBytes = Buffer.from(PASSWORD_HASH, 'hex');
-  return candidate.length === oldBytes.length && crypto.timingSafeEqual(candidate, oldBytes);
-}
 
 // ---------- 14.2 登入失敗永久封鎖（IP ban） ----------
 // 同一 IP 密碼錯誤「超過」MAX_ATTEMPTS（第 6 次）即永久列入黑名單。
