@@ -67,7 +67,7 @@ test('AD-1 speech 決策解析、intendedVoteSeat/daySkill 附帶、notes 保存
   assert.equal(d.intendedVoteSeat, 2);
   assert.equal(d.daySkill, null);
   assert.ok(d.notes.includes('懷疑 2 號'));
-  assert.deepEqual(seenOpts, { maxOutputTokens: 1024, thinkingBudget: 256 });
+  assert.deepEqual(seenOpts, { maxOutputTokens: 1536, thinkingBudget: 256 });
 
   const ctx = buildAiContext(s, ME, 'vote');
   assert.ok(ctx.user.includes('懷疑 2 號：說法矛盾'), '下次上下文應含自己先前的 notes');
@@ -117,7 +117,7 @@ test('AD-4 night 狼決策：上下文含狼隊友與隊友已選刀人目標，
   let seenUser = '';
   setAiModelForTest(async (system, user, opts) => {
     seenUser = user;
-    assert.deepEqual(opts, { maxOutputTokens: 640, thinkingBudget: 128 });
+    assert.deepEqual(opts, { maxOutputTokens: 1024, thinkingBudget: 128 });
     return JSON.stringify({ action: 'kill', targetSeat: 3, notes: '跟隊友刀 3 號，他像神職' });
   });
   const d = await aiDecide(s, ME, 'night');

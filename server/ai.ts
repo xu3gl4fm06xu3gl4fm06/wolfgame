@@ -2074,8 +2074,8 @@ export async function aiDecide(
   aiUsage.byType[type] = (aiUsage.byType[type] ?? 0) + 1;
   const speechLike = type === 'speech' || type === 'last_words' || type === 'small_discuss';
   const opts = speechLike
-    ? { maxOutputTokens: 1024, thinkingBudget: 256 }
-    : { maxOutputTokens: 640, thinkingBudget: 128 };
+    ? { maxOutputTokens: 1536, thinkingBudget: 256 }
+    : { maxOutputTokens: 1024, thinkingBudget: 128 };
 
   let rawText: string | null = null;
   let modelError = false;
@@ -2100,7 +2100,18 @@ export async function aiDecide(
 
   if (modelError) return doFallback('model_error');
   if (!rawText) return doFallback('no_model');
-  const raw = parseDecisionJson(rawText);
+  let raw = parseDecisionJson(rawText);
+  if (!raw) {
+    // 模型偶爾輸出非 JSON 或被截斷：重呼叫一次，明確要求短 JSON。
+    try {
+      const retryText = await withAiSemaphore(async () => {
+        const { system, user } = buildAiContext(state, playerId, type);
+        if (aiModelForTest) return aiModelForTest(system, user, opts);
+        return generateAiText(system, `${user}\n\n注意：上次輸出不是合法 JSON。這次只輸出一個 JSON 物件，notes 限 50 字內，不要任何其他文字。`, { ...opts, json: true });
+      });
+      if (retryText) raw = parseDecisionJson(retryText);
+    } catch { /* 走備援 */ }
+  }
   if (!raw) return doFallback('parse_error');
   let decision: AiDecision | null = null;
   try {

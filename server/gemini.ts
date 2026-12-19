@@ -22,7 +22,7 @@ export interface GenerateAiTextOptions {
   json?: boolean;
 }
 
-interface GeminiPart { text?: string }
+interface GeminiPart { text?: string; thought?: boolean }
 interface GeminiCandidate { content?: { parts?: GeminiPart[] }; finishReason?: string }
 interface GeminiResponse { candidates?: GeminiCandidate[]; error?: { code?: number; status?: string; message?: string } }
 
@@ -36,6 +36,12 @@ function jitter(ms: number): number {
   return Math.round(ms * (0.7 + Math.random() * 0.6));
 }
 
+let lastCallAt = 0;
+async function pace(): Promise<void> {
+  const wait = lastCallAt + 3500 - Date.now();
+  if (wait > 0) await sleep(wait);
+  lastCallAt = Date.now();
+}
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -80,6 +86,7 @@ export async function generateAiText(
     // 每把 key 最多打 2 次：第一次 + 對網路錯誤/408/429/5xx 的一次重試。
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let res: Response;
+      await pace();
       try {
         res = await fetch(ENDPOINT, {
           method: 'POST',
@@ -97,7 +104,9 @@ export async function generateAiText(
       if (res.ok) {
         try {
           const data = (await res.json()) as GeminiResponse;
-          const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+          const text = data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? '').join('') ?? '';
+          const finish = data.candidates?.[0]?.finishReason;
+          if (finish && finish !== 'STOP') console.warn(`[ai] gemini finish=${finish} len=${text.length}`);
           const cleaned = clean(text, json);
           if (!cleaned) console.warn(`[ai] gemini fail reason=empty_response finish=${data.candidates?.[0]?.finishReason ?? 'none'}`);
           return cleaned;
@@ -113,7 +122,7 @@ export async function generateAiText(
       if (status === 401 || status === 403) break;
       // 短期限流／伺服器錯誤 → 同一把重試一次，再失敗就放棄。
       if (status === 408 || status === 429 || status >= 500) {
-        if (attempt === 0) { await sleep(jitter(400)); continue; }
+        if (attempt === 0) { await sleep(status === 429 ? 6000 : jitter(400)); continue; }
         return null;
       }
       // 400 等用戶端錯誤不重試，也不換 key。
