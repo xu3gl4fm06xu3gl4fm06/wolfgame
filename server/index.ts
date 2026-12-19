@@ -1635,7 +1635,7 @@ httpServer.listen(PORT, '0.0.0.0', () => {
   // 啟動自我檢測：打一次最小 Gemini 請求，只 log 成功/失敗原因（不 log 金鑰），
   // 避免 AI 全部走備援卻沒人發現。失敗原因由 gemini.ts 的 [ai] gemini fail 行顯示。
   if (geminiKeyCount() > 0) {
-    void generateAiText('Reply with OK only.', 'ping', { maxOutputTokens: 8, thinkingBudget: 0 })
+    void generateAiText('Reply with OK only.', 'ping', { maxOutputTokens: 256, thinkingBudget: 0 })
       .then((r) => console.log(`[ai] gemini ping ${r ? 'ok' : 'fail'}`))
       .catch(() => console.log('[ai] gemini ping fail'));
   }

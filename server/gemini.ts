@@ -23,7 +23,7 @@ export interface GenerateAiTextOptions {
 }
 
 interface GeminiPart { text?: string }
-interface GeminiCandidate { content?: { parts?: GeminiPart[] } }
+interface GeminiCandidate { content?: { parts?: GeminiPart[] }; finishReason?: string }
 interface GeminiResponse { candidates?: GeminiCandidate[]; error?: { code?: number; status?: string; message?: string } }
 
 function keys(): string[] {
@@ -99,7 +99,7 @@ export async function generateAiText(
           const data = (await res.json()) as GeminiResponse;
           const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
           const cleaned = clean(text, json);
-          if (!cleaned) console.warn('[ai] gemini fail reason=empty_response');
+          if (!cleaned) console.warn(`[ai] gemini fail reason=empty_response finish=${data.candidates?.[0]?.finishReason ?? 'none'}`);
           return cleaned;
         } catch {
           console.warn('[ai] gemini fail reason=bad_response_json');
