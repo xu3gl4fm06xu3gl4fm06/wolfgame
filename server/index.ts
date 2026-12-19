@@ -49,7 +49,7 @@ interface SocketData {
   lastChatAt?: number;
 }
 
-interface AttachResult { ok: boolean; code?: string; message?: string }
+interface AttachResult { ok: boolean; code?: string; message?: string; hubOnly?: boolean }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIR = path.resolve(__dirname, '../../client'); // dist/server/server → dist/client
@@ -851,7 +851,9 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     state = getState();
   }
   if (state.phase !== 'WAITING') {
-    return { ok: false, code: 'GAME_IN_PROGRESS', message: '遊戲進行中，無法加入新玩家' };
+    // 層級修正：登入是遊戲室層，對局進行中也先進遊戲選擇頁，不入座；
+    // 按狼人殺卡時（enter_wolf）才回「遊戲進行中」。
+    return { ok: true, hubOnly: true };
   }
   const free = state.seats.find((s) => s.playerId === null);
   if (!free) {
@@ -957,6 +959,28 @@ io.on('connection', (socket) => {
 
   on('request_state', () => {
     if (socket.data.playerId) emitStateTo(socket.id, socket.data.playerId);
+  });
+
+  // 遊戲室層→狼人殺層：按狼人殺卡才入座；對局進行中在此擋下。
+  on('enter_wolf', (...args: any[]) => {
+    const { ack } = splitArgs(args);
+    const pid = socket.data.playerId;
+    const nick = socket.data.nickname;
+    if (!pid || !nick) { replyAck(ack, { ok: false, error: { code: 'NO_SESSION', message: '尚未登入' } }); return; }
+    const state = getState();
+    if (findSeatByPlayerId(state, pid)) { replyAck(ack, { ok: true }); emitStateTo(socket.id, pid); return; }
+    if (state.phase !== 'WAITING' && !(state.phase === 'GAME_OVER' && !anySeatedOnline())) {
+      replyAck(ack, { ok: false, error: { code: 'GAME_IN_PROGRESS', message: '遊戲進行中' } });
+      return;
+    }
+    const result = attachSeat(pid, nick, socket.id);
+    if (!result.ok || result.hubOnly) {
+      replyAck(ack, { ok: false, error: { code: result.code ?? 'GAME_IN_PROGRESS', message: result.message ?? '遊戲進行中' } });
+      return;
+    }
+    replyAck(ack, { ok: true });
+    emitStateTo(socket.id, pid);
+    broadcaster.broadcast();
   });
 
   // ---- 新增：關閉房間（主持人）----

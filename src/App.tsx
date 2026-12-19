@@ -239,8 +239,14 @@ export default function App() {
       setState(p);
       setErrorMsg(null); // Bug 17：清掉舊錯誤橫幅
       if (joinedRef.current || p.phase !== 'WAITING') {
-        if (p.phase !== 'WAITING') { enteredWolfRef.current = true; setEnteredWolf(true); }
-        setView(p.phase !== 'WAITING' ? 'game' : enteredWolfRef.current ? 'lobby' : 'hub');
+        const seated = p.seats.some((s) => s.playerId === p.self.playerId);
+        if (!seated) {
+          // 遊戲室層：未入座（對局進行中登入）停在選遊戲頁，不被拉進對局。
+          enteredWolfRef.current = false; setEnteredWolf(false); setView('hub');
+        } else {
+          if (p.phase !== 'WAITING') { enteredWolfRef.current = true; setEnteredWolf(true); }
+          setView(p.phase !== 'WAITING' ? 'game' : enteredWolfRef.current ? 'lobby' : 'hub');
+        }
         setAuth('idle'); // 進房後結束登入／加入中的忙碌
       }
     };
@@ -430,7 +436,16 @@ export default function App() {
         {view === 'hub' ? (
           <GameHub
             state={state}
-            onEnterWolf={() => { enteredWolfRef.current = true; setEnteredWolf(true); setView(state.phase === 'WAITING' ? 'lobby' : 'game'); }}
+            onEnterWolf={() => {
+              typedSocket.emit('enter_wolf', (ack) => {
+                if (ack?.ok) {
+                  enteredWolfRef.current = true; setEnteredWolf(true);
+                  setView(stateRef.current?.phase === 'WAITING' ? 'lobby' : 'game');
+                } else {
+                  showToast({ channel: 'system_log', senderId: null, nickname: '狼人殺', text: ack?.error?.message ?? '遊戲進行中', ts: Date.now() });
+                }
+              });
+            }}
             onLeaveRoom={handleLeaveRoom}
             onShowCopyright={() => setShowCopyright(true)}
             muteButton={hubControls}

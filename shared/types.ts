@@ -518,6 +518,8 @@ export interface ClientToServerEvents {
   join: (p: JoinPayload, ack?: (r: { ok: boolean; error?: ErrorPayload }) => void) => void;
   /** V20：回報目前所在畫面（主頁 'hub'／狼人殺大廳或對局 'wolf'），供主頁卡片人數計算。 */
   set_presence: (p: { location: 'hub' | 'wolf' }) => void;
+  /** 遊戲室層→狼人殺層：按狼人殺卡時才入座；對局進行中回 GAME_IN_PROGRESS。 */
+  enter_wolf: (ack?: (r: { ok: boolean; error?: ErrorPayload }) => void) => void;
   sit: (p: SitPayload) => void;
   stand: () => void;
   ready: (p: ReadyPayload) => void;
