@@ -69,7 +69,6 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyrig
 
   const pokeComing = (id: string) => {
     setShaking(id);
-    setNotice('即將推出，先玩狼人殺吧');
     window.setTimeout(() => setShaking((cur) => (cur === id ? null : cur)), 450);
   };
 
@@ -118,7 +117,6 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyrig
             </span>
           </button>
         ))}
-        <p className="hub-foot">更多遊戲製作中，先把狼人殺玩爆。</p>
         {onShowCopyright && (
           <button type="button" className="copyright-link hub-copyright" onClick={onShowCopyright}>版權聲明</button>
         )}

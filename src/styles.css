@@ -2686,3 +2686,25 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
 .feed-nick { letter-spacing: .01em; }
 .player-strip { padding-block: 8px; }
 .chatroom-head { gap: 10px; }
+
+/* V34 打磨：手機公告不孤字、設定全螢幕、幽靈/角色面板可收 */
+@media (max-width: 560px) {
+  .feed-system {
+    max-width: 96%; border-radius: 16px; padding: 6px 12px;
+    font-size: .84rem; text-wrap: balance; row-gap: 0;
+  }
+}
+.settings-overlay {
+  position: fixed; inset: 0; z-index: 90; border-radius: 0;
+  padding: calc(14px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+}
+.settings-close { position: sticky; top: 0; z-index: 2; align-self: stretch; min-height: 50px; }
+.role-overlay {
+  position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom));
+  z-index: 90; box-shadow: none; flex-wrap: wrap;
+}
+.role-close { margin-left: auto; }
+.ghost-toggle { align-self: flex-start; }
+.ghost-feed { max-height: 90px; }
+.action-dock .night-panel { max-height: 40dvh; }

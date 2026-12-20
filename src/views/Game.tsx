@@ -44,6 +44,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   const [ghostPick, setGhostPick] = useState('');
   const [ghostText, setGhostText] = useState('');
   const [ghostError, setGhostError] = useState<string | null>(null);
+  const [ghostOpen, setGhostOpen] = useState(true);
   const [showRole, setShowRole] = useState(false);
   // 換 phaseToken 時清空輸入與各種「已送出」鎖（發言可多則，故不在此鎖發言）。
   useEffect(() => {
@@ -336,7 +337,8 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
       {/* 底部浮動操作區：當前行動＋輸入框在最底 */}
       <div className="action-dock">
         {showRole && (
-          <div className="dock-role">
+          <div className="dock-role role-overlay">
+            <button type="button" className="btn btn-small btn-ghost role-close" onClick={() => setShowRole(false)}>關閉</button>
             <RoleAvatar roleId={self.role} size={56} />
             <RoleCard role={self.role} compact />
             {state.mode === 'small' && !isGameOver && (
@@ -396,7 +398,10 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
 
         {(privateInfo.ghostAvailable || privateInfo.ghostChatForMe) && (
           <div className="dock-ghost">
-            {privateInfo.ghostChatForMe ? (
+            <button type="button" className="btn btn-small btn-ghost ghost-toggle" onClick={() => setGhostOpen((v) => !v)}>
+              幽靈私聊 {ghostOpen ? '收起 ▾' : '展開 ▸'}
+            </button>
+            {!ghostOpen ? null : privateInfo.ghostChatForMe ? (
               <>
                 <div className="ghost-feed">
                   {ghostMessages.length === 0

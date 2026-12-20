@@ -33,12 +33,10 @@ function wolfKill(state: RoomState, actorId: string, targetId: string | null): v
     const t = na.wolfVotes[w.playerId!];
     if (t) tally.set(t, (tally.get(t) ?? 0) + 1);
   }
-  let best: string | null = null;
-  let bestCount = 0;
-  for (const [t, n] of tally) {
-    if (n > bestCount) { best = t; bestCount = n; }
-  }
-  na.wolfTarget = best;
+  const max = Math.max(0, ...tally.values());
+  const tied = [...tally.entries()].filter(([, n]) => n === max).map(([t]) => t);
+  // 平票隨機選一個，後座位的狼選的目標也有同等機會。
+  na.wolfTarget = tied.length ? tied[Math.floor(Math.random() * tied.length)]! : null;
 }
 
 // ---------------------------------------------------------------------------

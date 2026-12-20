@@ -172,7 +172,8 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
       {/* 底部操作區：準備／設定／開局，輸入框在最底 */}
       <div className="action-dock">
         {showSettings && (
-          <div className="dock-sheet">
+          <div className="dock-sheet settings-overlay">
+            <button type="button" className="btn btn-primary settings-close" onClick={() => setShowSettings(false)}>完成，關閉設定</button>
             {iAmHost ? (
               <>
                 <ConfigPanel configDraft={state.configDraft} seatedCount={seated} frozen={frozen} onChange={changeConfig} />
