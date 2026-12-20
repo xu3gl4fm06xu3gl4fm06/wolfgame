@@ -39,7 +39,7 @@ test('V9-3 每種主題在 styles.css 都有 data-theme 色票區塊', () => {
   }
   // 深色主題面板是深色、淺色主題面板是淺色（抽查 panel token 明度方向）
   assert.ok(css.includes('--panel:#182f47'), '墨藍月夜面板應為深色');
-  assert.ok(css.includes('--panel:#eef4fa'), '冷月銀藍面板應為淺色');
+  assert.ok(/data-theme='silver-moon'[\s\S]*?--panel:#ffffff/.test(css), '冷月銀藍面板應為淺色');
 });
 
 test('V9-4 選擇面板分深色模式/淺色模式兩區塊，色票卡與選中標記', () => {
