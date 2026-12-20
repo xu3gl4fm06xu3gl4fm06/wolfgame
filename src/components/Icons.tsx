@@ -27,7 +27,7 @@ export function IconSpeaker({ size = 20, on = true, className }: IconProps & { o
           <path d="M37 13 L45 24 L37 35 L41 24 Z" fill="currentColor" opacity="0.65" />
         </>
       ) : (
-        <path d="M33 18 L42 27 L39 30 L30 21 Z M42 18 L33 27 L36 30 L45 21 Z" fill="currentColor" transform="translate(-3 -3)" />
+        <path d="M6 40 L40 6 L44 10 L10 44 Z" fill="currentColor" />
       )}
     </svg>
   );

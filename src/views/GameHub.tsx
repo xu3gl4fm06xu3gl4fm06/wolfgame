@@ -78,9 +78,7 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyrig
         <div className="hub-head-main">
           <RoomLogo size={56} className="hub-logo" />
           <div className="hub-head-text">
-            <p className="hub-kicker">GAME ROOM</p>
             <h1 className="hub-title">遊戲室</h1>
-            <p className="hub-sub">上下滑動，挑一款進去玩</p>
           </div>
         </div>
         <div className="view-head-actions">

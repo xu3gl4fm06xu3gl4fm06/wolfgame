@@ -130,7 +130,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   const backToLobby = () => typedSocket.emit('reset_game');
 
   const confirmClose = () => {
-    if (window.confirm('關閉後會刪除本局所有資料，所有人回到登入頁，確定？')) onCloseRoom();
+    if (window.confirm('關閉後會刪除本局所有資料，所有人回到遊戲選擇頁，確定？')) onCloseRoom();
   };
 
   // 第二階段主動技能：伺服端為唯一權威（privateInfo.canXxx 決定是否顯示）。

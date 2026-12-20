@@ -164,15 +164,29 @@ export default function App() {
     });
   }, []);
 
+  // 遊戲室層登出：唯一會回登入頁的離開。
   const handleLeaveRoom = useCallback(() => {
     typedSocket.emit('leave_room', (ack) => {
       if (ack?.ok) {
-        resetToEntry('你已離開房間，請重新登入');
+        resetToEntry('你已登出遊戲室');
       } else {
-        setErrorMsg(ack?.error?.message ?? '無法離開房間，請稍後再試');
+        setErrorMsg(ack?.error?.message ?? '無法登出，請稍後再試');
       }
     });
   }, [resetToEntry]);
+
+  // 狼人殺層離開：釋放座位、保留登入，回遊戲選擇頁。
+  const handleLeaveWolf = useCallback(() => {
+    typedSocket.emit('leave_wolf', (ack) => {
+      if (ack?.ok) {
+        enteredWolfRef.current = false; setEnteredWolf(false);
+        autoSeatedRef.current = false; autoReadyRef.current = false;
+        setView('hub');
+      } else {
+        setErrorMsg(ack?.error?.message ?? '無法離開狼人殺，請稍後再試');
+      }
+    });
+  }, []);
 
   const handleKickPlayer = useCallback((playerId: string) => {
     typedSocket.emit('kick_player', { playerId }, (ack) => {
@@ -252,11 +266,20 @@ export default function App() {
     };
 
     const onRoomClosed = (p: RoomClosedPayload) => {
-      resetToEntry(p.message || '房間已關閉，請重新登入');
+      if (p.reason === 'idle_reset') { resetToEntry(p.message || '房間閒置過久已自動清空，請重新登入'); return; }
+      // 關房只關狼人殺層：保留登入，所有人回遊戲選擇頁。
+      enteredWolfRef.current = false; setEnteredWolf(false);
+      autoSeatedRef.current = false; autoReadyRef.current = false;
+      setView('hub');
+      showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message || '狼人殺房間已關閉', ts: Date.now() });
     };
 
     const onKicked = (p: KickedPayload) => {
-      resetToEntry(p.message || '你已被主持人移出房間');
+      // 被踢出狼人殺大廳：保留登入，回遊戲選擇頁。
+      enteredWolfRef.current = false; setEnteredWolf(false);
+      autoSeatedRef.current = false; autoReadyRef.current = false;
+      setView('hub');
+      showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message || '你已被主持人移出狼人殺大廳', ts: Date.now() });
     };
 
     const onError = (p: ErrorPayload) => {
@@ -454,7 +477,7 @@ export default function App() {
           <Lobby
             state={state}
             onCloseRoom={handleCloseRoom}
-            onLeaveRoom={handleLeaveRoom}
+            onLeaveRoom={handleLeaveWolf}
             onBackToHub={() => { enteredWolfRef.current = false; setEnteredWolf(false); setView('hub'); }}
             onKickPlayer={handleKickPlayer}
             muteButton={wolfControls}

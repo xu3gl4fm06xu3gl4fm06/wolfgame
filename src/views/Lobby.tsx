@@ -88,11 +88,11 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   };
 
   const confirmClose = () => {
-    if (window.confirm('關閉後會刪除本局所有資料，所有人回到登入頁，確定？')) onCloseRoom();
+    if (window.confirm('關閉後會刪除本局所有資料，所有人回到遊戲選擇頁，確定？')) onCloseRoom();
   };
 
   const confirmLeave = () => {
-    if (window.confirm('離開後會釋放座位並回到登入頁，確定？')) onLeaveRoom();
+    if (window.confirm('離開後會釋放座位並回到遊戲選擇頁，確定？')) onLeaveRoom();
   };
 
   const blockText = frozen

@@ -642,7 +642,7 @@ function clearSeatTtl(playerId: string): void {
 
 /** WAITING／GAME_OVER 且該座位 offline 時排 TTL 釋放；遊戲進行中斷線保留座位供重連。 */
 function scheduleSeatTtl(playerId: string, phase: Phase): void {
-  clearSeatTtl(playerId);
+  clearSeatTtl(playerId as string);
   if (phase !== 'WAITING' && phase !== 'GAME_OVER') return;
   const seat = findSeatByPlayerId(getState(), playerId);
   if (!seat || seat.online) return;
@@ -654,7 +654,7 @@ function scheduleSeatTtl(playerId: string, phase: Phase): void {
     releaseSeat(target);
     ensureOnlineHost(s);
     socketIds.delete(playerId);
-    clearSeatTtl(playerId);
+    clearSeatTtl(playerId as string);
     broadcaster.broadcast();
     maybeScheduleIdle();
   }, WAITING_SEAT_TTL_MS);
@@ -731,7 +731,7 @@ function finishAttach(state: RoomState, playerId: string, socketId: string): voi
   cancelSpeakerGrace(playerId);
   ensureOnlineHost(state);
   addSocketId(playerId, socketId);
-  clearSeatTtl(playerId);
+  clearSeatTtl(playerId as string);
   cancelIdleTimer();
 }
 
@@ -779,7 +779,7 @@ function detachPlayer(playerId: string): void {
   }
   revokeSession(playerId);
   socketIds.delete(playerId);
-  clearSeatTtl(playerId);
+  clearSeatTtl(playerId as string);
   ensureOnlineHost(state, true); // 明確登出／離開：遊戲中也移交主持
   io.sockets.sockets.forEach((sock) => {
     if (sock.data.sessionId === playerId || sock.data.playerId === playerId) {
@@ -1000,7 +1000,33 @@ io.on('connection', (socket) => {
       return;
     }
     replyAck(ack, { ok: true });
-    hardResetRoom('host_closed');
+    // V35 層級：關房只關狼人殺層。保留所有人登入與連線，清掉本局資料，
+    // 廣播新狀態＋room_closed，前端回遊戲選擇頁，不回登入頁。
+    engine.stop();
+    clearAllTimers();
+    resetAiMemory();
+    resetState();
+    broadcaster.broadcast();
+    broadcaster.sendRoomClosed('host_closed', '主持人已關閉狼人殺房間');
+  });
+
+  // 狼人殺層離開：釋放座位、保留登入與連線，回遊戲選擇頁。
+  on('leave_wolf', (...args: any[]) => {
+    const { ack } = splitArgs(args);
+    const playerId = socket.data.playerId;
+    const state = getState();
+    const seat = playerId ? findSeatByPlayerId(state, playerId) : undefined;
+    if (seat && (state.phase === 'WAITING' || state.phase === 'GAME_OVER')) {
+      const { index, isHost } = seat;
+      releaseSeat(seat);
+      compactSeatsAfterExit(state, index, isHost);
+      clearSeatTtl(playerId as string);
+    } else if (seat) {
+      seat.presence = 'hub';
+    }
+    replyAck(ack, { ok: true });
+    if (playerId) emitStateTo(socket.id, playerId);
+    broadcaster.broadcast();
   });
 
   // ---- 個人離開／登出（任何階段）----
@@ -1045,20 +1071,13 @@ io.on('connection', (socket) => {
     releaseSeat(target);
     if (state.phase === 'WAITING' || state.phase === 'GAME_OVER') compactSeatsAfterExit(state, kickIndex, kickWasHost);
     else ensureOnlineHost(state);
-    revokeSession(targetSessionId);
-    socketIds.delete(targetId);
     clearSeatTtl(targetId);
 
-    // 同一 session 可能開多個分頁，逐一通知後斷線。
-    const kickedMsg = '你已被主持人移出房間';
-    const kickedSocketIds: string[] = [];
+    // V35 層級：被踢出狼人殺大廳，保留登入與連線，回遊戲選擇頁。
+    const kickedMsg = '你已被主持人移出狼人殺大廳';
     io.sockets.sockets.forEach((s, id) => {
-      if (s.data.sessionId === targetSessionId) kickedSocketIds.push(id);
+      if (s.data.sessionId === targetSessionId) broadcaster.sendKicked(id, kickedMsg);
     });
-    for (const id of kickedSocketIds) {
-      broadcaster.sendKicked(id, kickedMsg);
-      io.sockets.sockets.get(id)?.disconnect(true);
-    }
     broadcaster.broadcast();
     maybeScheduleIdle();
     replyAck(ack, { ok: true });
@@ -1081,7 +1100,7 @@ io.on('connection', (socket) => {
     target.aiTakeover = false;
     if (wasHost && !target.isHost) target.isHost = true; // Bug 7：主持人換座位不掉主持
     addSocketId(playerId, socket.id);
-    clearSeatTtl(playerId);
+    clearSeatTtl(playerId as string);
     cancelIdleTimer();
     broadcaster.broadcast();
   }));
@@ -1643,7 +1662,7 @@ io.on('connection', (socket) => {
         releaseSeat(seat);
         compactSeatsAfterExit(state, index, isHost);
         socketIds.delete(playerId);
-        clearSeatTtl(playerId);
+        clearSeatTtl(playerId as string);
       } else if (seat) {
         // V17：遊戲進行中突然消失，帳號/座位留著，由 AI 操控並標示。
         seat.online = false;

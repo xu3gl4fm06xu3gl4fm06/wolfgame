@@ -539,6 +539,8 @@ export interface ClientToServerEvents {
   reset_game: () => void; // GAME_OVER 後回到等待大廳，重新開局
   close_room: (ack?: (r: CloseRoomAck) => void) => void;
   leave_room: (ack?: (r: LeaveRoomAck) => void) => void;
+  /** 狼人殺層→遊戲室層：釋放座位但保留登入，回遊戲選擇頁。 */
+  leave_wolf: (ack?: (r: LeaveRoomAck) => void) => void;
   kick_player: (p: KickPlayerPayload, ack?: (r: KickPlayerAck) => void) => void;
   // ---- 第二階段角色主動技能（伺服端驗角色／階段／目標存活／一次性）----
   knight_duel: (p: KnightDuelPayload, ack?: (r: SkillAck) => void) => void;
