@@ -28,9 +28,9 @@ function WolfScene() {
         <rect width="400" height="220" fill="var(--scene-sky)" />
         <circle cx="330" cy="46" r="30" fill="var(--logo-accent)" />
         <circle cx="346" cy="36" r="25" fill="var(--scene-sky)" />
-        <path d="M52 34 L55 42 L63 42 L57 47 L59 55 L52 50 L45 55 L47 47 L41 42 L49 42 Z" fill="var(--logo-fur)" opacity=".9" />
-        <path d="M120 22 L122 28 L128 28 L123 32 L124 38 L120 34 L116 38 L117 32 L112 28 L118 28 Z" fill="var(--logo-fur)" opacity=".7" />
-        <path d="M210 52 L212 57 L217 57 L213 60 L214 65 L210 62 L206 65 L207 60 L203 57 L208 57 Z" fill="var(--logo-fur)" opacity=".6" />
+        <path d="M52 34 L55 42 L63 42 L57 47 L59 55 L52 50 L45 55 L47 47 L41 42 L49 42 Z" fill="var(--scene-star)" />
+        <path d="M120 22 L122 28 L128 28 L123 32 L124 38 L120 34 L116 38 L117 32 L112 28 L118 28 Z" fill="var(--scene-star)" />
+        <path d="M210 52 L212 57 L217 57 L213 60 L214 65 L210 62 L206 65 L207 60 L203 57 L208 57 Z" fill="var(--scene-star)" />
         {/* 遠山 */}
         <path d="M0 150 L70 96 L130 138 L190 92 L260 142 L330 104 L400 148 L400 220 L0 220 Z" fill="var(--scene-mountain)" opacity=".8" />
         {/* 松林剪影 */}
@@ -50,9 +50,9 @@ function SoonScene() {
         {/* 全部實色、跟著當前主題色票走，不用透明度疊色（會濛） */}
         <rect width="400" height="180" fill="var(--scene-sky)" />
         <circle cx="322" cy="52" r="38" fill="currentColor" />
-        <text x="322" y="72" textAnchor="middle" fontSize="54" fontWeight="900" fill="var(--panel)">?</text>
-        <path d="M60 36 L63 44 L71 44 L65 49 L67 57 L60 52 L53 57 L55 49 L49 44 L57 44 Z" fill="var(--logo-fur)" />
-        <path d="M150 24 L152 30 L158 30 L153 34 L154 40 L150 36 L146 40 L147 34 L142 30 L148 30 Z" fill="var(--logo-muzzle)" />
+        <text x="322" y="72" textAnchor="middle" fontSize="54" fontWeight="900" fill="var(--soon-on, #fff)">?</text>
+        <path d="M60 36 L63 44 L71 44 L65 49 L67 57 L60 52 L53 57 L55 49 L49 44 L57 44 Z" fill="var(--scene-star)" />
+        <path d="M150 24 L152 30 L158 30 L153 34 L154 40 L150 36 L146 40 L147 34 L142 30 L148 30 Z" fill="var(--scene-star)" />
         <path d="M0 180 L0 128 L80 92 L150 126 L230 88 L310 128 L400 100 L400 180 Z" fill="var(--scene-mountain)" />
         <path d="M0 180 L0 150 L90 122 L190 152 L290 120 L400 148 L400 180 Z" fill="var(--scene-forest)" />
       </svg>
