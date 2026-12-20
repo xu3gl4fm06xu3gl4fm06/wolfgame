@@ -47,13 +47,14 @@ function SoonScene() {
   return (
     <span className="game-scene game-scene-soon" aria-hidden="true">
       <svg viewBox="0 0 400 180" preserveAspectRatio="xMidYMin slice" className="game-scene-svg">
-        <rect width="400" height="180" fill="currentColor" opacity=".28" />
+        {/* 全部實色、跟著當前主題色票走，不用透明度疊色（會濛） */}
+        <rect width="400" height="180" fill="var(--scene-sky)" />
         <circle cx="322" cy="52" r="38" fill="currentColor" />
         <text x="322" y="72" textAnchor="middle" fontSize="54" fontWeight="900" fill="var(--panel)">?</text>
-        <path d="M60 36 L63 44 L71 44 L65 49 L67 57 L60 52 L53 57 L55 49 L49 44 L57 44 Z" fill="currentColor" opacity=".8" />
-        <path d="M150 24 L152 30 L158 30 L153 34 L154 40 L150 36 L146 40 L147 34 L142 30 L148 30 Z" fill="currentColor" opacity=".55" />
-        <path d="M0 180 L0 128 L80 92 L150 126 L230 88 L310 128 L400 100 L400 180 Z" fill="currentColor" opacity=".45" />
-        <path d="M0 180 L0 150 L90 122 L190 152 L290 120 L400 148 L400 180 Z" fill="currentColor" opacity=".75" />
+        <path d="M60 36 L63 44 L71 44 L65 49 L67 57 L60 52 L53 57 L55 49 L49 44 L57 44 Z" fill="var(--logo-fur)" />
+        <path d="M150 24 L152 30 L158 30 L153 34 L154 40 L150 36 L146 40 L147 34 L142 30 L148 30 Z" fill="var(--logo-muzzle)" />
+        <path d="M0 180 L0 128 L80 92 L150 126 L230 88 L310 128 L400 100 L400 180 Z" fill="var(--scene-mountain)" />
+        <path d="M0 180 L0 150 L90 122 L190 152 L290 120 L400 148 L400 180 Z" fill="var(--scene-forest)" />
       </svg>
     </span>
   );
