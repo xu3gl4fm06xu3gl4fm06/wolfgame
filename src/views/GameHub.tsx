@@ -32,7 +32,7 @@ function WolfScene() {
         <path d="M120 22 L122 28 L128 28 L123 32 L124 38 L120 34 L116 38 L117 32 L112 28 L118 28 Z" fill="var(--scene-star)" />
         <path d="M210 52 L212 57 L217 57 L213 60 L214 65 L210 62 L206 65 L207 60 L203 57 L208 57 Z" fill="var(--scene-star)" />
         {/* 遠山 */}
-        <path d="M0 150 L70 96 L130 138 L190 92 L260 142 L330 104 L400 148 L400 220 L0 220 Z" fill="var(--scene-mountain)" opacity=".8" />
+        <path d="M0 150 L70 96 L130 138 L190 92 L260 142 L330 104 L400 148 L400 220 L0 220 Z" fill="var(--scene-mountain)" />
         {/* 松林剪影 */}
         <path d="M0 220 L0 176 L18 176 L8 150 L24 150 L14 124 L34 152 L24 152 L38 176 L52 176 L42 146 L58 146 L48 120 L68 148 L58 148 L72 176 L400 176 L400 220 Z" fill="var(--scene-forest)" />
         <path d="M330 220 L330 184 L344 184 L335 160 L350 160 L341 136 L359 162 L350 162 L362 184 L376 184 L367 158 L382 158 L373 134 L391 160 L382 160 L394 184 L400 184 L400 220 Z" fill="var(--scene-forest)" />
@@ -46,15 +46,15 @@ function WolfScene() {
 function SoonScene() {
   return (
     <span className="game-scene game-scene-soon" aria-hidden="true">
-      <svg viewBox="0 0 400 180" preserveAspectRatio="xMidYMin slice" className="game-scene-svg">
+      <svg viewBox="0 0 400 130" preserveAspectRatio="xMidYMid slice" className="game-scene-svg">
         {/* 全部實色、跟著當前主題色票走，不用透明度疊色（會濛） */}
-        <rect width="400" height="180" fill="var(--scene-sky)" />
-        <circle cx="322" cy="52" r="38" fill="currentColor" />
-        <text x="322" y="72" textAnchor="middle" fontSize="54" fontWeight="900" fill="var(--soon-on, #fff)">?</text>
-        <path d="M60 36 L63 44 L71 44 L65 49 L67 57 L60 52 L53 57 L55 49 L49 44 L57 44 Z" fill="var(--scene-star)" />
-        <path d="M150 24 L152 30 L158 30 L153 34 L154 40 L150 36 L146 40 L147 34 L142 30 L148 30 Z" fill="var(--scene-star)" />
-        <path d="M0 180 L0 128 L80 92 L150 126 L230 88 L310 128 L400 100 L400 180 Z" fill="var(--scene-mountain)" />
-        <path d="M0 180 L0 150 L90 122 L190 152 L290 120 L400 148 L400 180 Z" fill="var(--scene-forest)" />
+        <rect width="400" height="130" fill="var(--scene-sky)" />
+        <circle cx="322" cy="42" r="34" fill="currentColor" />
+        <text x="322" y="60" textAnchor="middle" fontSize="48" fontWeight="900" fill="var(--soon-on, #fff)">?</text>
+        <path d="M60 28 L63 36 L71 36 L65 41 L67 49 L60 44 L53 49 L55 41 L49 36 L57 36 Z" fill="var(--scene-star)" />
+        <path d="M150 18 L152 24 L158 24 L153 28 L154 34 L150 30 L146 34 L147 28 L142 24 L148 24 Z" fill="var(--scene-star)" />
+        <path d="M0 130 L0 92 L80 62 L150 92 L230 58 L310 94 L400 70 L400 130 Z" fill="var(--scene-mountain)" />
+        <path d="M0 130 L0 108 L90 88 L190 110 L290 86 L400 104 L400 130 Z" fill="var(--scene-forest)" />
       </svg>
     </span>
   );
