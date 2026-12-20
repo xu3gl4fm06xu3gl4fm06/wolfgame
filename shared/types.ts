@@ -162,7 +162,7 @@ export interface Seat {
   /** V17：真人遊戲中離線，座位保留由 AI 接管（公開標示）；本人回來清除。 */
   aiTakeover?: boolean;
   /** V20：目前所在畫面（'hub' 遊戲室主頁／'wolf' 狼人殺大廳或對局）；新入座預設 'hub'。 */
-  presence?: 'hub' | 'wolf';
+  presence?: 'hub' | 'wolf' | 'undercover' | 'monopoly';
 }
 
 export interface ChatMessage {
@@ -425,7 +425,86 @@ export interface PublicState {
    * 僅 WAITING 時計算，非 WAITING 恆 0（主頁卡片顯示「對局進行中」）。
    */
   wolfLobbyWaitingCount: number;
+  /** 誰是臥底／大富翁主頁卡片：該遊戲等待大廳其他真人數與是否對局中。 */
+  ucLobbyWaitingCount: number;
+  ucInGame: boolean;
+  mpLobbyWaitingCount: number;
+  mpInGame: boolean;
 }
+
+// ---------- 誰是臥底 / 大富翁（V39）----------
+export type GameKind = 'wolf' | 'undercover' | 'monopoly';
+export interface MiniSeat {
+  index: number;
+  playerId: string;
+  nickname: string;
+  isAi: boolean;
+  isHost: boolean;
+  online: boolean;
+  ready: boolean;
+}
+export interface MiniMessage {
+  senderId: string | null;
+  nickname: string | null;
+  text: string;
+  ts: number;
+  system?: boolean;
+}
+export type UcPhase = 'WAITING' | 'DESCRIBE' | 'VOTE' | 'PK_VOTE' | 'GAME_OVER';
+export interface UcPublicState {
+  phase: UcPhase;
+  seats: MiniSeat[];
+  selfId: string;
+  /** 自己的詞（僅本人；未開局 null）。 */
+  myWord: string | null;
+  round: number;
+  currentSpeakerId: string | null;
+  describedIds: string[];
+  aliveIds: string[];
+  /** 出局者身分公開：playerId -> 'undercover'|'civilian'（不公布詞）。 */
+  revealed: Record<string, 'undercover' | 'civilian'>;
+  votedIds: string[];
+  pkCandidates: string[];
+  winner: 'civilian' | 'undercover' | null;
+  /** 結算公開：臥底名單與雙方詞（僅 GAME_OVER）。 */
+  finalReveal: { undercoverIds: string[]; civilianWord: string; undercoverWord: string } | null;
+  messages: MiniMessage[];
+  canStart: boolean;
+  startBlockReason: string | null;
+}
+export type MpPhase = 'WAITING' | 'PLAYING' | 'GAME_OVER';
+export type MpSpeed = 'quick' | 'standard';
+export interface MpPlayerState {
+  playerId: string;
+  money: number;
+  position: number;
+  inJail: boolean;
+  jailTurns: number;
+  jailFreeCards: number;
+  bankrupt: boolean;
+}
+export interface MpPublicState {
+  phase: MpPhase;
+  seats: MiniSeat[];
+  selfId: string;
+  speed: MpSpeed;
+  players: MpPlayerState[];
+  owners: Record<number, string>;
+  houses: Record<number, number>;
+  currentPlayerId: string | null;
+  /** 目前等待真人決策：擲骰/買地/蓋房或結束/出獄選擇。 */
+  pending: 'roll' | 'buy' | 'build' | 'jail' | null;
+  pendingTile: number | null;
+  lastDice: [number, number] | null;
+  turnCount: number;
+  turnLimit: number;
+  winnerId: string | null;
+  messages: MiniMessage[];
+  canStart: boolean;
+  startBlockReason: string | null;
+}
+export interface MiniAck { ok: boolean; error?: ErrorPayload }
+
 
 // ---------- Socket.IO 事件協定（第 8 節） ----------
 
@@ -512,12 +591,17 @@ export interface ServerToClientEvents {
   error: (p: ErrorPayload) => void;
   your_turn: (p: { phase: Phase; deadline: number }) => void; // 夜晚僅對相關角色
   heartbeat_ack: (p: { ts: number }) => void;
+  uc_state: (p: UcPublicState) => void;
+  mp_state: (p: MpPublicState) => void;
+  /** 某款遊戲關房/被踢：回選擇頁保留登入。 */
+  mini_closed: (p: { game: 'undercover' | 'monopoly'; message: string }) => void;
+  mini_kicked: (p: { game: 'undercover' | 'monopoly'; message: string }) => void;
 }
 
 export interface ClientToServerEvents {
   join: (p: JoinPayload, ack?: (r: { ok: boolean; error?: ErrorPayload }) => void) => void;
   /** V20：回報目前所在畫面（主頁 'hub'／狼人殺大廳或對局 'wolf'），供主頁卡片人數計算。 */
-  set_presence: (p: { location: 'hub' | 'wolf' }) => void;
+  set_presence: (p: { location: 'hub' | 'wolf' | 'undercover' | 'monopoly' }) => void;
   /** 遊戲室層→狼人殺層：按狼人殺卡時才入座；對局進行中回 GAME_IN_PROGRESS。 */
   enter_wolf: (ack?: (r: { ok: boolean; error?: ErrorPayload }) => void) => void;
   sit: (p: SitPayload) => void;
@@ -560,6 +644,36 @@ export interface ClientToServerEvents {
   small_night_action: (p: SmallNightActionPayload) => void;
   /** 主持人提前結束自由討論，進入投票。 */
   small_end_discussion: () => void;
+  // ---- 誰是臥底 ----
+  uc_enter: (ack?: (r: MiniAck) => void) => void;
+  uc_leave: (ack?: (r: MiniAck) => void) => void;
+  uc_ready: (p: { ready: boolean }) => void;
+  uc_fill_ai: (ack?: (r: MiniAck) => void) => void;
+  uc_clear_ai: (ack?: (r: MiniAck) => void) => void;
+  uc_start: (ack?: (r: MiniAck) => void) => void;
+  uc_describe: (p: { text: string }, ack?: (r: MiniAck) => void) => void;
+  uc_vote: (p: { targetId: string | null }, ack?: (r: MiniAck) => void) => void;
+  uc_chat: (p: { text: string }) => void;
+  uc_kick: (p: { playerId: string }, ack?: (r: MiniAck) => void) => void;
+  uc_close: (ack?: (r: MiniAck) => void) => void;
+  uc_reset: (ack?: (r: MiniAck) => void) => void;
+  // ---- 大富翁 ----
+  mp_enter: (ack?: (r: MiniAck) => void) => void;
+  mp_leave: (ack?: (r: MiniAck) => void) => void;
+  mp_ready: (p: { ready: boolean }) => void;
+  mp_fill_ai: (ack?: (r: MiniAck) => void) => void;
+  mp_clear_ai: (ack?: (r: MiniAck) => void) => void;
+  mp_set_speed: (p: { speed: MpSpeed }) => void;
+  mp_start: (ack?: (r: MiniAck) => void) => void;
+  mp_roll: (ack?: (r: MiniAck) => void) => void;
+  mp_buy: (p: { buy: boolean }, ack?: (r: MiniAck) => void) => void;
+  mp_build: (p: { tileIndex: number }, ack?: (r: MiniAck) => void) => void;
+  mp_end_turn: (ack?: (r: MiniAck) => void) => void;
+  mp_jail_choice: (p: { choice: 'pay' | 'card' | 'roll' }, ack?: (r: MiniAck) => void) => void;
+  mp_chat: (p: { text: string }) => void;
+  mp_kick: (p: { playerId: string }, ack?: (r: MiniAck) => void) => void;
+  mp_close: (ack?: (r: MiniAck) => void) => void;
+  mp_reset: (ack?: (r: MiniAck) => void) => void;
 }
 
 export interface LoginRequest { password: string; nickname: string; }

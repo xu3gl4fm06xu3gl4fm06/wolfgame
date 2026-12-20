@@ -1,0 +1,691 @@
+// 誰是臥底＋大富翁房間管理：入座/離開/踢人/關房/AI 驅動/廣播。
+// 層級比照狼人殺 V35：離開/關房/被踢只回遊戲選擇頁、保留登入。
+// 同時只能在一款遊戲：等待中進另一款自動離開前一款座位；對局中擋下並提示。
+import type { Server } from 'socket.io';
+import type { MiniAck, MiniSeat, MpSpeed } from '../shared/types.js';
+import { AI_PERSONAS } from './aiPersonas.js';
+import { gameAiDecideJson, isMiniAi, logGameAiFallback } from './gameAi.js';
+import {
+  createUcRoom, ucApplyDescribe, ucApplyVote, ucCanStart, ucCurrentSpeaker,
+  ucDescribeValid, ucProject, ucStart, ucVoteTargets, UC_MAX, type UcRoom,
+} from './undercover.js';
+import {
+  createMpRoom, mpBuild, mpBuildableTiles, mpBuy, mpCanStart, mpCurrentId,
+  mpEndTurn, mpJailChoice, mpNetWorth, mpProject, mpRoll, mpStart, MP_MAX,
+  type MpRoom,
+} from './monopoly.js';
+import { MP_BOARD, MP_JAIL_FINE } from '../shared/monopolyBoard.js';
+
+export interface GamesDeps {
+  io: Server;
+  getSocketIds: () => Map<string, Set<string>>;
+  addSocketId: (playerId: string, socketId: string) => void;
+  /** 狼人殺對局中且已入座 -> true（擋下進其他遊戲）。 */
+  wolfInGameSeated: (playerId: string) => boolean;
+  /** 釋放狼人殺等待座位（進其他遊戲時）。 */
+  releaseWolfSeat: (playerId: string) => void;
+  broadcastWolf: () => void;
+}
+
+let delayScale = 1;
+export function setMiniAiDelayScale(n: number): void { delayScale = n; }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms * delayScale));
+const err = (message: string): MiniAck => ({ ok: false, error: { code: 'GAME_ERROR', message } });
+const ok: MiniAck = { ok: true };
+
+export class GamesManager {
+  uc: UcRoom = createUcRoom();
+  mp: MpRoom = createMpRoom();
+  private ucToken = 0;
+  private mpToken = 0;
+  private mpBuildsThisTurn = 0;
+
+  constructor(private deps: GamesDeps) {}
+
+  // ---------- 共通 ----------
+  private names(seats: MiniSeat[]): Record<string, string> {
+    return Object.fromEntries(seats.map((s) => [s.playerId, s.nickname]));
+  }
+  private push(room: UcRoom | MpRoom, senderId: string | null, nickname: string | null, text: string): void {
+    room.messages.push({ senderId, nickname, text, ts: Date.now(), system: senderId === null });
+    if (room.messages.length > 300) room.messages.splice(0, room.messages.length - 300);
+  }
+  private announce(room: UcRoom | MpRoom, text: string): void { this.push(room, null, '系統', text); }
+
+  broadcastUc(): void {
+    for (const [pid, sids] of this.deps.getSocketIds()) {
+      const projected = ucProject(this.uc, pid);
+      for (const sid of sids) this.deps.io.to(sid).emit('uc_state', projected);
+    }
+    this.deps.broadcastWolf();
+  }
+  broadcastMp(): void {
+    for (const [pid, sids] of this.deps.getSocketIds()) {
+      const projected = mpProject(this.mp, pid);
+      for (const sid of sids) this.deps.io.to(sid).emit('mp_state', projected);
+    }
+    this.deps.broadcastWolf();
+  }
+  sendStatesTo(socketId: string, playerId: string): void {
+    this.deps.io.to(socketId).emit('uc_state', ucProject(this.uc, playerId));
+    this.deps.io.to(socketId).emit('mp_state', mpProject(this.mp, playerId));
+  }
+  hubCounts(selfId: string) {
+    const count = (room: UcRoom | MpRoom) => room.phase === 'WAITING'
+      ? room.seats.filter((s) => !s.isAi && s.online && s.playerId !== selfId).length : 0;
+    return {
+      ucLobbyWaitingCount: count(this.uc), ucInGame: this.uc.phase !== 'WAITING',
+      mpLobbyWaitingCount: count(this.mp), mpInGame: this.mp.phase !== 'WAITING',
+    };
+  }
+
+  private seatOf(room: UcRoom | MpRoom, pid: string): MiniSeat | undefined {
+    return room.seats.find((s) => s.playerId === pid);
+  }
+  private ensureHost(room: UcRoom | MpRoom): void {
+    if (room.seats.some((s) => s.isHost && !s.isAi)) return;
+    for (const s of room.seats) s.isHost = false;
+    const human = room.seats.find((s) => !s.isAi);
+    if (human) human.isHost = true;
+  }
+  private reindex(room: UcRoom | MpRoom): void {
+    room.seats.forEach((s, i) => { s.index = i + 1; });
+    this.ensureHost(room);
+  }
+
+  /** 進一款遊戲前處理其他遊戲座位；回傳錯誤訊息或 null。 */
+  private prepareEnter(game: 'undercover' | 'monopoly', pid: string): string | null {
+    if (this.deps.wolfInGameSeated(pid)) return '你正在狼人殺對局中，先打完再來';
+    const other = game === 'undercover' ? this.mp : this.uc;
+    const otherName = game === 'undercover' ? '大富翁' : '誰是臥底';
+    if (this.seatOf(other, pid)) {
+      if (other.phase !== 'WAITING' && other.phase !== 'GAME_OVER') return `你正在${otherName}對局中，先打完再來`;
+      this.removeSeat(other, pid);
+      if (other === this.uc) this.broadcastUc(); else this.broadcastMp();
+    }
+    this.deps.releaseWolfSeat(pid);
+    return null;
+  }
+
+  private removeSeat(room: UcRoom | MpRoom, pid: string): void {
+    room.seats = room.seats.filter((s) => s.playerId !== pid);
+    if (room.seats.every((s) => s.isAi)) {
+      // 沒真人了：清掉 AI、回等待，避免殭屍房。
+      const fresh = room === this.uc ? createUcRoom() : createMpRoom();
+      Object.assign(room, fresh);
+      return;
+    }
+    this.reindex(room);
+  }
+
+  private enter(game: 'undercover' | 'monopoly', pid: string, nickname: string, socketId: string): MiniAck {
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const max = game === 'undercover' ? UC_MAX : MP_MAX;
+    const existing = this.seatOf(room, pid);
+    if (existing) {
+      existing.online = true;
+      existing.nickname = nickname;
+      this.deps.addSocketId(pid, socketId);
+      if (game === 'undercover') { this.broadcastUc(); this.driveUc(); } else { this.broadcastMp(); this.driveMp(); }
+      return ok;
+    }
+    const blocked = this.prepareEnter(game, pid);
+    if (blocked) return err(blocked);
+    if (room.phase !== 'WAITING') return err('對局進行中');
+    if (room.seats.length >= max) return err('座位已滿');
+    room.seats.push({
+      index: room.seats.length + 1, playerId: pid, nickname,
+      isAi: false, isHost: false, online: true, ready: false,
+    });
+    this.reindex(room);
+    this.deps.addSocketId(pid, socketId);
+    this.announce(room, `${nickname} 加入大廳。`);
+    if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+    return ok;
+  }
+
+  private leave(game: 'undercover' | 'monopoly', pid: string): MiniAck {
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const seat = this.seatOf(room, pid);
+    if (!seat) return ok;
+    if (room.phase === 'WAITING' || room.phase === 'GAME_OVER') {
+      this.announce(room, `${seat.nickname} 離開大廳。`);
+      this.removeSeat(room, pid);
+    } else {
+      // 對局中離開：座位保留、標離線，AI 代打到本人回來。
+      seat.online = false;
+      this.announce(room, `${seat.nickname} 離開，暫由 AI 代打。`);
+    }
+    if (game === 'undercover') { this.broadcastUc(); this.driveUc(); } else { this.broadcastMp(); this.driveMp(); }
+    return ok;
+  }
+
+  private fillAi(game: 'undercover' | 'monopoly', pid: string): MiniAck {
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const max = game === 'undercover' ? UC_MAX : MP_MAX;
+    const me = this.seatOf(room, pid);
+    if (!me?.isHost) return err('僅主持人可加 AI');
+    if (room.phase !== 'WAITING') return err('對局進行中不能加 AI');
+    const used = new Set(room.seats.filter((s) => s.isAi).map((s) => s.playerId));
+    for (const persona of AI_PERSONAS) {
+      if (room.seats.length >= max) break;
+      const id = `ai:${persona.id}`;
+      if (used.has(id)) continue;
+      room.seats.push({
+        index: room.seats.length + 1, playerId: id, nickname: persona.displayName,
+        isAi: true, isHost: false, online: true, ready: true,
+      });
+    }
+    this.reindex(room);
+    this.announce(room, 'AI 已補位。');
+    if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+    return ok;
+  }
+
+  private clearAi(game: 'undercover' | 'monopoly', pid: string): MiniAck {
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const me = this.seatOf(room, pid);
+    if (!me?.isHost) return err('僅主持人可移除 AI');
+    if (room.phase !== 'WAITING') return err('對局進行中不能移除 AI');
+    room.seats = room.seats.filter((s) => !s.isAi);
+    this.reindex(room);
+    if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+    return ok;
+  }
+
+  private kick(game: 'undercover' | 'monopoly', pid: string, targetId: string): MiniAck {
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const me = this.seatOf(room, pid);
+    if (!me?.isHost) return err('僅主持人可踢人');
+    if (room.phase !== 'WAITING') return err('對局進行中不開放踢人');
+    const target = this.seatOf(room, targetId);
+    if (!target || targetId === pid) return err('目標不存在');
+    this.announce(room, `${target.nickname} 被主持人移出大廳。`);
+    this.removeSeat(room, targetId);
+    for (const sid of this.deps.getSocketIds().get(targetId) ?? []) {
+      this.deps.io.to(sid).emit('mini_kicked', {
+        game, message: `你已被主持人移出${game === 'undercover' ? '誰是臥底' : '大富翁'}大廳`,
+      });
+    }
+    if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+    return ok;
+  }
+
+  private close(game: 'undercover' | 'monopoly', pid: string): MiniAck {
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const me = this.seatOf(room, pid);
+    if (!me?.isHost) return err('僅主持人可關閉房間');
+    const humans = room.seats.filter((s) => !s.isAi).map((s) => s.playerId);
+    if (game === 'undercover') { this.uc = createUcRoom(); this.ucToken += 1; }
+    else { this.mp = createMpRoom(); this.mpToken += 1; }
+    for (const hid of humans) {
+      for (const sid of this.deps.getSocketIds().get(hid) ?? []) {
+        this.deps.io.to(sid).emit('mini_closed', {
+          game, message: `主持人已關閉${game === 'undercover' ? '誰是臥底' : '大富翁'}房間`,
+        });
+      }
+    }
+    if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+    return ok;
+  }
+
+  private chat(game: 'undercover' | 'monopoly', pid: string, text: string): void {
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const seat = this.seatOf(room, pid);
+    const t = String(text ?? '').trim().slice(0, 200);
+    if (!seat || !t) return;
+    this.push(room, pid, seat.nickname, t);
+    if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+  }
+
+  private ready(game: 'undercover' | 'monopoly', pid: string, ready: boolean): void {
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const seat = this.seatOf(room, pid);
+    if (!seat || room.phase !== 'WAITING') return;
+    seat.ready = ready;
+    if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+  }
+
+  /** 登出/斷線：等待中離座，對局中標離線由 AI 代打。 */
+  onDetach(pid: string): void {
+    for (const game of ['undercover', 'monopoly'] as const) {
+      const room = game === 'undercover' ? this.uc : this.mp;
+      const seat = this.seatOf(room, pid);
+      if (!seat) continue;
+      if (room.phase === 'WAITING' || room.phase === 'GAME_OVER') this.removeSeat(room, pid);
+      else seat.online = false;
+      if (game === 'undercover') { this.broadcastUc(); this.driveUc(); }
+      else { this.broadcastMp(); this.driveMp(); }
+    }
+  }
+
+  resetAll(): void {
+    this.uc = createUcRoom();
+    this.mp = createMpRoom();
+    this.ucToken += 1;
+    this.mpToken += 1;
+  }
+
+  // ---------- 誰是臥底 ----------
+  ucEnter(pid: string, nick: string, sid: string): MiniAck { return this.enter('undercover', pid, nick, sid); }
+  ucLeave(pid: string): MiniAck { return this.leave('undercover', pid); }
+  ucReady(pid: string, r: boolean): void { this.ready('undercover', pid, r); }
+  ucFillAi(pid: string): MiniAck { return this.fillAi('undercover', pid); }
+  ucClearAi(pid: string): MiniAck { return this.clearAi('undercover', pid); }
+  ucKick(pid: string, t: string): MiniAck { return this.kick('undercover', pid, t); }
+  ucClose(pid: string): MiniAck { return this.close('undercover', pid); }
+  ucChat(pid: string, text: string): void { this.chat('undercover', pid, text); }
+
+  ucStartGame(pid: string): MiniAck {
+    const me = this.seatOf(this.uc, pid);
+    if (!me?.isHost) return err('僅主持人可開局');
+    const can = ucCanStart(this.uc);
+    if (!can.ok) return err(can.reason ?? '無法開局');
+    ucStart(this.uc);
+    const n = this.uc.undercoverIds.size;
+    this.announce(this.uc, `開局！${this.uc.seats.length} 人，臥底 ${n} 人。看好自己的詞，依座位順序輪流描述，不可直接說出詞。`);
+    this.broadcastUc();
+    this.driveUc();
+    return ok;
+  }
+
+  ucReset(pid: string): MiniAck {
+    const me = this.seatOf(this.uc, pid);
+    if (!me?.isHost) return err('僅主持人可重開');
+    if (this.uc.phase !== 'GAME_OVER') return err('對局尚未結束');
+    const seats = this.uc.seats;
+    this.uc = createUcRoom();
+    this.uc.seats = seats;
+    for (const s of seats) s.ready = s.isAi;
+    this.reindex(this.uc);
+    this.announce(this.uc, '回到大廳，準備好再開一局。');
+    this.broadcastUc();
+    return ok;
+  }
+
+  ucDescribe(pid: string, text: string): MiniAck {
+    const room = this.uc;
+    if (ucCurrentSpeaker(room) !== pid) return err('還沒輪到你描述');
+    const t = String(text ?? '').trim();
+    if (!ucDescribeValid(room, pid, t)) return err('描述不可直接說出自己的詞，且限 80 字');
+    const seat = this.seatOf(room, pid)!;
+    this.push(room, pid, seat.nickname, t);
+    ucApplyDescribe(room, pid);
+    if ((room.phase as string) === 'VOTE') this.announce(room, '描述結束，開始投票：點頭像投你懷疑的臥底，可棄票。');
+    this.broadcastUc();
+    this.driveUc();
+    return ok;
+  }
+
+  ucVote(pid: string, targetId: string | null): MiniAck {
+    const room = this.uc;
+    if (room.phase !== 'VOTE' && room.phase !== 'PK_VOTE') return err('現在不是投票階段');
+    if (!room.aliveIds.has(pid)) return err('你已出局，不能投票');
+    if (targetId !== null && !ucVoteTargets(room, pid).includes(targetId)) return err('投票目標不合法');
+    const before = room.phase;
+    const outcome = ucApplyVote(room, pid, targetId);
+    this.afterUcVote(outcome, before);
+    this.broadcastUc();
+    this.driveUc();
+    return ok;
+  }
+
+  private afterUcVote(outcome: ReturnType<typeof ucApplyVote>, _before: string): void {
+    const room = this.uc;
+    const names = this.names(room.seats);
+    const tally = new Map<string, number>();
+    // 票型在結算後公開（votes 已可能被清空進下一輪，故只在 pk/出局時由 outcome 提示）
+    void tally;
+    if (outcome.kind === 'pk') {
+      this.announce(room, `平票！${outcome.candidates.map((id) => names[id]).join('、')} 進入 PK，再投一次。`);
+    } else if (outcome.kind === 'eliminated') {
+      const role = room.revealed[outcome.playerId];
+      this.announce(room, `${names[outcome.playerId]} 出局，身分是${role === 'undercover' ? '臥底' : '平民'}。`);
+      if (room.phase === 'GAME_OVER') {
+        this.announce(room, room.winner === 'civilian'
+          ? `平民獲勝！臥底是 ${[...room.undercoverIds].map((id) => names[id]).join('、')}，平民詞「${room.civilianWord}」、臥底詞「${room.undercoverWord}」。`
+          : `臥底獲勝！臥底是 ${[...room.undercoverIds].map((id) => names[id]).join('、')}，平民詞「${room.civilianWord}」、臥底詞「${room.undercoverWord}」。`);
+      } else {
+        this.announce(room, `第 ${room.round} 輪描述開始。`);
+      }
+    } else if (outcome.kind === 'none') {
+      this.announce(room, `本輪無人出局，第 ${room.round} 輪描述開始。`);
+    }
+  }
+
+  private ucAiDriven(pid: string): boolean {
+    if (isMiniAi(pid)) return true;
+    const seat = this.seatOf(this.uc, pid);
+    return seat !== undefined && !seat.online;
+  }
+
+  driveUc(): void {
+    const token = ++this.ucToken;
+    void (async () => {
+      const room = this.uc;
+      while (token === this.ucToken && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
+        if (room.phase === 'DESCRIBE') {
+          const speaker = ucCurrentSpeaker(room);
+          if (!speaker || !this.ucAiDriven(speaker)) return;
+          await sleep(isMiniAi(speaker) ? 900 : 6000);
+          if (token !== this.ucToken || ucCurrentSpeaker(room) !== speaker) return;
+          const text = isMiniAi(speaker)
+            ? await this.ucAiDescribe(speaker)
+            : '我先保留一下，聽聽大家怎麼說。';
+          if (token !== this.ucToken || ucCurrentSpeaker(room) !== speaker) return;
+          const seat = this.seatOf(room, speaker)!;
+          this.push(room, speaker, seat.nickname, text);
+          ucApplyDescribe(room, speaker);
+          if ((room.phase as string) === 'VOTE') this.announce(room, '描述結束，開始投票：點頭像投你懷疑的臥底，可棄票。');
+          this.broadcastUc();
+          // 留閱讀時間（比照狼人殺 5～14 秒依字數）
+          await sleep(Math.min(14000, Math.max(5000, text.length * 220)));
+        } else {
+          // VOTE / PK_VOTE：AI 依序投；結算進下一輪描述由外層迴圈接續。
+          const pending = [...room.aliveIds].filter((id) => !(id in room.votes) && this.ucAiDriven(id));
+          if (pending.length === 0) return;
+          const voter = pending[0]!;
+          await sleep(isMiniAi(voter) ? 700 : 6000);
+          if (token !== this.ucToken || voter in room.votes) continue;
+          const target = isMiniAi(voter)
+            ? await this.ucAiVote(voter)
+            : (ucVoteTargets(room, voter)[0] ?? null);
+          if (token !== this.ucToken || voter in room.votes) continue;
+          const outcome = ucApplyVote(room, voter, target);
+          this.afterUcVote(outcome, room.phase);
+          this.broadcastUc();
+        }
+      }
+    })();
+  }
+
+  private ucPublicLog(room: UcRoom): string {
+    return room.messages.slice(-40)
+      .map((m) => `${m.nickname ?? '系統'}：${m.text}`).join('\n');
+  }
+
+  private async ucAiDescribe(pid: string): Promise<string> {
+    const room = this.uc;
+    const word = room.words[pid] ?? '';
+    const isUc = room.undercoverIds.has(pid);
+    const names = this.names(room.seats);
+    const decision = await gameAiDecideJson('undercover', pid,
+      '誰是臥底：多數人拿到同一個平民詞，少數臥底拿到相近但不同的詞。每輪依序用一句話描述自己的詞，不可直接說出詞本身。描述完投票淘汰一人；臥底全出局平民勝，臥底存活數大於等於平民時臥底勝。',
+      [
+        `你的詞是「${word}」（${isUc ? '你是臥底，平民的詞跟你的相近但不同，你要裝得像平民：描述要模糊、跟著前面的人的說法走，不要講出只有你的詞才有的特徵' : '你是平民：描述要能讓其他平民認出是同一個詞，但不要太直白讓臥底猜到'}）。`,
+        `第 ${room.round} 輪，你是第 ${room.describedIds.length + 1} 位描述者。存活玩家：${[...room.aliveIds].map((id) => names[id]).join('、')}。`,
+        room.notes[pid] ? `你之前的筆記：${room.notes[pid]}` : '',
+        '公開紀錄：',
+        this.ucPublicLog(room),
+        '輸出 JSON：{"describe":"一句話描述（20字內，不可包含你的詞）","notes":"給自己的筆記（誰可疑、為什麼）"}',
+      ].filter(Boolean).join('\n'));
+    const text = typeof decision?.describe === 'string' ? decision.describe.trim() : '';
+    if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
+    if (text && ucDescribeValid(room, pid, text)) return text.slice(0, 80);
+    if (decision) logGameAiFallback('undercover', 'invalid_describe');
+    const fallbacks = [
+      '日常生活中很常會碰到它。', '算是大家都很熟悉的東西。',
+      '我覺得它跟吃的或用的有點關係。', '講太多會太明顯，先這樣。',
+      '它的用途蠻廣的，不只一種場合。',
+    ];
+    return fallbacks[Math.floor(Math.random() * fallbacks.length)]!;
+  }
+
+  private async ucAiVote(pid: string): Promise<string | null> {
+    const room = this.uc;
+    const targets = ucVoteTargets(room, pid);
+    if (targets.length === 0) return null;
+    const names = this.names(room.seats);
+    const word = room.words[pid] ?? '';
+    const isUc = room.undercoverIds.has(pid);
+    const decision = await gameAiDecideJson('undercover', pid,
+      '誰是臥底投票：投你認為最像臥底的人（臥底則投平民、保護自己與同伴，但不要太明顯跟票）。可棄票但通常要投。平票會 PK 再投一次。',
+      [
+        `你的詞是「${word}」（${isUc ? '你是臥底' : '你是平民'}）。第 ${room.round} 輪${room.phase === 'PK_VOTE' ? ' PK 投票' : '投票'}。`,
+        `可投對象（座位號）：${targets.map((id) => `${this.seatOf(room, id)?.index}號 ${names[id]}`).join('、')}。`,
+        room.notes[pid] ? `你的筆記：${room.notes[pid]}` : '',
+        '公開紀錄：',
+        this.ucPublicLog(room),
+        '先用自己的詞與每個人的描述對照驗證，不要盲目跟票；帶節奏的人也可能是臥底。',
+        '輸出 JSON：{"voteSeat":座位號數字或null,"notes":"筆記"}',
+      ].filter(Boolean).join('\n'));
+    if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
+    const seatNo = typeof decision?.voteSeat === 'number' ? decision.voteSeat : null;
+    const target = seatNo === null ? null
+      : targets.find((id) => this.seatOf(room, id)?.index === seatNo) ?? undefined;
+    if (target !== undefined) return target;
+    if (decision) logGameAiFallback('undercover', 'invalid_vote');
+    return targets[Math.floor(Math.random() * targets.length)] ?? null;
+  }
+
+  // ---------- 大富翁 ----------
+  mpEnter(pid: string, nick: string, sid: string): MiniAck { return this.enter('monopoly', pid, nick, sid); }
+  mpLeave(pid: string): MiniAck { return this.leave('monopoly', pid); }
+  mpReady(pid: string, r: boolean): void { this.ready('monopoly', pid, r); }
+  mpFillAi(pid: string): MiniAck { return this.fillAi('monopoly', pid); }
+  mpClearAi(pid: string): MiniAck { return this.clearAi('monopoly', pid); }
+  mpKick(pid: string, t: string): MiniAck { return this.kick('monopoly', pid, t); }
+  mpClose(pid: string): MiniAck { return this.close('monopoly', pid); }
+  mpChat(pid: string, text: string): void { this.chat('monopoly', pid, text); }
+
+  mpSetSpeed(pid: string, speed: MpSpeed): void {
+    const me = this.seatOf(this.mp, pid);
+    if (!me?.isHost || this.mp.phase !== 'WAITING') return;
+    if (speed !== 'quick' && speed !== 'standard') return;
+    this.mp.speed = speed;
+    this.announce(this.mp, `主持人設定為${speed === 'quick' ? '速戰模式（起始 8000 元、60 回合結算）' : '標準模式（起始 15000 元、150 回合結算）'}。`);
+    this.broadcastMp();
+  }
+
+  mpStartGame(pid: string): MiniAck {
+    const me = this.seatOf(this.mp, pid);
+    if (!me?.isHost) return err('僅主持人可開局');
+    const can = mpCanStart(this.mp);
+    if (!can.ok) return err(can.reason ?? '無法開局');
+    mpStart(this.mp);
+    this.mpBuildsThisTurn = 0;
+    const names = this.names(this.mp.seats);
+    this.announce(this.mp, `開局！${this.mp.speed === 'quick' ? '速戰' : '標準'}模式，每人起始 ${this.mp.players[pid]?.money ?? ''} 元。${names[mpCurrentId(this.mp)!]} 先擲骰。`);
+    this.broadcastMp();
+    this.driveMp();
+    return ok;
+  }
+
+  mpReset(pid: string): MiniAck {
+    const me = this.seatOf(this.mp, pid);
+    if (!me?.isHost) return err('僅主持人可重開');
+    if (this.mp.phase !== 'GAME_OVER') return err('對局尚未結束');
+    const seats = this.mp.seats;
+    const speed = this.mp.speed;
+    this.mp = createMpRoom();
+    this.mp.seats = seats;
+    this.mp.speed = speed;
+    for (const s of seats) s.ready = s.isAi;
+    this.reindex(this.mp);
+    this.announce(this.mp, '回到大廳，準備好再開一局。');
+    this.broadcastMp();
+    return ok;
+  }
+
+  private mpGuard(pid: string, pending: string): string | null {
+    if (this.mp.phase !== 'PLAYING') return '對局未進行';
+    if (mpCurrentId(this.mp) !== pid) return '還沒輪到你';
+    if (this.mp.pending !== pending) return '現在不能做這個動作';
+    return null;
+  }
+  private mpAnnounceAll(events: string[]): void {
+    for (const e of events) this.announce(this.mp, e);
+  }
+  private dice(): [number, number] {
+    return [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
+  }
+
+  mpRollDice(pid: string): MiniAck {
+    const bad = this.mpGuard(pid, 'roll');
+    if (bad) return err(bad);
+    this.mpBuildsThisTurn = 0;
+    this.mpAnnounceAll(mpRoll(this.mp, pid, this.dice(), this.names(this.mp.seats)));
+    this.broadcastMp();
+    this.driveMp();
+    return ok;
+  }
+  mpBuyChoice(pid: string, buy: boolean): MiniAck {
+    const bad = this.mpGuard(pid, 'buy');
+    if (bad) return err(bad);
+    this.mpAnnounceAll(mpBuy(this.mp, pid, buy, this.names(this.mp.seats)));
+    this.broadcastMp();
+    this.driveMp();
+    return ok;
+  }
+  mpBuildHouse(pid: string, tileIndex: number): MiniAck {
+    const bad = this.mpGuard(pid, 'build');
+    if (bad) return err(bad);
+    const events = mpBuild(this.mp, pid, tileIndex, this.names(this.mp.seats));
+    if (events.length === 0) return err('這格不能蓋房（需集齊色組且現金足夠）');
+    this.mpAnnounceAll(events);
+    this.broadcastMp();
+    return ok;
+  }
+  mpEndTurn(pid: string): MiniAck {
+    const bad = this.mpGuard(pid, 'build');
+    if (bad) return err(bad);
+    this.mpAnnounceAll(mpEndTurn(this.mp, this.names(this.mp.seats)));
+    this.broadcastMp();
+    this.driveMp();
+    return ok;
+  }
+  mpJail(pid: string, choice: 'pay' | 'card' | 'roll'): MiniAck {
+    const bad = this.mpGuard(pid, 'jail');
+    if (bad) return err(bad);
+    if (choice === 'card' && (this.mp.players[pid]?.jailFreeCards ?? 0) <= 0) return err('你沒有出獄卡');
+    this.mpBuildsThisTurn = 0;
+    this.mpAnnounceAll(mpJailChoice(this.mp, pid, choice, this.dice(), this.names(this.mp.seats)));
+    this.broadcastMp();
+    this.driveMp();
+    return ok;
+  }
+
+  private mpAiDriven(pid: string): boolean {
+    if (isMiniAi(pid)) return true;
+    const seat = this.seatOf(this.mp, pid);
+    return seat !== undefined && !seat.online;
+  }
+
+  driveMp(): void {
+    const token = ++this.mpToken;
+    void (async () => {
+      const room = this.mp;
+      while (token === this.mpToken && room.phase === 'PLAYING') {
+        const cur = mpCurrentId(room);
+        if (!cur || !this.mpAiDriven(cur)) return;
+        await sleep(isMiniAi(cur) ? 1000 : 6000);
+        if (token !== this.mpToken || mpCurrentId(room) !== cur) return;
+        const names = this.names(room.seats);
+        if (room.pending === 'roll') {
+          this.mpBuildsThisTurn = 0;
+          this.mpAnnounceAll(mpRoll(room, cur, this.dice(), names));
+        } else if (room.pending === 'buy') {
+          const buy = isMiniAi(cur) ? await this.mpAiBuy(cur) : this.mpFallbackBuy(cur);
+          if (token !== this.mpToken) return;
+          this.mpAnnounceAll(mpBuy(room, cur, buy, names));
+        } else if (room.pending === 'jail') {
+          const choice = isMiniAi(cur) ? await this.mpAiJail(cur) : this.mpFallbackJail(cur);
+          if (token !== this.mpToken) return;
+          this.mpBuildsThisTurn = 0;
+          this.mpAnnounceAll(mpJailChoice(room, cur, choice, this.dice(), names));
+        } else if (room.pending === 'build') {
+          // 蓋房至多兩次/回合，之後結束回合
+          let built = false;
+          if (this.mpBuildsThisTurn < 2) {
+            const tile = isMiniAi(cur) ? await this.mpAiBuild(cur) : this.mpFallbackBuild(cur);
+            if (token !== this.mpToken) return;
+            if (tile !== null) {
+              const events = mpBuild(room, cur, tile, names);
+              if (events.length > 0) {
+                this.mpBuildsThisTurn += 1;
+                built = true;
+                this.mpAnnounceAll(events);
+              }
+            }
+          }
+          if (!built) this.mpAnnounceAll(mpEndTurn(room, names));
+        } else return;
+        this.broadcastMp();
+      }
+    })();
+  }
+
+  private mpSituation(pid: string): string {
+    const room = this.mp;
+    const names = this.names(room.seats);
+    const me = room.players[pid]!;
+    const lines = room.order.map((id) => {
+      const p = room.players[id]!;
+      const lands = Object.entries(room.owners).filter(([, o]) => o === id)
+        .map(([i]) => `${MP_BOARD[Number(i)]!.name}${(room.houses[Number(i)] ?? 0) > 0 ? `(${room.houses[Number(i)]}房)` : ''}`)
+        .join('、') || '無';
+      return `${names[id]}：現金 ${p.money}、資產 ${mpNetWorth(room, id)}、位置「${MP_BOARD[p.position]!.name}」${p.inJail ? '（監獄）' : ''}${p.bankrupt ? '（破產）' : ''}、地產 ${lands}`;
+    });
+    return [
+      `你的現金 ${me.money} 元，位置「${MP_BOARD[me.position]!.name}」，第 ${room.turnCount + 1}/${room.speed === 'quick' ? 60 : 150} 回合。`,
+      '全場狀態：', ...lines,
+      room.notes[pid] ? `你的筆記：${room.notes[pid]}` : '',
+    ].filter(Boolean).join('\n');
+  }
+  private static MP_RULES = '大富翁：擲骰環形棋盤移動，經過起點領薪水。空地可買，踩到別人的地付租金（集齊同色組租金加倍、可蓋房，房子越多租金越高，最高旅館）。車站依持有數加倍，公用事業依骰子點數收費。機會/命運卡有獎懲、移動、入獄、出獄卡。入獄可付保釋金、用出獄卡、或擲雙骰。付不出錢會變賣資產，仍不夠破產淘汰。最後存活或回合上限資產最高者勝。保留現金付租金，不要買到破產。';
+
+  private async mpAiBuy(pid: string): Promise<boolean> {
+    const room = this.mp;
+    const tile = MP_BOARD[room.pendingTile ?? 0]!;
+    const decision = await gameAiDecideJson('monopoly', pid, GamesManager.MP_RULES,
+      `${this.mpSituation(pid)}\n你踩到無主地「${tile.name}」，售價 ${tile.price} 元、基礎租金 ${tile.rent} 元${tile.group ? `，屬於色組` : ''}。要買嗎？\n輸出 JSON：{"buy":true或false,"notes":"筆記"}`);
+    if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
+    if (typeof decision?.buy === 'boolean') return decision.buy;
+    if (decision) logGameAiFallback('monopoly', 'invalid_buy');
+    return this.mpFallbackBuy(pid);
+  }
+  private mpFallbackBuy(pid: string): boolean {
+    const room = this.mp;
+    const tile = MP_BOARD[room.pendingTile ?? 0]!;
+    const money = room.players[pid]?.money ?? 0;
+    return money > (tile.price ?? 0) * 1.6;
+  }
+  private async mpAiBuild(pid: string): Promise<number | null> {
+    const room = this.mp;
+    const options = mpBuildableTiles(room, pid);
+    if (options.length === 0) return null;
+    const decision = await gameAiDecideJson('monopoly', pid, GamesManager.MP_RULES,
+      `${this.mpSituation(pid)}\n你可以蓋房的地：${options.map((i) => `${i}號「${MP_BOARD[i]!.name}」蓋房 ${MP_BOARD[i]!.houseCost} 元、目前 ${room.houses[i] ?? 0} 棟`).join('；')}。要在哪格蓋一棟？不蓋就結束回合。\n輸出 JSON：{"buildTile":格號數字或null,"notes":"筆記"}`);
+    if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
+    const t = typeof decision?.buildTile === 'number' ? decision.buildTile : null;
+    if (t === null) return null;
+    if (options.includes(t)) return t;
+    logGameAiFallback('monopoly', 'invalid_build');
+    return this.mpFallbackBuild(pid);
+  }
+  private mpFallbackBuild(pid: string): number | null {
+    const room = this.mp;
+    const money = room.players[pid]?.money ?? 0;
+    const options = mpBuildableTiles(room, pid)
+      .filter((i) => money > (MP_BOARD[i]!.houseCost ?? 0) * 2.5)
+      .sort((a, b) => (MP_BOARD[a]!.houseCost ?? 0) - (MP_BOARD[b]!.houseCost ?? 0));
+    return options[0] ?? null;
+  }
+  private async mpAiJail(pid: string): Promise<'pay' | 'card' | 'roll'> {
+    const room = this.mp;
+    const me = room.players[pid]!;
+    const decision = await gameAiDecideJson('monopoly', pid, GamesManager.MP_RULES,
+      `${this.mpSituation(pid)}\n你在監獄（已蹲 ${me.jailTurns} 回合，出獄卡 ${me.jailFreeCards} 張）。選擇：pay 付 ${MP_JAIL_FINE} 元保釋、card 用出獄卡、roll 擲雙骰碰運氣（蹲滿三回合強制付費）。\n輸出 JSON：{"choice":"pay"或"card"或"roll","notes":"筆記"}`);
+    if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
+    const c = decision?.choice;
+    if (c === 'pay' || c === 'roll') return c;
+    if (c === 'card' && me.jailFreeCards > 0) return 'card';
+    if (decision) logGameAiFallback('monopoly', 'invalid_jail');
+    return this.mpFallbackJail(pid);
+  }
+  private mpFallbackJail(pid: string): 'pay' | 'card' | 'roll' {
+    const me = this.mp.players[pid]!;
+    if (me.jailFreeCards > 0) return 'card';
+    return me.money > 4000 ? 'pay' : 'roll';
+  }
+}

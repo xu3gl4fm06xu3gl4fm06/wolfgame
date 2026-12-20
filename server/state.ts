@@ -31,6 +31,13 @@ import {
 // 初始狀態與單例
 // ---------------------------------------------------------------------------
 
+// 誰是臥底/大富翁主頁人數由 games manager 注入（避免循環 import）。
+export interface HubCounts { ucLobbyWaitingCount: number; ucInGame: boolean; mpLobbyWaitingCount: number; mpInGame: boolean }
+let hubCountsProvider: (playerId: string) => HubCounts = () => ({
+  ucLobbyWaitingCount: 0, ucInGame: false, mpLobbyWaitingCount: 0, mpInGame: false,
+});
+export function setHubCountsProvider(fn: (playerId: string) => HubCounts): void { hubCountsProvider = fn; }
+
 export function emptyNightActions(): NightActions {
   return {
     guardTarget: null,
@@ -685,6 +692,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
       ? s.seats.filter((st) => st.playerId !== null && st.playerId !== playerId
           && st.online && st.presence === 'wolf' && st.isAi !== true).length
       : 0,
+    ...hubCountsProvider(playerId),
   };
 }
 

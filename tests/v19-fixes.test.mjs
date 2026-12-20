@@ -37,7 +37,7 @@ test('V19-4 版權聲明刪去開頭說明段，直接進三段內容', () => {
   const cr = read('src/content/copyright.md');
   assert.equal(cr.includes('本站只有這一份版權聲明'), false);
   assert.ok(cr.startsWith('# 版權聲明\n\n## 遊戲室版權聲明'));
-  for (const h of ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明']) {
+  for (const h of ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 誰是臥底、大富翁與即將推出遊戲版權聲明']) {
     assert.equal(cr.split(h).length - 1, 1, `${h} 只能出現一次`);
   }
 });

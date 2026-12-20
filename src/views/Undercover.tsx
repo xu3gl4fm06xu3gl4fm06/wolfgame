@@ -1,0 +1,149 @@
+import { useState, type FormEvent, type ReactNode } from 'react';
+import type { UcPublicState } from '../../shared/types.js';
+import { typedSocket } from '../socket.js';
+import MiniShell from '../components/MiniShell.js';
+import DocOverlay from '../components/DocOverlay.js';
+import manualMd from '../content/undercover-manual.md?raw';
+
+interface Props {
+  state: UcPublicState;
+  onBackToHub: () => void;
+  onLeave: () => void;
+  muteButton?: ReactNode;
+}
+
+export default function Undercover({ state, onBackToHub, onLeave, muteButton }: Props) {
+  const [showManual, setShowManual] = useState(false);
+  const [text, setText] = useState('');
+  const [chat, setChat] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const me = state.seats.find((s) => s.playerId === state.selfId);
+  const isHost = me?.isHost === true;
+  const alive = new Set(state.aliveIds);
+  const dead = new Set(state.seats.map((s) => s.playerId).filter((id) => state.phase !== 'WAITING' && !alive.has(id)));
+  const myTurn = state.phase === 'DESCRIBE' && state.currentSpeakerId === state.selfId;
+  const voting = state.phase === 'VOTE' || state.phase === 'PK_VOTE';
+  const iVoted = state.votedIds.includes(state.selfId);
+  const speaker = state.seats.find((s) => s.playerId === state.currentSpeakerId);
+
+  const ack = (r: { ok: boolean; error?: { message: string } } | undefined) => {
+    setError(r && !r.ok ? r.error?.message ?? '操作失敗' : null);
+  };
+  const describe = (e: FormEvent) => {
+    e.preventDefault();
+    if (!text.trim()) return;
+    typedSocket.emit('uc_describe', { text: text.trim() }, ack);
+    setText('');
+  };
+  const sendChat = (e: FormEvent) => {
+    e.preventDefault();
+    if (!chat.trim()) return;
+    typedSocket.emit('uc_chat', { text: chat.trim() });
+    setChat('');
+  };
+
+  const subtitle = state.phase === 'WAITING'
+    ? `${state.seats.length}/10 人`
+    : state.phase === 'GAME_OVER'
+      ? '對局結束'
+      : `第 ${state.round} 輪・${state.phase === 'DESCRIBE' ? '描述中' : state.phase === 'PK_VOTE' ? 'PK 投票' : '投票中'}`;
+
+  return (
+    <>
+      <MiniShell
+        title="誰是臥底"
+        subtitle={subtitle}
+        seats={state.seats}
+        selfId={state.selfId}
+        messages={state.messages}
+        deadIds={dead}
+        flagOf={(s) => {
+          if (state.phase === 'WAITING') return s.ready ? '已準備' : '未準備';
+          if (state.revealed[s.playerId]) return state.revealed[s.playerId] === 'undercover' ? '臥底' : '平民';
+          if (state.currentSpeakerId === s.playerId) return '描述中';
+          if (voting && state.votedIds.includes(s.playerId)) return '已投票';
+          return alive.has(s.playerId) ? '存活' : null;
+        }}
+        onPickSeat={(s) => typedSocket.emit('uc_vote', { targetId: s.playerId }, ack)}
+        pickable={(s) => voting && !iVoted && alive.has(state.selfId) && alive.has(s.playerId)
+          && s.playerId !== state.selfId
+          && (state.phase !== 'PK_VOTE' || state.pkCandidates.includes(s.playerId))}
+        isHost={isHost}
+        canKick={state.phase === 'WAITING'}
+        onKick={(s) => typedSocket.emit('uc_kick', { playerId: s.playerId }, ack)}
+        onBackToHub={onBackToHub}
+        onLeave={onLeave}
+        onCloseRoom={() => typedSocket.emit('uc_close', ack)}
+        onShowManual={() => setShowManual(true)}
+        muteButton={muteButton}
+      >
+        {error && <p className="hint-bad">{error}</p>}
+        {state.myWord && state.phase !== 'GAME_OVER' && (
+          <p className="mini-myword">你的詞：<strong>{state.myWord}</strong>（不可直接說出來）</p>
+        )}
+        {state.phase === 'WAITING' && (
+          <>
+            <p className="dock-prompt">{state.startBlockReason ?? '人數與準備都符合，可以開局。'}</p>
+            <div className="dock-actions dock-main-actions">
+              <button type="button" className={me?.ready ? 'btn btn-ghost' : 'btn btn-primary'}
+                onClick={() => typedSocket.emit('uc_ready', { ready: !me?.ready })}>
+                {me?.ready ? '取消準備' : '準備'}
+              </button>
+              {isHost && (
+                <>
+                  <button type="button" className="btn" onClick={() => typedSocket.emit('uc_fill_ai', ack)}>AI 補位</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => typedSocket.emit('uc_clear_ai', ack)}>移除 AI</button>
+                  <button type="button" className="btn btn-primary" disabled={!state.canStart}
+                    onClick={() => typedSocket.emit('uc_start', ack)}>開局</button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+        {state.phase === 'DESCRIBE' && (
+          myTurn ? (
+            <form className="chat-form composer" onSubmit={describe}>
+              <input className="text-input" value={text} onChange={(e) => setText(e.target.value)}
+                placeholder="一句話描述你的詞（不可說出詞）" maxLength={80} autoFocus />
+              <button type="submit" className="btn btn-primary" disabled={!text.trim()}>送出描述</button>
+            </form>
+          ) : (
+            <p className="dock-prompt">等 {speaker?.nickname ?? '玩家'} 描述…</p>
+          )
+        )}
+        {voting && (
+          <div className="dock-actions dock-main-actions">
+            <p className="dock-prompt">
+              {!alive.has(state.selfId) ? '你已出局，看大家投票。'
+                : iVoted ? `已投票，等其他人（${state.votedIds.length}/${state.aliveIds.length}）。`
+                : '點上方頭像投你懷疑的臥底，或棄票。'}
+            </p>
+            {alive.has(state.selfId) && !iVoted && (
+              <button type="button" className="btn btn-ghost"
+                onClick={() => typedSocket.emit('uc_vote', { targetId: null }, ack)}>棄票</button>
+            )}
+          </div>
+        )}
+        {state.phase === 'GAME_OVER' && (
+          <div className="dock-actions dock-main-actions">
+            <p className="dock-prompt">
+              {state.winner === 'civilian' ? '平民獲勝！' : '臥底獲勝！'}
+              {state.finalReveal && ` 平民詞「${state.finalReveal.civilianWord}」、臥底詞「${state.finalReveal.undercoverWord}」。`}
+            </p>
+            {isHost && (
+              <button type="button" className="btn btn-primary" onClick={() => typedSocket.emit('uc_reset', ack)}>回大廳再開一局</button>
+            )}
+          </div>
+        )}
+        {!myTurn && (
+          <form className="chat-form composer" onSubmit={sendChat}>
+            <input className="text-input" value={chat} onChange={(e) => setChat(e.target.value)}
+              placeholder="聊天…" maxLength={200} />
+            <button type="submit" className="btn" disabled={!chat.trim()}>送出</button>
+          </form>
+        )}
+      </MiniShell>
+      {showManual && <DocOverlay title="誰是臥底說明" markdown={manualMd} onClose={() => setShowManual(false)} />}
+    </>
+  );
+}

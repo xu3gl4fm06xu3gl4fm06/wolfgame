@@ -19,7 +19,7 @@ test('V18-1 版權入口只有一個，在遊戲選擇頁最下面，遊戲裡�
 
 test('V18-2 版權內容單一份，分遊戲室／狼人殺／即將推出遊戲三段', () => {
   const cr = read('src/content/copyright.md');
-  const heads = ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明'];
+  const heads = ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 誰是臥底、大富翁與即將推出遊戲版權聲明'];
   for (const h of heads) assert.equal(cr.split(h).length - 1, 1, `${h} 只能出現一次`);
   assert.ok(cr.indexOf(heads[0]) < cr.indexOf(heads[1]) && cr.indexOf(heads[1]) < cr.indexOf(heads[2]), '三段順序');
   const hubPart = cr.slice(cr.indexOf(heads[0]), cr.indexOf(heads[1]));

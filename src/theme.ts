@@ -41,6 +41,9 @@ export function applyTheme(id: string): ThemeDef {
   const theme = themeById(id);
   document.documentElement.dataset.theme = theme.id;
   document.documentElement.style.colorScheme = theme.mode;
+  // 同步 meta color-scheme：只寫 dark 會讓手機瀏覽器對淺色主題套 auto-dark 強制變暗。
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
+  if (meta) meta.content = theme.mode;
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme.id);
   } catch {

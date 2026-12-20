@@ -2741,3 +2741,67 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
 .btn-primary:disabled { background: var(--panel-2); color: var(--ink-soft); }
 *::-webkit-scrollbar-thumb { background: var(--panel-2); }
 .game-card { box-shadow: 0 8px 0 rgba(0,0,0,.18); }
+
+/* V39 誰是臥底＋大富翁：實色、主題 token、手機優先 */
+.mini-myword {
+  margin: 0 0 8px; padding: 10px 14px; border-radius: var(--radius-card);
+  background: var(--warn-soft); color: var(--on-warn-soft); font-weight: 800; text-align: center;
+}
+.mini-chip-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  background: none; border: none; padding: 0; font: inherit; color: inherit; width: 100%;
+}
+.mini-chip-btn:active { transform: scale(.94); }
+.player-chip.mini-picked { background: var(--primary); color: var(--on-primary); }
+.mp-board-wrap {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap;
+}
+.mp-my-money { font-weight: 900; color: var(--ink); }
+.mp-dice-row { display: inline-flex; gap: 6px; }
+.mp-dice {
+  display: inline-grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr);
+  width: 34px; height: 34px; padding: 5px; border-radius: 8px;
+  background: var(--panel); box-shadow: 0 3px 0 rgba(0,0,0,.25);
+  animation: mp-dice-in .3s ease-out;
+}
+.mp-pip { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); align-self: center; justify-self: center; }
+@keyframes mp-dice-in { from { transform: rotate(-14deg) scale(.7); } to { transform: none; } }
+.mp-board {
+  display: grid; grid-template-columns: repeat(9, 1fr); grid-template-rows: repeat(9, 1fr);
+  gap: 2px; width: min(94vw, 400px, 42dvh); aspect-ratio: 1; margin: 0 auto 10px;
+}
+.mp-tile {
+  position: relative; border-radius: 5px; background: var(--panel-2); color: var(--ink);
+  padding: 2px; overflow: hidden; display: flex; flex-direction: column; align-items: center;
+  font-size: .52rem; line-height: 1.15; font-weight: 700; text-align: center;
+}
+.mp-tile::before {
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 22%;
+  background: var(--surface-3);
+}
+.mp-g-tea::before { background: var(--good); }
+.mp-g-harbor::before { background: var(--primary); }
+.mp-g-oldtown::before { background: var(--warn); }
+.mp-g-campus::before { background: var(--link); }
+.mp-g-market::before { background: var(--danger); }
+.mp-g-hillside::before { background: var(--god); }
+.mp-g-summit::before { background: var(--ink); }
+.mp-tile-name { margin-top: 24%; word-break: break-all; }
+.mp-tile-price { color: var(--ink-soft); font-weight: 600; }
+.mp-tile-pending { outline: 3px solid var(--primary); outline-offset: -3px; }
+.mp-owner { position: absolute; bottom: 2px; left: 2px; width: 9px; height: 9px; border-radius: 3px; }
+.mp-houses { position: absolute; bottom: 1px; right: 2px; font-size: .5rem; color: var(--danger); font-weight: 900; }
+.mp-pawns { position: absolute; bottom: 11px; left: 0; right: 0; display: flex; justify-content: center; gap: 2px; }
+.mp-pawn { width: 10px; height: 10px; border-radius: 50%; box-shadow: 0 1px 0 rgba(0,0,0,.4); }
+.mp-board-center {
+  grid-row: 3 / 8; grid-column: 3 / 8; border-radius: 14px;
+  background: var(--bg-head); color: var(--head-text);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  font-weight: 800; text-align: center; padding: 8px;
+}
+.mp-board-center strong { font-size: 1.3rem; font-family: "Noto Serif TC", "Songti TC", serif; }
+.mp-roll-btn { font-size: 1.1rem; padding: 14px 34px; }
+@media (max-width: 560px) {
+  .mp-tile { font-size: .46rem; }
+  .mp-board { width: min(94vw, 38dvh); }
+}

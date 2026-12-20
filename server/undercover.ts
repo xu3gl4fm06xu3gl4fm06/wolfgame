@@ -1,0 +1,193 @@
+// 誰是臥底：狀態機＋純規則（可單元測試）。AI 決策在 games.ts 驅動。
+import type { MiniMessage, MiniSeat, UcPhase, UcPublicState } from '../shared/types.js';
+import { UC_WORD_PAIRS } from './undercoverWords.js';
+
+export const UC_MIN = 4;
+export const UC_MAX = 10;
+
+export interface UcRoom {
+  phase: UcPhase;
+  seats: MiniSeat[];
+  words: Record<string, string>;
+  undercoverIds: Set<string>;
+  civilianWord: string;
+  undercoverWord: string;
+  round: number;
+  describeQueue: string[];
+  describedIds: string[];
+  aliveIds: Set<string>;
+  revealed: Record<string, 'undercover' | 'civilian'>;
+  votes: Record<string, string | null>;
+  pkCandidates: string[];
+  pkDone: boolean;
+  winner: 'civilian' | 'undercover' | null;
+  messages: MiniMessage[];
+  notes: Record<string, string>;
+}
+
+export function createUcRoom(): UcRoom {
+  return {
+    phase: 'WAITING', seats: [], words: {}, undercoverIds: new Set(),
+    civilianWord: '', undercoverWord: '', round: 0, describeQueue: [],
+    describedIds: [], aliveIds: new Set(), revealed: {}, votes: {},
+    pkCandidates: [], pkDone: false, winner: null, messages: [], notes: {},
+  };
+}
+
+export function ucUndercoverCount(n: number): number { return n >= 7 ? 2 : 1; }
+
+export function ucCanStart(room: UcRoom): { ok: boolean; reason: string | null } {
+  if (room.phase !== 'WAITING') return { ok: false, reason: '對局進行中' };
+  if (room.seats.length < UC_MIN) return { ok: false, reason: `至少 ${UC_MIN} 人才能開局（目前 ${room.seats.length} 人）` };
+  if (room.seats.some((s) => !s.isAi && !s.ready)) return { ok: false, reason: '還有真人沒準備' };
+  return { ok: true, reason: null };
+}
+
+export function ucStart(room: UcRoom, rng: () => number = Math.random): void {
+  const pair = UC_WORD_PAIRS[Math.floor(rng() * UC_WORD_PAIRS.length)]!;
+  // 平民/臥底詞隨機對調，避免查表知道哪邊是平民詞。
+  const swap = rng() < 0.5;
+  room.civilianWord = swap ? pair[1] : pair[0];
+  room.undercoverWord = swap ? pair[0] : pair[1];
+  const ids = room.seats.map((s) => s.playerId);
+  const shuffled = [...ids].sort(() => rng() - 0.5);
+  room.undercoverIds = new Set(shuffled.slice(0, ucUndercoverCount(ids.length)));
+  room.words = {};
+  for (const id of ids) room.words[id] = room.undercoverIds.has(id) ? room.undercoverWord : room.civilianWord;
+  room.aliveIds = new Set(ids);
+  room.revealed = {};
+  room.round = 1;
+  room.winner = null;
+  room.notes = {};
+  ucBeginDescribe(room);
+}
+
+export function ucBeginDescribe(room: UcRoom): void {
+  room.phase = 'DESCRIBE';
+  room.describeQueue = room.seats.map((s) => s.playerId).filter((id) => room.aliveIds.has(id));
+  room.describedIds = [];
+  room.votes = {};
+  room.pkCandidates = [];
+  room.pkDone = false;
+}
+
+export function ucCurrentSpeaker(room: UcRoom): string | null {
+  return room.phase === 'DESCRIBE' ? room.describeQueue[0] ?? null : null;
+}
+
+/** 描述含自己的詞視為違規（直接說出詞）。 */
+export function ucDescribeValid(room: UcRoom, playerId: string, text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 80) return false;
+  const word = room.words[playerId];
+  if (word && t.includes(word)) return false;
+  return true;
+}
+
+export function ucApplyDescribe(room: UcRoom, playerId: string): boolean {
+  if (ucCurrentSpeaker(room) !== playerId) return false;
+  room.describeQueue.shift();
+  room.describedIds.push(playerId);
+  if (room.describeQueue.length === 0) {
+    room.phase = 'VOTE';
+    room.votes = {};
+  }
+  return true;
+}
+
+export function ucVoteTargets(room: UcRoom, voterId: string): string[] {
+  const base = room.phase === 'PK_VOTE' ? room.pkCandidates : [...room.aliveIds];
+  return base.filter((id) => id !== voterId && room.aliveIds.has(id));
+}
+
+export type UcVoteOutcome =
+  | { kind: 'waiting' }
+  | { kind: 'pk'; candidates: string[] }
+  | { kind: 'eliminated'; playerId: string }
+  | { kind: 'none' };
+
+export function ucApplyVote(room: UcRoom, voterId: string, targetId: string | null): UcVoteOutcome {
+  if (room.phase !== 'VOTE' && room.phase !== 'PK_VOTE') return { kind: 'waiting' };
+  if (!room.aliveIds.has(voterId)) return { kind: 'waiting' };
+  if (targetId !== null && !ucVoteTargets(room, voterId).includes(targetId)) return { kind: 'waiting' };
+  room.votes[voterId] = targetId;
+  const alive = [...room.aliveIds];
+  if (!alive.every((id) => id in room.votes)) return { kind: 'waiting' };
+  return ucResolveVotes(room);
+}
+
+export function ucResolveVotes(room: UcRoom): UcVoteOutcome {
+  const tally = new Map<string, number>();
+  for (const t of Object.values(room.votes)) {
+    if (t) tally.set(t, (tally.get(t) ?? 0) + 1);
+  }
+  if (tally.size === 0) {
+    ucNextRound(room);
+    return { kind: 'none' };
+  }
+  const max = Math.max(...tally.values());
+  const top = [...tally.entries()].filter(([, n]) => n === max).map(([id]) => id);
+  if (top.length > 1) {
+    if (room.phase === 'VOTE' && !room.pkDone) {
+      room.phase = 'PK_VOTE';
+      room.pkCandidates = top;
+      room.pkDone = true;
+      room.votes = {};
+      return { kind: 'pk', candidates: top };
+    }
+    ucNextRound(room);
+    return { kind: 'none' };
+  }
+  const out = top[0]!;
+  room.aliveIds.delete(out);
+  room.revealed[out] = room.undercoverIds.has(out) ? 'undercover' : 'civilian';
+  const winner = ucWinner(room);
+  if (winner) {
+    room.winner = winner;
+    room.phase = 'GAME_OVER';
+  } else {
+    ucNextRound(room);
+  }
+  return { kind: 'eliminated', playerId: out };
+}
+
+export function ucNextRound(room: UcRoom): void {
+  room.round += 1;
+  ucBeginDescribe(room);
+}
+
+export function ucWinner(room: UcRoom): 'civilian' | 'undercover' | null {
+  const aliveUc = [...room.aliveIds].filter((id) => room.undercoverIds.has(id)).length;
+  const aliveCiv = room.aliveIds.size - aliveUc;
+  if (aliveUc === 0) return 'civilian';
+  if (aliveUc >= aliveCiv) return 'undercover';
+  return null;
+}
+
+export function ucProject(room: UcRoom, selfId: string): UcPublicState {
+  const can = ucCanStart(room);
+  return {
+    phase: room.phase,
+    seats: room.seats.map((s) => ({ ...s })),
+    selfId,
+    myWord: room.phase === 'WAITING' ? null : room.words[selfId] ?? null,
+    round: room.round,
+    currentSpeakerId: ucCurrentSpeaker(room),
+    describedIds: [...room.describedIds],
+    aliveIds: [...room.aliveIds],
+    revealed: { ...room.revealed },
+    votedIds: Object.keys(room.votes),
+    pkCandidates: [...room.pkCandidates],
+    winner: room.winner,
+    finalReveal: room.phase === 'GAME_OVER'
+      ? {
+          undercoverIds: [...room.undercoverIds],
+          civilianWord: room.civilianWord,
+          undercoverWord: room.undercoverWord,
+        }
+      : null,
+    messages: room.messages.slice(-120),
+    canStart: can.ok,
+    startBlockReason: can.reason,
+  };
+}

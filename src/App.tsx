@@ -8,6 +8,8 @@ import type {
   ErrorPayload,
   RoomClosedPayload,
   KickedPayload,
+  UcPublicState,
+  MpPublicState,
 } from '../shared/types.js';
 import Entry from './views/Entry.js';
 import DocOverlay from './components/DocOverlay.js';
@@ -17,8 +19,10 @@ import copyrightMd from './content/copyright.md?raw';
 import Lobby from './views/Lobby.js';
 import Game from './views/Game.js';
 import GameHub from './views/GameHub.js';
+import Undercover from './views/Undercover.js';
+import Monopoly from './views/Monopoly.js';
 
-type View = 'entry' | 'hub' | 'lobby' | 'game';
+type View = 'entry' | 'hub' | 'lobby' | 'game' | 'undercover' | 'monopoly';
 type AuthPhase = 'idle' | 'loggingIn' | 'joining';
 
 const HEARTBEAT_MS = 10 * 60 * 1000; // 15.6 保活：僅 WAITING 時每 10 分鐘一次
@@ -58,6 +62,9 @@ export default function App() {
   const [entryKey, setEntryKey] = useState(0);
   // V11：登入先進遊戲室，點狼人殺卡才進大廳；對局中一律直接回遊戲。
   const [enteredWolf, setEnteredWolf] = useState(false);
+  const [ucState, setUcState] = useState<UcPublicState | null>(null);
+  const [mpState, setMpState] = useState<MpPublicState | null>(null);
+  const viewRef = useRef<View>('entry');
   const enteredWolfRef = useRef(false);
   enteredWolfRef.current = enteredWolf;
 
@@ -65,6 +72,7 @@ export default function App() {
   const autoSeatedRef = useRef(false);
   const autoReadyRef = useRef(false);
 
+  viewRef.current = view;
   const stateRef = useRef<PublicState | null>(null);
   stateRef.current = state;
   const joinedRef = useRef(false);
@@ -98,6 +106,8 @@ export default function App() {
       joinedRef.current = false;
       setJoined(false);
       setState(null);
+      setUcState(null);
+      setMpState(null);
       setView('entry');
       setErrorMsg(null);
       setAuth('idle');
@@ -188,6 +198,13 @@ export default function App() {
     });
   }, []);
 
+  const handleLeaveMini = useCallback((game: 'undercover' | 'monopoly') => {
+    typedSocket.emit(game === 'undercover' ? 'uc_leave' : 'mp_leave', (ack) => {
+      if (ack?.ok) setView('hub');
+      else setErrorMsg(ack?.error?.message ?? '無法離開，請稍後再試');
+    });
+  }, []);
+
   const handleKickPlayer = useCallback((playerId: string) => {
     typedSocket.emit('kick_player', { playerId }, (ack) => {
       if (!ack?.ok) setErrorMsg(ack?.error?.message ?? '無法踢出成員，請稍後再試');
@@ -251,6 +268,8 @@ export default function App() {
 
     const onState = (p: PublicState) => {
       setState(p);
+      // 正在誰是臥底/大富翁畫面時，狼人殺狀態不把人拉走。
+      if (viewRef.current === 'undercover' || viewRef.current === 'monopoly') return;
       setErrorMsg(null); // Bug 17：清掉舊錯誤橫幅
       if (joinedRef.current || p.phase !== 'WAITING') {
         const seated = p.seats.some((s) => s.playerId === p.self.playerId);
@@ -280,6 +299,17 @@ export default function App() {
       autoSeatedRef.current = false; autoReadyRef.current = false;
       setView('hub');
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message || '你已被主持人移出狼人殺大廳', ts: Date.now() });
+    };
+
+    const onUcState = (p: UcPublicState) => setUcState(p);
+    const onMpState = (p: MpPublicState) => setMpState(p);
+    const onMiniClosed = (p: { game: 'undercover' | 'monopoly'; message: string }) => {
+      if (viewRef.current === p.game) setView('hub');
+      showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message, ts: Date.now() });
+    };
+    const onMiniKicked = (p: { game: 'undercover' | 'monopoly'; message: string }) => {
+      if (viewRef.current === p.game) setView('hub');
+      showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message, ts: Date.now() });
     };
 
     const onError = (p: ErrorPayload) => {
@@ -327,6 +357,10 @@ export default function App() {
     typedSocket.on('your_turn', onYourTurn);
     typedSocket.on('error', onError);
     typedSocket.on('heartbeat_ack', onHeartbeatAck);
+    typedSocket.on('uc_state', onUcState);
+    typedSocket.on('mp_state', onMpState);
+    typedSocket.on('mini_closed', onMiniClosed);
+    typedSocket.on('mini_kicked', onMiniKicked);
 
     // 若掛載時連線已建立（StrictMode 二次 mount / HMR），補發一次 join。
     if (socket.connected) typedSocket.emit('join', {});
@@ -347,6 +381,10 @@ export default function App() {
       typedSocket.off('your_turn', onYourTurn);
       typedSocket.off('error', onError);
       typedSocket.off('heartbeat_ack', onHeartbeatAck);
+      typedSocket.off('uc_state', onUcState);
+      typedSocket.off('mp_state', onMpState);
+      typedSocket.off('mini_closed', onMiniClosed);
+      typedSocket.off('mini_kicked', onMiniKicked);
     };
   }, [showToast, setAuth, resetToEntry]);
 
@@ -387,7 +425,7 @@ export default function App() {
       return;
     }
     if (!state) return;
-    setBgmScene(view === 'hub' ? 'hub' : view === 'lobby' ? 'wolfLobby' : 'wolfGame');
+    setBgmScene(view === 'lobby' ? 'wolfLobby' : view === 'game' ? 'wolfGame' : 'hub');
   }, [joined, state, view]);
 
   // V20 presence：畫面切換時回報位置，讓主頁狼人殺卡只算已進大廳的其他玩家。
@@ -396,6 +434,7 @@ export default function App() {
     if (!joined || !connected) return;
     if (view === 'hub') typedSocket.emit('set_presence', { location: 'hub' });
     else if (view === 'lobby' || view === 'game') typedSocket.emit('set_presence', { location: 'wolf' });
+    else if (view === 'undercover' || view === 'monopoly') typedSocket.emit('set_presence', { location: view });
   }, [joined, connected, view]);
 
   const renderToast = toast && (
@@ -469,6 +508,18 @@ export default function App() {
                 }
               });
             }}
+            onEnterUndercover={() => {
+              typedSocket.emit('uc_enter', (ack) => {
+                if (ack?.ok) setView('undercover');
+                else showToast({ channel: 'system_log', senderId: null, nickname: '誰是臥底', text: ack?.error?.message ?? '對局進行中', ts: Date.now() });
+              });
+            }}
+            onEnterMonopoly={() => {
+              typedSocket.emit('mp_enter', (ack) => {
+                if (ack?.ok) setView('monopoly');
+                else showToast({ channel: 'system_log', senderId: null, nickname: '大富翁', text: ack?.error?.message ?? '對局進行中', ts: Date.now() });
+              });
+            }}
             onLeaveRoom={handleLeaveRoom}
             onShowCopyright={() => setShowCopyright(true)}
             muteButton={hubControls}
@@ -481,6 +532,20 @@ export default function App() {
             onBackToHub={() => { enteredWolfRef.current = false; setEnteredWolf(false); setView('hub'); }}
             onKickPlayer={handleKickPlayer}
             muteButton={wolfControls}
+          />
+        ) : view === 'undercover' && ucState ? (
+          <Undercover
+            state={ucState}
+            onBackToHub={() => setView('hub')}
+            onLeave={() => handleLeaveMini('undercover')}
+            muteButton={hubControls}
+          />
+        ) : view === 'monopoly' && mpState ? (
+          <Monopoly
+            state={mpState}
+            onBackToHub={() => setView('hub')}
+            onLeave={() => handleLeaveMini('monopoly')}
+            muteButton={hubControls}
           />
         ) : (
           <Game

@@ -6,6 +6,8 @@ import RoomLogo from '../components/RoomLogo.js';
 interface Props {
   state: PublicState;
   onEnterWolf: () => void;
+  onEnterUndercover: () => void;
+  onEnterMonopoly: () => void;
   onLeaveRoom: () => void;
   onShowCopyright?: () => void;
   muteButton?: ReactNode;
@@ -15,10 +17,71 @@ interface Props {
 // 大狼頭立繪）；即將推出卡只寫「即將推出」，用不同色場景剪影撐設計感，
 // 按了搖晃＋提示但不進場。
 const COMING = [
-  { id: 'soon-1', cls: 'game-card-soon-1' },
-  { id: 'soon-2', cls: 'game-card-soon-2' },
   { id: 'soon-3', cls: 'game-card-soon-3' },
 ] as const;
+
+/** 誰是臥底場景：三張臉孔剪影＋中間一張戴面具，實色跟主題走。 */
+function UndercoverScene() {
+  return (
+    <span className="game-scene game-scene-soon" aria-hidden="true">
+      <svg viewBox="0 0 400 130" preserveAspectRatio="xMidYMid slice" className="game-scene-svg">
+        <rect width="400" height="130" fill="var(--scene-sky)" />
+        <path d="M60 24 L63 32 L71 32 L65 37 L67 45 L60 40 L53 45 L55 37 L49 32 L57 32 Z" fill="var(--scene-star)" />
+        <path d="M0 130 L0 104 L90 84 L190 106 L290 82 L400 100 L400 130 Z" fill="var(--scene-forest)" />
+        {/* 左臉 */}
+        <circle cx="120" cy="62" r="34" fill="var(--scene-mountain)" />
+        <circle cx="108" cy="56" r="5" fill="var(--scene-sky)" />
+        <circle cx="132" cy="56" r="5" fill="var(--scene-sky)" />
+        <path d="M106 78 L134 78 L120 88 Z" fill="var(--scene-sky)" />
+        {/* 中間面具臉（臥底） */}
+        <circle cx="210" cy="54" r="40" fill="var(--god)" />
+        <path d="M172 44 L248 44 L238 68 L210 60 L182 68 Z" fill="var(--on-god)" />
+        <circle cx="194" cy="54" r="5" fill="var(--god)" />
+        <circle cx="226" cy="54" r="5" fill="var(--god)" />
+        <path d="M196 82 L224 82 L210 92 Z" fill="var(--on-god)" />
+        {/* 右臉 */}
+        <circle cx="300" cy="62" r="34" fill="var(--scene-mountain)" />
+        <circle cx="288" cy="56" r="5" fill="var(--scene-sky)" />
+        <circle cx="312" cy="56" r="5" fill="var(--scene-sky)" />
+        <path d="M286 78 L314 78 L300 88 Z" fill="var(--scene-sky)" />
+      </svg>
+    </span>
+  );
+}
+
+/** 大富翁場景：環形棋盤俯視＋骰子＋房子，實色跟主題走。 */
+function MonopolyScene() {
+  const cells: [number, number][] = [];
+  for (let i = 0; i < 8; i += 1) cells.push([250 + i * 18, 96]);
+  for (let i = 0; i < 5; i += 1) cells.push([376, 78 - i * 18]);
+  for (let i = 0; i < 8; i += 1) cells.push([376 - i * 18, 6]);
+  for (let i = 0; i < 5; i += 1) cells.push([250, 24 + i * 18]);
+  const groupColors = ['var(--good)', 'var(--primary)', 'var(--danger)', 'var(--god)', 'var(--warn)', 'var(--link)'];
+  return (
+    <span className="game-scene game-scene-soon" aria-hidden="true">
+      <svg viewBox="0 0 400 130" preserveAspectRatio="xMidYMid slice" className="game-scene-svg">
+        <rect width="400" height="130" fill="var(--scene-sky)" />
+        <path d="M0 130 L0 104 L90 84 L190 106 L290 82 L400 100 L400 130 Z" fill="var(--scene-forest)" />
+        {/* 房子 */}
+        <path d="M52 96 L52 62 L88 38 L124 62 L124 96 Z" fill="var(--scene-mountain)" />
+        <path d="M42 64 L88 32 L134 64 L122 64 L88 42 L54 64 Z" fill="var(--danger)" />
+        <rect x="78" y="72" width="20" height="24" fill="var(--scene-sky)" />
+        {/* 骰子 */}
+        <rect x="146" y="52" width="52" height="52" rx="10" fill="var(--panel)" />
+        <circle cx="160" cy="66" r="6" fill="var(--danger)" />
+        <circle cx="184" cy="66" r="6" fill="var(--ink)" />
+        <circle cx="172" cy="78" r="6" fill="var(--ink)" />
+        <circle cx="160" cy="90" r="6" fill="var(--ink)" />
+        <circle cx="184" cy="90" r="6" fill="var(--danger)" />
+        {/* 環形棋盤格 */}
+        {cells.map(([x, y], i) => (
+          <rect key={i} x={x} y={y} width="16" height="16" rx="3"
+            fill={i % 4 === 0 ? groupColors[Math.floor(i / 4) % groupColors.length] : 'var(--panel)'} />
+        ))}
+      </svg>
+    </span>
+  );
+}
 
 /** 狼人殺卡場景：夜空、殘月、星、遠山、松林剪影，狼頭立繪壓在右側。 */
 function WolfScene() {
@@ -60,7 +123,7 @@ function SoonScene() {
   );
 }
 
-export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyright, muteButton }: Props) {
+export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnterMonopoly, onLeaveRoom, onShowCopyright, muteButton }: Props) {
   // V20：只算已進入狼人殺等待大廳的其他玩家（伺服端 projectStateFor 計算），
   // 不把自己與還在主頁選遊戲的人算進去。
   const waiting = state.wolfLobbyWaitingCount ?? 0;
@@ -98,6 +161,26 @@ export default function GameHub({ state, onEnterWolf, onLeaveRoom, onShowCopyrig
             <span className="game-card-name">狼人殺</span>
             <span className="game-card-desc"><span>找狼、跳預言家、投票放逐。</span><span>真人＋AI 陪玩，5～10 人派對局。</span></span>
             <span className="game-card-cta">{inGame ? '回到對局 →' : '進入大廳 →'}</span>
+          </span>
+        </button>
+
+        <button type="button" className="game-card game-card-coming game-card-soon-1" onClick={onEnterUndercover}>
+          <UndercoverScene />
+          <span className="game-card-body game-card-body-soon">
+            <span className="game-card-tag">{state.ucInGame ? '對局進行中' : state.ucLobbyWaitingCount > 0 ? `${state.ucLobbyWaitingCount} 人在大廳等你` : '現在可開局'}</span>
+            <span className="game-card-name">誰是臥底</span>
+            <span className="game-card-desc"><span>一人拿到不一樣的詞，描述、抓人、裝沒事。</span><span>真人＋AI 陪玩，4～10 人。</span></span>
+            <span className="game-card-cta">{state.ucInGame ? '回到對局 →' : '進入大廳 →'}</span>
+          </span>
+        </button>
+
+        <button type="button" className="game-card game-card-coming game-card-soon-2" onClick={onEnterMonopoly}>
+          <MonopolyScene />
+          <span className="game-card-body game-card-body-soon">
+            <span className="game-card-tag">{state.mpInGame ? '對局進行中' : state.mpLobbyWaitingCount > 0 ? `${state.mpLobbyWaitingCount} 人在大廳等你` : '現在可開局'}</span>
+            <span className="game-card-name">大富翁</span>
+            <span className="game-card-desc"><span>買地、蓋房、收租金，讓對手破產。</span><span>真人＋AI 陪玩，2～6 人。</span></span>
+            <span className="game-card-cta">{state.mpInGame ? '回到對局 →' : '進入大廳 →'}</span>
           </span>
         </button>
 

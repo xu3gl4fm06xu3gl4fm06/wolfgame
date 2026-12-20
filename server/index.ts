@@ -37,6 +37,8 @@ import {
   aiShouldActNow, publicAiRoster, seatedAiPersonaIds, resetAiMemory,
 } from './ai.js';
 import { smallNightActors } from './game.js';
+import { GamesManager } from './games.js';
+import { setHubCountsProvider } from './state.js';
 
 interface SocketData {
   playerId?: string;
@@ -316,6 +318,27 @@ const engine = new GodEngine({
   onPhaseEntered: (phase) => driveAi(phase),
 });
 const guardDeps = { io, engine };
+
+// 誰是臥底＋大富翁房間管理（與狼人殺互斥：對局中擋下，等待中自動離座）。
+const games = new GamesManager({
+  io,
+  getSocketIds: () => socketIds,
+  addSocketId,
+  wolfInGameSeated: (pid) => getState().phase !== 'WAITING' && getState().phase !== 'GAME_OVER'
+    && findSeatByPlayerId(getState(), pid) !== undefined,
+  releaseWolfSeat: (pid) => {
+    const state = getState();
+    const seat = findSeatByPlayerId(state, pid);
+    if (seat && (state.phase === 'WAITING' || state.phase === 'GAME_OVER')) {
+      const { index, isHost } = seat;
+      releaseSeat(seat);
+      compactSeatsAfterExit(state, index, isHost);
+      clearSeatTtl(pid);
+    }
+  },
+  broadcastWolf: () => broadcaster.broadcast(),
+});
+setHubCountsProvider((pid) => games.hubCounts(pid));
 
 // ---------------------------------------------------------------------------
 // V3 / 第 20 項：AI 陪玩驅動
@@ -688,6 +711,7 @@ function hardResetRoom(reason: 'host_closed' | 'idle_reset'): void {
   clearRevokedSessions();
   resetAiMemory();
   resetState();
+  games.resetAll();
   socketIds.clear();
   const message = reason === 'host_closed'
     ? '主持人已關閉房間，請重新登入'
@@ -710,6 +734,7 @@ if (!IS_PROD) {
     clearRevokedSessions();
     resetState();
     resetAiMemory();
+    games.resetAll();
     resetBanForTest();
     socketIds.clear();
     res.status(200).json({ ok: true });
@@ -789,6 +814,7 @@ function detachPlayer(playerId: string): void {
       sock.disconnect(true);
     }
   });
+  games.onDetach(playerId);
   broadcaster.broadcast();
   maybeScheduleIdle();
   if (seat?.aiTakeover) driveAi(state.phase);
@@ -924,6 +950,7 @@ io.on('connection', (socket) => {
       socket.emit('joined', { playerId: pid, nickname: nick, resumed });
       replyAck(ack, { ok: true });
       emitStateTo(socket.id, pid);
+      games.sendStatesTo(socket.id, pid);
       broadcaster.broadcast();
       cancelIdleTimer();
       clearSeatTtl(pid);
@@ -975,6 +1002,19 @@ io.on('connection', (socket) => {
     if (!pid || !nick) { replyAck(ack, { ok: false, error: { code: 'NO_SESSION', message: '尚未登入' } }); return; }
     const state = getState();
     if (findSeatByPlayerId(state, pid)) { replyAck(ack, { ok: true }); emitStateTo(socket.id, pid); return; }
+    // 同時只能在一款遊戲：臥底/大富翁對局中擋下，等待中自動離開該座位。
+    for (const [room, name, leave] of [
+      [games.uc, '誰是臥底', () => games.ucLeave(pid)],
+      [games.mp, '大富翁', () => games.mpLeave(pid)],
+    ] as const) {
+      if (room.seats.some((x) => x.playerId === pid)) {
+        if (room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
+          replyAck(ack, { ok: false, error: { code: 'GAME_IN_PROGRESS', message: `你正在${name}對局中，先打完再來` } });
+          return;
+        }
+        leave();
+      }
+    }
     if (state.phase !== 'WAITING' && !(state.phase === 'GAME_OVER' && !anySeatedOnline())) {
       replyAck(ack, { ok: false, error: { code: 'GAME_IN_PROGRESS', message: '遊戲進行中' } });
       return;
@@ -1295,7 +1335,7 @@ io.on('connection', (socket) => {
     const state = getState();
     const seat = findSeatByPlayerId(state, playerId);
     if (!seat) return;
-    const loc = data.location === 'wolf' ? 'wolf' : 'hub';
+    const loc = (['wolf', 'undercover', 'monopoly'] as const).includes(data.location) ? data.location : 'hub';
     if (seat.presence !== loc) {
       seat.presence = loc;
       broadcaster.broadcast();
@@ -1634,6 +1674,44 @@ io.on('connection', (socket) => {
     broadcaster.broadcastMessage(msg);
   }));
 
+  // ---- 誰是臥底 / 大富翁 ----
+  const mini = (fn: (pid: string, nick: string, payload: any) => unknown) => (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
+    const pid = socket.data.playerId;
+    const nick = socket.data.nickname;
+    if (!pid || !nick) { replyAck(ack, { ok: false, error: { code: 'NO_SESSION', message: '尚未登入' } }); return; }
+    const result = fn(pid, nick, payload ?? {});
+    if (result && typeof result === 'object' && 'ok' in (result as object)) replyAck(ack, result);
+  };
+  on('uc_enter', mini((pid, nick) => games.ucEnter(pid, nick, socket.id)));
+  on('uc_leave', mini((pid) => games.ucLeave(pid)));
+  on('uc_ready', mini((pid, _n, p) => games.ucReady(pid, p.ready === true)));
+  on('uc_fill_ai', mini((pid) => games.ucFillAi(pid)));
+  on('uc_clear_ai', mini((pid) => games.ucClearAi(pid)));
+  on('uc_start', mini((pid) => games.ucStartGame(pid)));
+  on('uc_describe', mini((pid, _n, p) => games.ucDescribe(pid, String(p.text ?? ''))));
+  on('uc_vote', mini((pid, _n, p) => games.ucVote(pid, typeof p.targetId === 'string' ? p.targetId : null)));
+  on('uc_chat', mini((pid, _n, p) => games.ucChat(pid, String(p.text ?? ''))));
+  on('uc_kick', mini((pid, _n, p) => games.ucKick(pid, String(p.playerId ?? ''))));
+  on('uc_close', mini((pid) => games.ucClose(pid)));
+  on('uc_reset', mini((pid) => games.ucReset(pid)));
+  on('mp_enter', mini((pid, nick) => games.mpEnter(pid, nick, socket.id)));
+  on('mp_leave', mini((pid) => games.mpLeave(pid)));
+  on('mp_ready', mini((pid, _n, p) => games.mpReady(pid, p.ready === true)));
+  on('mp_fill_ai', mini((pid) => games.mpFillAi(pid)));
+  on('mp_clear_ai', mini((pid) => games.mpClearAi(pid)));
+  on('mp_set_speed', mini((pid, _n, p) => games.mpSetSpeed(pid, p.speed)));
+  on('mp_start', mini((pid) => games.mpStartGame(pid)));
+  on('mp_roll', mini((pid) => games.mpRollDice(pid)));
+  on('mp_buy', mini((pid, _n, p) => games.mpBuyChoice(pid, p.buy === true)));
+  on('mp_build', mini((pid, _n, p) => games.mpBuildHouse(pid, Number(p.tileIndex))));
+  on('mp_end_turn', mini((pid) => games.mpEndTurn(pid)));
+  on('mp_jail_choice', mini((pid, _n, p) => games.mpJail(pid, p.choice)));
+  on('mp_chat', mini((pid, _n, p) => games.mpChat(pid, String(p.text ?? ''))));
+  on('mp_kick', mini((pid, _n, p) => games.mpKick(pid, String(p.playerId ?? ''))));
+  on('mp_close', mini((pid) => games.mpClose(pid)));
+  on('mp_reset', mini((pid) => games.mpReset(pid)));
+
   on('heartbeat', () => {
     const state = getState();
     if (state.phase !== 'WAITING' || seatedPlayers(state).length === 0) return; // 遊戲中不增加保活流量
@@ -1663,7 +1741,9 @@ io.on('connection', (socket) => {
         compactSeatsAfterExit(state, index, isHost);
         socketIds.delete(playerId);
         clearSeatTtl(playerId as string);
-      } else if (seat) {
+      }
+      games.onDetach(playerId);
+      if (seat && state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
         // V17：遊戲進行中突然消失，帳號/座位留著，由 AI 操控並標示。
         seat.online = false;
         seat.aiTakeover = true;

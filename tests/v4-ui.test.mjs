@@ -45,7 +45,7 @@ test('V4U-2 說明書與版權聲明檔案存在，且內容完整（不是空�
 
   const copyright = read('src/content/copyright.md');
   assert.ok(copyright.includes('# 版權聲明'), '版權聲明只有一份');
-  for (const n of ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 即將推出遊戲版權聲明']) {
+  for (const n of ['## 遊戲室版權聲明', '## 狼人殺版權聲明', '## 誰是臥底、大富翁與即將推出遊戲版權聲明']) {
     assert.ok(copyright.includes(n), `版權聲明應分段 ${n}`);
   }
   assert.ok(copyright.includes('生效日期：2026-12-02'), '版權聲明應有生效日期');
@@ -108,7 +108,7 @@ test('V4U-7 V14 BGM 分層：遊戲室網站曲、狼人殺大廳/對局專屬�
   assert.ok(bgm.includes('loop = true'), '應循環播放');
   assert.ok(bgm.includes('FADE_OUT_MS') && bgm.includes('FADE_IN_MS'), '切換應有淡入淡出');
   const app = read('src/App.tsx');
-  assert.ok(app.includes("view === 'hub' ? 'hub' : view === 'lobby' ? 'wolfLobby' : 'wolfGame'"), '依層級切換 BGM');
+  assert.ok(app.includes("view === 'lobby' ? 'wolfLobby' : view === 'game' ? 'wolfGame' : 'hub'"), '依層級切換 BGM（臥底/大富翁沿用網站曲）');
   assert.ok(app.includes('label="網站 BGM"') && app.includes('label="狼人殺 BGM"'), 'BGM 控制依層級標示');
   for (const f of ['public/audio/bgm-hub.mp3', 'public/audio/bgm-party-lobby.mp3', 'public/audio/bgm-main.mp3']) {
     assert.ok(existsSync(path.join(ROOT, f)), `${f} 應存在`);
