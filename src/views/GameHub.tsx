@@ -171,6 +171,7 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
             <span className="game-card-name">誰是臥底</span>
             <span className="game-card-desc"><span>一人拿到不一樣的詞，描述、抓人、裝沒事。</span><span>真人＋AI 陪玩，4～10 人。</span></span>
             <span className="game-card-cta">{state.ucInGame ? '回到對局 →' : '進入大廳 →'}</span>
+            <span className="game-card-beta">Beta 測試版</span>
           </span>
         </button>
 
@@ -181,6 +182,7 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
             <span className="game-card-name">大富翁</span>
             <span className="game-card-desc"><span>買地、蓋房、收租金，讓對手破產。</span><span>真人＋AI 陪玩，2～6 人。</span></span>
             <span className="game-card-cta">{state.mpInGame ? '回到對局 →' : '進入大廳 →'}</span>
+            <span className="game-card-beta">Beta 測試版</span>
           </span>
         </button>
 

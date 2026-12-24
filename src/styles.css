@@ -2805,3 +2805,5 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .mp-tile { font-size: .46rem; }
   .mp-board { width: min(94vw, 38dvh); }
 }
+
+.game-card-beta { margin-top: 8px; font-size: .82rem; font-weight: 800; letter-spacing: .14em; opacity: .65; }
