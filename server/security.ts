@@ -433,7 +433,7 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
       return { ok: true, value: d };
     }
     case 'set_presence': {
-      if (!['hub', 'wolf', 'undercover', 'monopoly'].includes(d.location)) return { ok: false, reason: 'location 不合法' };
+      if (!['hub', 'wolf', 'undercover', 'monopoly'].includes(d.location as string)) return { ok: false, reason: 'location 不合法' };
       return { ok: true, value: d };
     }
     case 'small_night_action': {
