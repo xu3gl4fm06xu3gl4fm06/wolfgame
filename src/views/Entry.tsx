@@ -52,7 +52,7 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
       <form className="entry-card panel" onSubmit={submit} autoComplete="off">
         <RoomLogo size={104} className="entry-logo" />
         <h1 className="entry-title">遊戲室</h1>
-        <p className="entry-sub">輸入暱稱與密碼，進去挑遊戲</p>
+        <p className="entry-sub">{'輸入暱稱與密碼，進去挑遊戲'}</p>
 
         <label className="field-label" htmlFor="entry-nickname">暱稱</label>
         <input
