@@ -184,7 +184,7 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
         <div className="hub-head-main">
           <RoomLogo size={56} className="hub-logo" />
           <div className="hub-head-text">
-            <h1 className="hub-title">{isChristmasSeason() ? '遊戲室・聖誕限定' : '遊戲室'}</h1>
+            <h1 className="hub-title">遊戲室</h1>
           </div>
         </div>
         <div className="view-head-actions">

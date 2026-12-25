@@ -61,10 +61,10 @@ test('V42-5 版權聲明同步聖誕曲目與 CC BY 4.0，舊曲目資訊保留'
   }
 });
 
-test('V42-6 favicon 聖誕版＋快取版號遞增、分頁標題聖誕限定、舊 favicon 保留', () => {
+test('V42-6 favicon 聖誕版＋快取版號遞增、分頁標題只寫遊戲室、舊 favicon 保留', () => {
   const html = read('index.html');
   assert.ok(html.includes('/favicon.svg?v=42'), 'favicon 應帶新快取版號');
-  assert.ok(html.includes('遊戲室・聖誕限定'), '分頁標題應有聖誕限定');
+  assert.ok(html.includes('<title>遊戲室</title>'), '分頁標題只寫遊戲室');
   assert.ok(existsSync(path.join(root, 'public/favicon-classic.svg')), '舊 favicon 應保留');
 });
 

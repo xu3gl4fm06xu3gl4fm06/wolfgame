@@ -50,9 +50,9 @@
 
 ### 狼人殺 BGM（聖誕節季節限定期間換聖誕曲）
 
-一、對局 BGM（聖誕限定）：《Deck the Halls B》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Deck%20the%20Halls%20B.mp3
+一、對局 BGM（季節限定）：《Deck the Halls B》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Deck%20the%20Halls%20B.mp3
 
-二、大廳 BGM（聖誕限定）：《Jingle Bells》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Jingle%20Bells.mp3
+二、大廳 BGM（季節限定）：《Jingle Bells》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Jingle%20Bells.mp3
 
 前開兩首聖誕曲均依 Creative Commons Attribution 4.0 International（CC BY 4.0）授權使用：
 
