@@ -556,7 +556,8 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     seerHistory,
     witchHasAntidote: isWitch && !s.nightActions.witchSaveUsed,
     witchHasPoison: isWitch && !s.nightActions.witchPoisonUsed,
-    witchVictimTonight: isWitch ? s.nightActions.wolfTarget : null,
+    // 刀口只在女巫自己的階段給她看，避免狼人階段即時看到未定案目標跳動。
+    witchVictimTonight: isWitch && s.phase === 'NIGHT_WITCH' ? s.nightActions.wolfTarget : null,
     guardLastTarget: isGuard ? s.nightActions.lastGuardTarget : null,
     canActNight: canActNight(s, effectiveRole, selfAlive),
     // 丘比特：僅本人看得到情侶對象（其餘 null）。
@@ -567,20 +568,20 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     crowTarget: isCrow ? s.nightActions.crowTarget : null,
     // 偵探村民：僅本人看得到自己的查驗結果。
     detectiveResult: isDetective ? (s.nightActions.detectiveResults[playerId] ?? null) : null,
-    detectiveAvailable,
+    detectiveAvailable: detectiveAvailable && selfAlive === true,
     // 騎士決鬥／長老禁言是否還可用（依角色）。
-    skillAvailable: (isKnight && knightAvailable) || (isElder && elderAvailable),
+    skillAvailable: selfAlive === true && ((isKnight && knightAvailable) || (isElder && elderAvailable)),
     // 白狼王自爆：僅本人、未自爆、且處於可自爆階段。
-    canExplode: isWhiteWolfKing && !s.whiteWolfExploded && canExplodePhase,
+    canExplode: selfAlive === true && isWhiteWolfKing && !s.whiteWolfExploded && canExplodePhase,
     // 騎士決鬥：僅本人、未用過、且處於白天發言階段。
-    canDuel: isKnight && knightAvailable && isDaySpeech,
+    canDuel: selfAlive === true && isKnight && knightAvailable && isDaySpeech,
     // 長老禁言：僅本人、未用過、且處於白天發言階段。
-    canSilence: isElder && elderAvailable && isDaySpeech,
+    canSilence: selfAlive === true && isElder && elderAvailable && isDaySpeech,
     // 第三階段：獄卒當夜／上一夜關押對象（僅獄卒本人可見）。
     jailTarget: isJailer ? s.nightActions.jailTarget : null,
     jailLastTarget: isJailer ? s.nightActions.lastJailTarget : null,
     // 幽靈本人：是否還能發起本局唯一的私聊。
-    ghostAvailable: isGhost && !s.ghostUsed[playerId],
+    ghostAvailable: selfAlive === true && isGhost && !s.ghostUsed[playerId],
     // 幽靈本人或被喚醒的死者才可看／可送 ghost_chat。
     ghostChatForMe: isGhostViewer,
     // 對話對象 pid（幽靈↔死者互相可見）；其餘 null。
@@ -661,7 +662,8 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     privateInfo,
     winner: s.winner,
     revealedRoles,
-    hunterShooterId: s.phase === 'HUNTER_SHOOT' ? s.hunterPending : null,
+    // 開槍者身分只給本人（log 已刻意中性化，投影具名等於洩漏獵人/狼王）。
+    hunterShooterId: s.phase === 'HUNTER_SHOOT' && s.hunterPending === playerId ? s.hunterPending : null,
     lastWordsQueue: s.lastWordsQueue.slice(),
     sheriffId: s.sheriffId,
     nicknameByPlayerId,
@@ -705,7 +707,8 @@ export function clearNightForNewRound(s: RoomState): void {
   const prev = s.nightActions;
   s.nightActions = {
     guardTarget: null,
-    lastGuardTarget: prev.guardTarget ?? prev.lastGuardTarget,
+    // 空守一晚就解除連守限制；舊寫法 ?? 回退會讓同一人被永久封鎖。
+    lastGuardTarget: prev.guardTarget,
     wolfVotes: {},
     wolfTarget: null,
     witchSaveUsed: prev.witchSaveUsed,
@@ -720,7 +723,7 @@ export function clearNightForNewRound(s: RoomState): void {
     detectiveResults: {},
     // 第三階段：獄卒關押當夜清空，但上一夜目標跨輪保留（不可連續兩晚關同一人）。
     jailTarget: null,
-    lastJailTarget: prev.jailTarget ?? prev.lastJailTarget,
+    lastJailTarget: prev.jailTarget,
   };
   s.nightSubmitted = {};
   // 注意：seerHistory 為跨輪累積，這裡不清（僅開新局／RESET_GAME 清空）。

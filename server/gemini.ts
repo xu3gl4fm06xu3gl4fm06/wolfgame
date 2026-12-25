@@ -37,10 +37,17 @@ function jitter(ms: number): number {
 }
 
 let lastCallAt = 0;
-async function pace(): Promise<void> {
-  const wait = lastCallAt + 3500 - Date.now();
-  if (wait > 0) await sleep(wait);
-  lastCallAt = Date.now();
+let paceChain: Promise<void> = Promise.resolve();
+function pace(): Promise<void> {
+  // 串行化節流閘門：狼人殺與小遊戲 AI 並行呼叫時，舊寫法兩邊算到同一個
+  // wait、同時醒來同時打出去，3.5 秒節流形同虛設、容易撞 429。
+  const run = paceChain.then(async () => {
+    const wait = lastCallAt + 3500 - Date.now();
+    if (wait > 0) await sleep(wait);
+    lastCallAt = Date.now();
+  });
+  paceChain = run.catch(() => { /* 閘門本身不該失敗，保險不讓鏈斷掉 */ });
+  return run;
 }
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));

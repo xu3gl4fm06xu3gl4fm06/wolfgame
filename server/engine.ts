@@ -150,7 +150,8 @@ export class GodEngine {
   /** advanceWhenAllReady：所有應行動者都提交時提前推進。 */
   onActionComplete(): void {
     const state = this.deps.getState();
-    if (!state.config?.advanceWhenAllReady) return;
+    // 是否提前推進由 allActionsSubmitted 判定（夜間看 advanceWhenAllReady；
+    // 不限時投票全員投完一律結算，否則無 timer 兜底會卡死）。
     if (!allActionsSubmitted(state)) return;
     const ev = timeoutEvent(state.phase);
     if (ev) this.apply(ev);

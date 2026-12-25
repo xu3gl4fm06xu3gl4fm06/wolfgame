@@ -555,30 +555,35 @@ function resolveDawn(state: RoomState): void {
     for (const c of chain) lastWordsSet.add(c);
   }
 
-  state.killedTonight = killed;
+  // 天亮死訊含殉情連鎖死者，與遺言名單一致（舊版只列直接死者）。
+  const allKilled = [...lastWordsSet];
+  state.killedTonight = allKilled;
   // 遺言佇列：本夜所有死者（含殉情者）皆可留遺言；自爆另走「無遺言」路徑。
-  state.lastWordsQueue = [...lastWordsSet];
+  state.lastWordsQueue = allKilled;
   // 天亮死訊：全體可見的狀態變化，保留（規則 2.3）。不含角色名。
-  pushSystemLog(state, killed.length
-    ? `天亮了，昨夜出局者：${killed.map((p) => nicknameOf(state, p)).join('、')}。`
+  pushSystemLog(state, allKilled.length
+    ? `天亮了，昨夜出局者：${allKilled.map((p) => nicknameOf(state, p)).join('、')}。`
     : '天亮了，昨夜是平安夜。');
 
   // 熊咆哮：公開宣布「熊咆哮／沒咆哮」但不指明是誰、不透露熊身分（既有設計保留）。
   const bear = state.seats.find((s) => s.playerId && s.alive === true && s.role === 'bear');
   if (bear) {
-    const N = state.seats.length;
-    const prevIdx = bear.index === 1 ? N : bear.index - 1;
-    const nextIdx = bear.index === N ? 1 : bear.index + 1;
-    const neighbors = state.seats.filter(
-      (s) => (s.index === prevIdx || s.index === nextIdx) && s.playerId && s.alive === true,
-    );
+    // 左右存活鄰居：以存活者環狀序列取最近者（人數 <10 或鄰座已死時，
+    // 舊寫法用固定座位號環繞會判到空位/死者，漏咆哮）。
+    const ring = livingPlayers(state).slice().sort((a, b) => a.index - b.index);
+    const bi = ring.findIndex((s) => s.playerId === bear.playerId);
+    const neighbors = ring.length > 2 && bi >= 0
+      ? [ring[(bi - 1 + ring.length) % ring.length]!, ring[(bi + 1) % ring.length]!]
+      : ring.filter((s) => s.playerId !== bear.playerId);
     const roar = neighbors.some((s) => campOf(s.role!) === 'wolf');
     pushSystemLog(state, roar ? '熊咆哮了：熊的左右鄰居中有狼！' : '熊沒有咆哮。');
   }
 
   // 烏鴉詛咒 → 本輪投票對被詛咒者 +1 票（公開結果，但不寫「烏鴉」等詛咒來源）。
-  state.crowCurseForVote = na.crowTarget;
-  if (na.crowTarget) {
+  // 被詛咒者當夜已死就不再公告（投不到他，加票無意義）。
+  state.crowCurseForVote = na.crowTarget
+    && findSeatByPlayerId(state, na.crowTarget)?.alive === true ? na.crowTarget : null;
+  if (state.crowCurseForVote) {
     pushSystemLog(state, `本輪投票中 ${nicknameOf(state, na.crowTarget) ?? na.crowTarget} 若被投，得票額外加 1。`);
   }
 
@@ -590,7 +595,10 @@ function resolveDawn(state: RoomState): void {
 function setupSpeech(state: RoomState): void {
   state.dayPhaseDoneThisRound = true; // 本輪已進入白天發言（供 CHECK_WIN 判斷）
   // 禁言：本輪被指定者跳過發言（伺服端權威，不靠前端）。不公開禁言來源（技能名／發起者）。
-  state.silencedThisDay = state.silencedNextDay;
+  // 被禁言者夜間已死就不再公告禁言。
+  state.silencedThisDay = state.silencedNextDay
+    && findSeatByPlayerId(state, state.silencedNextDay)?.alive === true
+    ? state.silencedNextDay : null;
   state.silencedNextDay = null;
   const alive = livingPlayers(state).filter((s) => s.playerId !== state.silencedThisDay);
   state.speechQueue = alive.map((s) => s.playerId!);
@@ -801,6 +809,7 @@ function startNewRound(state: RoomState): void {
   state.speakerIndex = 0;
   state.currentSpeakerId = null;
   state.crowCurseForVote = null; // 詛咒只影響當輪投票
+  state.silencedThisDay = null; // 入夜後不再顯示昨天的禁言
   state.dayPhaseDoneThisRound = false; // 新的一輪尚未進入白天
   clearNightForNewRound(state); // 保留 lastGuardTarget / lastJailTarget 與女巫已用藥標記／魅惑目標
   // V3 靈魂互換：從「第 1 天結束進入第 2 夜前」開始，每晚入夜前抽一次，
@@ -892,15 +901,16 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       // 同一夜只能提交一次（防止女巫同夜先解毒再下毒；跨夜兩瓶藥仍可各自使用）。
       if (state.nightSubmitted[event.actorId] === true) return state;
       const na = state.nightActions;
-      // 女巫意圖以暫存標記傳給 handler
-      if (event.role === 'witch') {
-        if (event.action === 'save') na.witchSaveTarget = '__PENDING__';
-        else if (event.action === 'poison') na.witchPoisonTarget = '__PENDING__';
-      }
       // v3 獄卒：被關押者當夜所有夜間技能靜默忽略（純函式層的冪等保險）。
       // entry 層已攔截並仍標記 nightSubmitted，故不影響 allActionsSubmitted。
       const jailed = na.jailTarget;
-      if (jailed === null || event.actorId !== jailed) {
+      const isJailed = jailed !== null && event.actorId === jailed;
+      // 女巫意圖以暫存標記傳給 handler；被關押時不寫，避免 __PENDING__ 殘留。
+      if (event.role === 'witch' && !isJailed) {
+        if (event.action === 'save') na.witchSaveTarget = '__PENDING__';
+        else if (event.action === 'poison') na.witchPoisonTarget = '__PENDING__';
+      }
+      if (!isJailed) {
         const handler = ROLE_HANDLERS[event.role];
         if (handler) handler(state, event.actorId, event.targetId);
       }
@@ -984,6 +994,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       const { top, max } = tallyVotes(state, null);
       if (max === 0 || top.length === 0) {
         state.exileTarget = null; // 本輪無放逐，清除上一輪殘留標記
+        state.votes = {}; // 結算後清票，避免 votedCount 殘留誤導前端
         pushSystemLog(state, '本輪無人獲得有效票，不放逐任何人。');
         enter(state, 'CHECK_WIN');
         return state;
@@ -995,6 +1006,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
         enter(state, 'EXILE_PK');
         return state;
       }
+      state.votes = {};
       resolveExile(state, top[0]!, max);
       return state;
     }
@@ -1246,17 +1258,20 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
 
 /** 該階段是否已「全部應行動者都提交」，供 advanceWhenAllReady 使用。 */
 export function allActionsSubmitted(state: RoomState): boolean {
-  if (!state.config?.advanceWhenAllReady) return false;
   const phase = state.phase;
+  // 投票不限時、沒有 timer 兜底：全員投完必須結算，不受 advanceWhenAllReady
+  // 控制（關掉提前推進時舊版投票永遠不結算、整局卡死）。
+  if (phase === 'DAY_VOTE' || phase === 'EXILE_PK') {
+    // 翻牌白痴失去投票權，不計入分母（前端不給投票 UI 也不會卡住）。
+    const voters = livingPlayers(state).filter((s) => !state.idiotRevealed[s.playerId!]);
+    return voters.length > 0 && voters.every((s) => s.playerId! in state.votes);
+  }
+  if (!state.config?.advanceWhenAllReady) return false;
   if (['NIGHT_JAIL', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER'].includes(phase)) {
     // 依 Lead 裁決：直接用 nightActors(state)，不另外濾掉被關押者。
     // entry 層保證被關押者會設 nightSubmitted=true（靜默忽略但算已提交），避免卡局。
     const actors = nightActors(state);
     return actors.length > 0 && actors.every((pid) => state.nightSubmitted[pid] === true);
-  }
-  if (phase === 'DAY_VOTE' || phase === 'EXILE_PK') {
-    const alive = livingPlayers(state).length;
-    return Object.keys(state.votes).length >= alive;
   }
   // V20 輕量夜晚：全員行動完由 transition 直接推進下一步，這裡僅作語意完整；
   // 推進後 smallActed 已重置，不會誤觸發 SMALL_NIGHT_TIMEOUT 跳步。

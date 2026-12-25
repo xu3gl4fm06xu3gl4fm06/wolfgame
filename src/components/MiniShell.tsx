@@ -47,7 +47,7 @@ export default function MiniShell(props: Props) {
 
   return (
     <div className="view chatroom">
-      <header className="chatroom-head">
+      <header className="chatroom-head mini-head">
         <button type="button" className="btn btn-small btn-back-hub" aria-label="回遊戲室" onClick={onBackToHub}>
           ←<span className="back-label"> 遊戲室</span>
         </button>

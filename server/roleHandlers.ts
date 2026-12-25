@@ -81,9 +81,11 @@ const witch: RoleHandler = (state, _actorId, targetId) => {
   }
   if (intent === 'poison') {
     if (na.witchPoisonUsed) return;
-    na.witchPoisonUsed = true;
+    // 目標無效（空/自己/已死）不消耗毒藥，比照解藥空刀不消耗。
     const chosen = validLivingTarget(state, targetId, _actorId);
-    if (chosen) na.poisonedVictims.push(chosen);
+    if (!chosen) { na.witchPoisonTarget = null; return; }
+    na.witchPoisonUsed = true;
+    na.poisonedVictims.push(chosen);
     na.witchPoisonTarget = chosen;
     return;
   }
@@ -136,7 +138,9 @@ const wolf_king: RoleHandler = (state, actorId, targetId) => {
  *  單一 targetId 兼作魅惑對象（task-12 前端合併按鈕的折衷）。 */
 const wolf_beauty: RoleHandler = (state, actorId, targetId) => {
   wolfKill(state, actorId, targetId);
-  state.nightActions.beautyCharmTarget = validLivingTarget(state, targetId, actorId);
+  // 空提交保留舊魅惑，與逾時未提交一致（舊版空提交會清掉、逾時卻保留）。
+  const chosen = validLivingTarget(state, targetId, actorId);
+  if (chosen) state.nightActions.beautyCharmTarget = chosen;
 };
 
 /** 烏鴉：每晚詛咒一名存活玩家（可空）；天亮後轉為本輪投票加票對象。 */

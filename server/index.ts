@@ -641,9 +641,11 @@ function anySeatedOnline(): boolean {
   // V4 修正：AI 座位永遠 online，若計入會讓「20 分鐘閒置清空」永遠不觸發。
   // V16：online 旗標可能殘留（關分頁偵測延遲／殭屍連線），以是否真的有活連線為準，
   // 否則全員已離線房間永遠不閒置重置。
+  // 誰是臥底/大富翁正在玩的人也算在線，否則狼人殺座位全離線時
+  // 閒置清空會把小遊戲對局一起踢掉。
   return seatedPlayers(getState()).some(
     (s) => s.online && !isAiPlayer(s.playerId) && hasLiveSocket(s.playerId),
-  );
+  ) || games.hasOnlineHuman();
 }
 
 function cancelIdleTimer(): void {
@@ -697,9 +699,10 @@ function clearAllTimers(): void {
  */
 function maybeScheduleIdle(): void {
   // V17：大廳全員下線座位已清空，也要排閒置重置作廢舊 session，避免舊 cookie 復活。
-  if (!anySeatedOnline() && (seatedPlayers(getState()).length > 0 || getState().phase === 'WAITING')) {
-    if (seatedPlayers(getState()).length === 0 && io.sockets.sockets.size === 0) scheduleIdleTimer();
-    else if (seatedPlayers(getState()).length > 0) scheduleIdleTimer();
+  // 小遊戲留有離線座位（對局中斷線保留）同樣要排，否則殭屍房永遠不清。
+  if (!anySeatedOnline()
+    && (seatedPlayers(getState()).length > 0 || games.hasAnySeat() || io.sockets.sockets.size === 0)) {
+    scheduleIdleTimer();
   }
 }
 
@@ -836,6 +839,26 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
 
     finishAttach(state, playerId, socketId);
     return { ok: true };
+  }
+
+  // 1.5 已在誰是臥底/大富翁入座：登入只回遊戲選擇頁，不自動塞狼人殺座位，
+  // 否則小遊戲對局中重連會同時佔兩邊、被別人開局拉進狼人殺。
+  // cookie 遺失換新 session 時，同暱稱離線小遊戲座位比照狼人殺接回（remap 引用）；
+  // 同暱稱小遊戲座位在線則拒絕，避免冒用他人暱稱。
+  if (games.hasSeat(playerId)) {
+    finishAttach(state, playerId, socketId);
+    games.onReconnect(playerId);
+    return { ok: true, hubOnly: true };
+  }
+  const miniSeat = games.seatByNickname(nickname);
+  if (miniSeat && miniSeat.playerId !== playerId) {
+    if (miniSeat.online && hasLiveSocket(miniSeat.playerId)) {
+      return { ok: false, code: 'NICKNAME_TAKEN', message: '此暱稱已被使用，請換一個' };
+    }
+    games.remapPlayerId(miniSeat.playerId, playerId);
+    finishAttach(state, playerId, socketId);
+    games.onReconnect(playerId);
+    return { ok: true, hubOnly: true };
   }
 
   // 2. 同暱稱座位：線上者拒絕；離線者視為本人重連，接手該座位
@@ -1001,12 +1024,37 @@ io.on('connection', (socket) => {
     const nick = socket.data.nickname;
     if (!pid || !nick) { replyAck(ack, { ok: false, error: { code: 'NO_SESSION', message: '尚未登入' } }); return; }
     const state = getState();
-    if (findSeatByPlayerId(state, pid)) { replyAck(ack, { ok: true }); emitStateTo(socket.id, pid); return; }
-    // 同時只能在一款遊戲：臥底/大富翁對局中擋下，等待中自動離開該座位。
-    for (const [room, name, leave] of [
+    const miniRooms = [
       [games.uc, '誰是臥底', () => games.ucLeave(pid)],
       [games.mp, '大富翁', () => games.mpLeave(pid)],
-    ] as const) {
+    ] as const;
+    if (findSeatByPlayerId(state, pid)) {
+      // 已有狼人殺座位但同時在小遊戲對局中（重連自動入座等舊狀態）：
+      // 狼人殺還沒開局就釋放狼座擋下，維持同時只能在一款。
+      if (state.phase === 'WAITING' || state.phase === 'GAME_OVER') {
+        for (const [room, name] of miniRooms) {
+          if (room.seats.some((x) => x.playerId === pid)
+            && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
+            const seat = findSeatByPlayerId(state, pid)!;
+            const { index, isHost } = seat;
+            releaseSeat(seat);
+            compactSeatsAfterExit(state, index, isHost);
+            clearSeatTtl(pid);
+            broadcaster.broadcast();
+            replyAck(ack, { ok: false, error: { code: 'GAME_IN_PROGRESS', message: `你正在${name}對局中，先打完再來` } });
+            return;
+          }
+        }
+      }
+      replyAck(ack, { ok: true }); emitStateTo(socket.id, pid); return;
+    }
+    // 先確認狼人殺進得去，再離開小遊戲等待座位；順序反了進不去還丟座位。
+    if (state.phase !== 'WAITING' && !(state.phase === 'GAME_OVER' && !anySeatedOnline())) {
+      replyAck(ack, { ok: false, error: { code: 'GAME_IN_PROGRESS', message: '遊戲進行中' } });
+      return;
+    }
+    // 同時只能在一款遊戲：臥底/大富翁對局中擋下，等待中自動離開該座位。
+    for (const [room, name, leave] of miniRooms) {
       if (room.seats.some((x) => x.playerId === pid)) {
         if (room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
           replyAck(ack, { ok: false, error: { code: 'GAME_IN_PROGRESS', message: `你正在${name}對局中，先打完再來` } });
@@ -1014,10 +1062,6 @@ io.on('connection', (socket) => {
         }
         leave();
       }
-    }
-    if (state.phase !== 'WAITING' && !(state.phase === 'GAME_OVER' && !anySeatedOnline())) {
-      replyAck(ack, { ok: false, error: { code: 'GAME_IN_PROGRESS', message: '遊戲進行中' } });
-      return;
     }
     const result = attachSeat(pid, nick, socket.id);
     if (!result.ok || result.hubOnly) {

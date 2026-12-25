@@ -83,10 +83,89 @@ export class GamesManager {
     return room.seats.find((s) => s.playerId === pid);
   }
   private ensureHost(room: UcRoom | MpRoom): void {
-    if (room.seats.some((s) => s.isHost && !s.isAi)) return;
+    // 主持人在線就保留；主持人離線（對局中離開/斷線）移交給在線真人，
+    // 否則對局結束後沒人能重開/關房，房間卡死等離線主持人回來。
+    const host = room.seats.find((s) => s.isHost && !s.isAi);
+    if (host?.online) return;
+    const onlineHuman = room.seats.find((s) => !s.isAi && s.online);
+    if (!onlineHuman) {
+      if (host) return;
+      const human = room.seats.find((s) => !s.isAi);
+      if (human) human.isHost = true;
+      return;
+    }
     for (const s of room.seats) s.isHost = false;
-    const human = room.seats.find((s) => !s.isAi);
-    if (human) human.isHost = true;
+    onlineHuman.isHost = true;
+  }
+
+  /** 該玩家是否已在任一款小遊戲入座（登入時避免又被自動塞進狼人殺座位）。 */
+  hasSeat(pid: string): boolean {
+    return this.seatOf(this.uc, pid) !== undefined || this.seatOf(this.mp, pid) !== undefined;
+  }
+  /** 任一款小遊戲是否有真人座位（閒置清空判定用）。 */
+  hasAnySeat(): boolean {
+    return this.uc.seats.some((s) => !s.isAi) || this.mp.seats.some((s) => !s.isAi);
+  }
+  /** 是否有真人座位在線且有活連線（閒置清空不可踢掉正在玩小遊戲的人）。 */
+  hasOnlineHuman(): boolean {
+    const online = (room: UcRoom | MpRoom) => room.seats.some(
+      (s) => !s.isAi && s.online && (this.deps.getSocketIds().get(s.playerId)?.size ?? 0) > 0,
+    );
+    return online(this.uc) || online(this.mp);
+  }
+  /** 依暱稱找真人座位（cookie 遺失後同暱稱接回小遊戲座位用）。 */
+  seatByNickname(nickname: string): MiniSeat | undefined {
+    return this.uc.seats.find((s) => !s.isAi && s.nickname === nickname)
+      ?? this.mp.seats.find((s) => !s.isAi && s.nickname === nickname);
+  }
+  /** 同暱稱接回：把小遊戲內所有 playerId 引用改寫到新 session，比照狼人殺 remap。 */
+  remapPlayerId(oldId: string, newId: string): void {
+    if (oldId === newId) return;
+    const remapRecord = <T,>(rec: Record<string, T>): void => {
+      if (oldId in rec) { rec[newId] = rec[oldId]!; delete rec[oldId]; }
+    };
+    const remapList = (list: string[]): string[] => list.map((id) => (id === oldId ? newId : id));
+    for (const room of [this.uc, this.mp] as const) {
+      for (const s of room.seats) if (s.playerId === oldId) s.playerId = newId;
+      for (const m of room.messages) if (m.senderId === oldId) m.senderId = newId;
+      remapRecord(room.notes);
+    }
+    const uc = this.uc;
+    remapRecord(uc.words);
+    remapRecord(uc.revealed);
+    if (uc.undercoverIds.delete(oldId)) uc.undercoverIds.add(newId);
+    if (uc.aliveIds.delete(oldId)) uc.aliveIds.add(newId);
+    uc.describeQueue = remapList(uc.describeQueue);
+    uc.describedIds = remapList(uc.describedIds);
+    uc.pkCandidates = remapList(uc.pkCandidates);
+    const votes: Record<string, string | null> = {};
+    for (const [voter, target] of Object.entries(uc.votes)) {
+      votes[voter === oldId ? newId : voter] = target === oldId ? newId : target;
+    }
+    uc.votes = votes;
+    const mp = this.mp;
+    remapRecord(mp.players);
+    if (mp.players[newId]) mp.players[newId]!.playerId = newId;
+    mp.order = remapList(mp.order);
+    for (const idx of Object.keys(mp.owners)) {
+      if (mp.owners[Number(idx)] === oldId) mp.owners[Number(idx)] = newId;
+    }
+    if (mp.winnerId === oldId) mp.winnerId = newId;
+  }
+  /** 本人重連回來：標在線並恢復 AI 驅動（無真人在線時 drive 會暫停）。 */
+  onReconnect(pid: string): void {
+    for (const game of ['undercover', 'monopoly'] as const) {
+      const room = game === 'undercover' ? this.uc : this.mp;
+      const seat = this.seatOf(room, pid);
+      if (!seat) continue;
+      seat.online = true;
+      if (game === 'undercover') { this.broadcastUc(); this.driveUc(); }
+      else { this.broadcastMp(); this.driveMp(); }
+    }
+  }
+  /** 是否有真人在線看著（沒有就暫停 AI 驅動，不燒 API 空轉到對局結束）。 */
+  private anyHumanOnline(room: UcRoom | MpRoom): boolean {
+    return room.seats.some((s) => !s.isAi && s.online);
   }
   private reindex(room: UcRoom | MpRoom): void {
     room.seats.forEach((s, i) => { s.index = i + 1; });
@@ -125,14 +204,24 @@ export class GamesManager {
     if (existing) {
       existing.online = true;
       existing.nickname = nickname;
+      // 回到自己的座位也要維持互斥：釋放狼人殺等待座位、離開另一款等待座位，
+      // 避免重連自動入座狼人殺後同時佔兩邊（另一款對局中則不動它）。
+      this.deps.releaseWolfSeat(pid);
+      const other = game === 'undercover' ? this.mp : this.uc;
+      if (this.seatOf(other, pid) && (other.phase === 'WAITING' || other.phase === 'GAME_OVER')) {
+        this.removeSeat(other, pid);
+        if (other === this.uc) this.broadcastUc(); else this.broadcastMp();
+      }
       this.deps.addSocketId(pid, socketId);
       if (game === 'undercover') { this.broadcastUc(); this.driveUc(); } else { this.broadcastMp(); this.driveMp(); }
       return ok;
     }
-    const blocked = this.prepareEnter(game, pid);
-    if (blocked) return err(blocked);
+    // 先確認進得去，再處理其他遊戲座位；順序反了會在進不去時先把人
+    // 從原本等待中的座位踢掉。
     if (room.phase !== 'WAITING') return err('對局進行中');
     if (room.seats.length >= max) return err('座位已滿');
+    const blocked = this.prepareEnter(game, pid);
+    if (blocked) return err(blocked);
     room.seats.push({
       index: room.seats.length + 1, playerId: pid, nickname,
       isAi: false, isHost: false, online: true, ready: false,
@@ -152,8 +241,9 @@ export class GamesManager {
       this.announce(room, `${seat.nickname} 離開大廳。`);
       this.removeSeat(room, pid);
     } else {
-      // 對局中離開：座位保留、標離線，AI 代打到本人回來。
+      // 對局中離開：座位保留、標離線，AI 代打到本人回來；主持移交在線真人。
       seat.online = false;
+      this.ensureHost(room);
       this.announce(room, `${seat.nickname} 離開，暫由 AI 代打。`);
     }
     if (game === 'undercover') { this.broadcastUc(); this.driveUc(); } else { this.broadcastMp(); this.driveMp(); }
@@ -253,7 +343,7 @@ export class GamesManager {
       const seat = this.seatOf(room, pid);
       if (!seat) continue;
       if (room.phase === 'WAITING' || room.phase === 'GAME_OVER') this.removeSeat(room, pid);
-      else seat.online = false;
+      else { seat.online = false; this.ensureHost(room); }
       if (game === 'undercover') { this.broadcastUc(); this.driveUc(); }
       else { this.broadcastMp(); this.driveMp(); }
     }
@@ -364,6 +454,8 @@ export class GamesManager {
     void (async () => {
       const room = this.uc;
       while (token === this.ucToken && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
+        // 全真人離線就暫停：AI 不空轉燒 API，本人回來 enter/onReconnect 會恢復驅動。
+        if (!this.anyHumanOnline(room)) return;
         if (room.phase === 'DESCRIBE') {
           const speaker = ucCurrentSpeaker(room);
           if (!speaker || !this.ucAiDriven(speaker)) return;
@@ -557,6 +649,7 @@ export class GamesManager {
   mpJail(pid: string, choice: 'pay' | 'card' | 'roll'): MiniAck {
     const bad = this.mpGuard(pid, 'jail');
     if (bad) return err(bad);
+    if (choice !== 'pay' && choice !== 'card' && choice !== 'roll') return err('監獄選擇不合法');
     if (choice === 'card' && (this.mp.players[pid]?.jailFreeCards ?? 0) <= 0) return err('你沒有出獄卡');
     this.mpBuildsThisTurn = 0;
     this.mpAnnounceAll(mpJailChoice(this.mp, pid, choice, this.dice(), this.names(this.mp.seats)));
@@ -576,6 +669,7 @@ export class GamesManager {
     void (async () => {
       const room = this.mp;
       while (token === this.mpToken && room.phase === 'PLAYING') {
+        if (!this.anyHumanOnline(room)) return;
         const cur = mpCurrentId(room);
         if (!cur || !this.mpAiDriven(cur)) return;
         await sleep(isMiniAi(cur) ? 1000 : 6000);
