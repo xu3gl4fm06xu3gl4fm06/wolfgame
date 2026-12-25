@@ -45,6 +45,7 @@ export class GamesManager {
   private ucToken = 0;
   private mpToken = 0;
   private mpBuildsThisTurn = 0;
+  private lastChatAt = new Map<string, number>(); // V46：小遊戲聊天節流（每玩家 1 秒）
 
   constructor(private deps: GamesDeps) {}
 
@@ -330,6 +331,10 @@ export class GamesManager {
     const seat = this.seatOf(room, pid);
     const t = String(text ?? '').trim().slice(0, 200);
     if (!seat || !t) return;
+    // V46 安全稽核：原本無節流，單一玩家可洗版並放大全量廣播（含狼人殺投影）。
+    const now = Date.now();
+    if (now - (this.lastChatAt.get(pid) ?? 0) < 1000) return;
+    this.lastChatAt.set(pid, now);
     this.push(room, pid, seat.nickname, t);
     if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
   }
@@ -338,6 +343,7 @@ export class GamesManager {
     const room = game === 'undercover' ? this.uc : this.mp;
     const seat = this.seatOf(room, pid);
     if (!seat || room.phase !== 'WAITING') return;
+    if (seat.ready === ready) return; // V46：同值不重複廣播，防 ready 洗版放大
     seat.ready = ready;
     if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
   }

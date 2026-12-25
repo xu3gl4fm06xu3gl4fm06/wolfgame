@@ -118,11 +118,17 @@ function inline(text: string): ReactNode[] {
       out.push(<code key={`c${key}`}>{token.slice(1, -1)}</code>);
     } else {
       const mm = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token)!;
-      out.push(
-        <a key={`a${key}`} href={mm[2]} target="_blank" rel="noopener noreferrer">
-          {mm[1]}
-        </a>,
-      );
+      // V46 安全稽核：連結只允許 http(s)/mailto/站內相對路徑，擋 javascript:/data: 等。
+      const href = mm[2]!.trim();
+      if (/^(https?:|mailto:)/i.test(href) || href.startsWith('/') || href.startsWith('#')) {
+        out.push(
+          <a key={`a${key}`} href={href} target="_blank" rel="noopener noreferrer">
+            {mm[1]}
+          </a>,
+        );
+      } else {
+        out.push(mm[1]);
+      }
     }
     key += 1;
     last = m.index + token.length;

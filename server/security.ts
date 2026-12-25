@@ -524,11 +524,21 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
   }
 }
 
+/** 暱稱清理：去頭尾空白；含控制字元／換行／bidi 覆寫／零寬字元者回 null（防公告偽造與顯示欺騙）。 */
+export function sanitizeNickname(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > MAX_NICKNAME) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/.test(raw)) return null;
+  const nick = raw.trim();
+  return nick.length > 0 ? nick : null;
+}
+
 export function validateLoginBody(body: unknown): { ok: boolean; value?: { password: string; nickname: string }; reason?: string } {
   if (!isObj(body)) return { ok: false, reason: '請求格式不合法' };
   if (!isStr(body.password, MAX_PASSWORD_INPUT)) return { ok: false, reason: '密碼輸入長度不合法' };
-  if (!isStr(body.nickname, MAX_NICKNAME) || (body.nickname as string).length === 0) return { ok: false, reason: '暱稱長度不合法（1..20）' };
-  return { ok: true, value: { password: body.password as string, nickname: body.nickname as string } };
+  const nickname = sanitizeNickname(body.nickname);
+  if (!nickname) return { ok: false, reason: '暱稱不合法（1..20 字、不可含控制字元）' };
+  return { ok: true, value: { password: body.password as string, nickname } };
 }
 
 export function assertConfigTotal(config: GameConfig, seated: number): { ok: boolean; reason: string | null } {

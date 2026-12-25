@@ -18,7 +18,7 @@ import {
   getClientIpFromSocket, signSession, verifySession, parseCookie,
   createConnLimiter, validateLoginBody,
   bumpSessionEpoch, isSessionRevoked, revokeSession, clearRevokedSessions,
-  validatePayload, isBanned, noteFailedLogin, clearFailedLogins, resetBanForTest,
+  validatePayload, sanitizeNickname, isBanned, noteFailedLogin, clearFailedLogins, resetBanForTest,
   loadBannedIps, bannedIpList,
 } from './security.js';
 import { createBanStore, isValidIp } from './banStore.js';
@@ -254,6 +254,16 @@ function dropBannedSockets(ip: string): void {
 }
 
 const socketIds = new Map<string, Set<string>>(); // playerId -> 所有分頁 socketId
+// V46 安全稽核：發言/聊天節流改以 playerId 計，多分頁不能繞過（舊版 per-socket）。
+const lastSpeakByPlayer = new Map<string, number>();
+const lastChatByPlayer = new Map<string, number>();
+function throttled(map: Map<string, number>, pid: string, ms: number): boolean {
+  const now = Date.now();
+  if (now - (map.get(pid) ?? 0) < ms) return true;
+  map.set(pid, now);
+  if (map.size > 500) { for (const [k, v] of map) if (now - v > 60000) map.delete(k); }
+  return false;
+}
 
 function addSocketId(playerId: string, socketId: string): void {
   let set = socketIds.get(playerId);
@@ -1013,7 +1023,7 @@ io.on('connection', (socket) => {
         return;
       }
       clearFailedLogins(limIp);
-      const nickname = (payload.nickname ?? '玩家').slice(0, 20);
+      const nickname = sanitizeNickname(payload.nickname) ?? '玩家';
       const sessionId = crypto.randomUUID();
       accept(sessionId, nickname, false);
       return;
@@ -1023,7 +1033,10 @@ io.on('connection', (socket) => {
   });
 
   on('request_state', () => {
-    if (socket.data.playerId) emitStateTo(socket.id, socket.data.playerId);
+    // V46：全量投影不便宜，per-player 節流防洗版（正常重連/刷新不受影響）。
+    if (socket.data.playerId && !throttled(lastChatByPlayer, `state:${socket.data.playerId}`, 250)) {
+      emitStateTo(socket.id, socket.data.playerId);
+    }
   });
 
   // 遊戲室層→狼人殺層：按狼人殺卡才入座；對局進行中在此擋下。
@@ -1216,7 +1229,8 @@ io.on('connection', (socket) => {
     const state = getState();
     if (state.phase !== 'WAITING') return;
     const me = findSeatByPlayerId(state, playerId);
-    if (me) me.ready = data.ready;
+    if (!me || me.ready === data.ready) return; // V46：同值不重複廣播
+    me.ready = data.ready;
     broadcaster.broadcast();
   }));
 
@@ -1325,8 +1339,7 @@ io.on('connection', (socket) => {
     const allowed = assertSpeakAllowed(state, playerId);
     if (!allowed.ok) { socket.emit('error', { code: allowed.code!, message: allowed.message! }); return; }
     const now = Date.now();
-    if (socket.data.lastSpeakAt && now - socket.data.lastSpeakAt < SPEECH_THROTTLE_MS) return; // 靜默丟棄
-    socket.data.lastSpeakAt = now;
+    if (throttled(lastSpeakByPlayer, playerId, SPEECH_THROTTLE_MS)) return; // 靜默丟棄
     const msg: ChatMessage = {
       channel: 'public_speech', senderId: playerId, nickname: nicknameOf(state, playerId),
       text: data.text, ts: now,
@@ -1430,9 +1443,7 @@ io.on('connection', (socket) => {
   on('chat_dead', g('chat_dead', ({ playerId }, data) => {
     const state = getState();
     // V4 資安修正：死者頻道也要節流，避免單一死者洗版放大廣播。
-    const nowDead = Date.now();
-    if (socket.data.lastChatAt && nowDead - socket.data.lastChatAt < 1000) return;
-    socket.data.lastChatAt = nowDead;
+    if (throttled(lastChatByPlayer, playerId, 1000)) return;
     const allowed = assertDeadChatAllowed(state, playerId);
     if (!allowed.ok) { socket.emit('error', { code: allowed.code!, message: allowed.message! }); return; }
     const msg: ChatMessage = {
@@ -1598,7 +1609,13 @@ io.on('connection', (socket) => {
       replyAck(ack, { ok: false, error: { code: 'PHASE_NOT_ALLOWED', message: '僅等待大廳可加入 AI' } });
       return;
     }
-    const requested: string[] = Array.isArray(payload?.personaIds) ? payload.personaIds : [];
+    // V46 安全稽核：fill_ai 原本繞過 validatePayload，personaIds 無上限。
+    const checkedFill = validatePayload('fill_ai', payload ?? {});
+    if (!checkedFill.ok) {
+      replyAck(ack, { ok: false, error: { code: 'INVALID_INPUT', message: checkedFill.reason ?? '輸入不合法' } });
+      return;
+    }
+    const requested: string[] = checkedFill.value.personaIds;
     // 未指定就依序把 9 位角色補滿空位。
     const ids = requested.length > 0 ? requested : publicAiRoster().map((p) => p.id);
     // V4：輕量模式最多補到 4 人（3～4 人為該模式的合法範圍），派對模式補到 10 人。
@@ -1662,8 +1679,7 @@ io.on('connection', (socket) => {
     const now = Date.now();
     // 大廳聊天僅在 WAITING、遊戲發言僅在白天階段，兩者不會同時發生，
     // 故共用同一個節流旗標不會互相干擾。
-    if (socket.data.lastSpeakAt && now - socket.data.lastSpeakAt < SPEECH_THROTTLE_MS) return;
-    socket.data.lastSpeakAt = now;
+    if (throttled(lastSpeakByPlayer, playerId, SPEECH_THROTTLE_MS)) return;
     const msg: ChatMessage = {
       channel: 'lobby_chat', senderId: playerId, nickname: nicknameOf(state, playerId),
       text: data.text, ts: now,
@@ -1708,9 +1724,7 @@ io.on('connection', (socket) => {
   // ghost_reply 協定無 ack，沿用 on + g（validatePayload + NO_SESSION）。
   on('ghost_reply', g('ghost_reply', ({ playerId }, data) => {
     const state = getState();
-    const nowGhost = Date.now();
-    if (socket.data.lastChatAt && nowGhost - socket.data.lastChatAt < 1000) return;
-    socket.data.lastChatAt = nowGhost;
+    if (throttled(lastChatByPlayer, playerId, 1000)) return;
     const allowed = assertGhostChatAllowed(state, playerId);
     if (!allowed.ok) {
       socket.emit('error', { code: allowed.code!, message: allowed.message! });

@@ -303,6 +303,7 @@ export function mpRoll(
   names: Record<string, string>, rng: () => number = Math.random,
 ): string[] {
   const events: string[] = [];
+  if (mpCurrentId(room) !== playerId) return events;
   room.lastDice = dice;
   const [a, b] = dice;
   events.push(`${names[playerId]} 擲出 ${a}＋${b}＝${a + b}。`);
@@ -327,6 +328,7 @@ export function mpRoll(
 export function mpBuy(room: MpRoom, playerId: string, buy: boolean, names: Record<string, string>): string[] {
   const events: string[] = [];
   const tileIdx = room.pendingTile;
+  if (mpCurrentId(room) !== playerId) return events;
   if (room.pending !== 'buy' || tileIdx === null) return events;
   const tile = MP_BOARD[tileIdx]!;
   const p = room.players[playerId]!;
@@ -353,6 +355,7 @@ export function mpBuildableTiles(room: MpRoom, playerId: string): number[] {
 }
 
 export function mpBuild(room: MpRoom, playerId: string, tileIndex: number, names: Record<string, string>): string[] {
+  if (mpCurrentId(room) !== playerId) return [];
   const tile = MP_BOARD[tileIndex];
   if (!tile || !mpBuildableTiles(room, playerId).includes(tileIndex)) return [];
   const p = room.players[playerId]!;
@@ -399,6 +402,7 @@ export function mpJailChoice(
   dice: [number, number], names: Record<string, string>, rng: () => number = Math.random,
 ): string[] {
   const events: string[] = [];
+  if (mpCurrentId(room) !== playerId) return events;
   const p = room.players[playerId]!;
   if (!p.inJail) { room.pending = 'roll'; return events; }
   if (choice === 'pay') {

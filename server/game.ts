@@ -895,9 +895,13 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
 
     case 'NIGHT_ACTION': {
       if (!state.started) return state;
+      // V46 安全稽核：純函式層第二道防線——只在夜間階段、且 event.role
+      // 必須與座位實際角色一致，偽造 role（如村民冒充狼人刀人）直接忽略。
+      if (!state.phase.startsWith('NIGHT_')) return state;
       // V4 修正：已出局玩家不得執行夜間技能（入口層已擋，這裡是純函式層的第二道防線）。
       const actorSeat = findSeatByPlayerId(state, event.actorId);
       if (!actorSeat || actorSeat.alive !== true) return state;
+      if (actorSeat.role !== event.role) return state;
       // 同一夜只能提交一次（防止女巫同夜先解毒再下毒；跨夜兩瓶藥仍可各自使用）。
       if (state.nightSubmitted[event.actorId] === true) return state;
       const na = state.nightActions;
@@ -968,6 +972,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'VOTE': {
+      if (state.phase !== 'DAY_VOTE') return state;
       const seat = findSeatByPlayerId(state, event.voterId);
       if (!seat || seat.alive !== true) return state;
       // 目標必須是存活玩家或棄票；投已死者視為無效票（不記錄）。
@@ -1012,6 +1017,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'PK_VOTE': {
+      if (state.phase !== 'EXILE_PK') return state;
       const seat = findSeatByPlayerId(state, event.voterId);
       if (!seat || seat.alive !== true) return state;
       if (event.targetId !== null) {
@@ -1043,6 +1049,8 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'HUNTER_SHOOT': {
+      // 偽造 shooterId（非目前待開槍者）直接忽略，不消耗開槍機會。
+      if (event.shooterId && event.shooterId !== state.hunterPending) return state;
       const shooter = state.hunterPending;
       state.hunterPending = null;
       if (shooter && event.targetId) {
