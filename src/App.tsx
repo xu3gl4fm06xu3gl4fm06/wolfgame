@@ -10,7 +10,22 @@ import type {
   KickedPayload,
   UcPublicState,
   MpPublicState,
+  MiniMessage,
 } from '../shared/types.js';
+
+// AS 增量聊天合併：以伺服端 id 去重（缺 id 時退回 ts+sender+text 複合鍵），
+// 上限與伺服端投影一致，避免增量累積超過全量校準時的長度造成跳動。
+// 回傳 null 表示重複（不觸發重渲染/音效，公告只出現一次）。
+function mergeMessage<T extends { id?: number; ts: number; senderId: string | null; text: string }>(
+  list: T[], m: T, cap: number,
+): T[] | null {
+  const dup = m.id !== undefined
+    ? list.some((x) => x.id === m.id)
+    : list.some((x) => x.ts === m.ts && x.senderId === m.senderId && x.text === m.text);
+  if (dup) return null;
+  const next = [...list, m];
+  return next.length > cap ? next.slice(next.length - cap) : next;
+}
 import Entry from './views/Entry.js';
 import LazyDocOverlay from './components/LazyDocOverlay.js';
 import ThemePicker from './components/ThemePicker.js';
@@ -316,8 +331,35 @@ export default function App() {
       setErrorMsg(p.message || '發生錯誤');
     };
 
-    const onMessage = (_m: ChatMessage) => {
-      // V12：公告與發言只進訊息流一次，不再跳 toast 重複顯示。
+    const onMessage = (m: ChatMessage) => {
+      // AS 增量聊天：合併進 state.messages（去重）；全量 state_update（重連 join/
+      // 階段推進）到達時整份取代校準。V12：只進訊息流一次，不跳 toast。
+      const cur = stateRef.current;
+      const isDup = !!cur && (m.id !== undefined
+        ? cur.messages.some((x) => x.id === m.id)
+        : cur.messages.some((x) => x.ts === m.ts && x.senderId === m.senderId && x.text === m.text));
+      setState((s) => {
+        if (!s) return s;
+        const messages = mergeMessage(s.messages, m, 1000);
+        return messages ? { ...s, messages } : s;
+      });
+      if (!isDup) playSfx('message');
+    };
+
+    const onUcMessage = (m: MiniMessage) => {
+      setUcState((cur) => {
+        if (!cur) return cur;
+        const messages = mergeMessage(cur.messages, m, 120);
+        return messages ? { ...cur, messages } : cur;
+      });
+      playSfx('message');
+    };
+    const onMpMessage = (m: MiniMessage) => {
+      setMpState((cur) => {
+        if (!cur) return cur;
+        const messages = mergeMessage(cur.messages, m, 160);
+        return messages ? { ...cur, messages } : cur;
+      });
       playSfx('message');
     };
 
@@ -359,6 +401,8 @@ export default function App() {
     typedSocket.on('heartbeat_ack', onHeartbeatAck);
     typedSocket.on('uc_state', onUcState);
     typedSocket.on('mp_state', onMpState);
+    typedSocket.on('uc_message', onUcMessage);
+    typedSocket.on('mp_message', onMpMessage);
     typedSocket.on('mini_closed', onMiniClosed);
     typedSocket.on('mini_kicked', onMiniKicked);
 
@@ -383,6 +427,8 @@ export default function App() {
       typedSocket.off('heartbeat_ack', onHeartbeatAck);
       typedSocket.off('uc_state', onUcState);
       typedSocket.off('mp_state', onMpState);
+      typedSocket.off('uc_message', onUcMessage);
+      typedSocket.off('mp_message', onMpMessage);
       typedSocket.off('mini_closed', onMiniClosed);
       typedSocket.off('mini_kicked', onMiniKicked);
     };

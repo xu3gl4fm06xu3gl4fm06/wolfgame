@@ -42,6 +42,8 @@ export function createBroadcaster(
      */
     broadcastMessage(msg) {
       const state = getState();
+      // ghostViewers 只供伺服端裁剪，不上線路（前端不用，也少洩漏配對資訊）。
+      const { ghostViewers: _gv, ...wire } = msg;
       for (const [playerId, socketIds] of getSocketIds()) {
         const seat = findSeatByPlayerId(state, playerId);
         if (msg.channel === 'dead_chat' && seat?.alive !== false) continue;
@@ -50,7 +52,7 @@ export function createBroadcaster(
           // 沒有 ghostViewers 或不是這兩人 → 不投遞（雙重裁剪：projectStateFor 亦過濾）。
           if (!viewers || (viewers[0] !== playerId && viewers[1] !== playerId)) continue;
         }
-        for (const socketId of socketIds) io.to(socketId).emit('message', msg);
+        for (const socketId of socketIds) io.to(socketId).emit('message', wire);
       }
     },
     sendPhaseChanged(phase, deadline) {

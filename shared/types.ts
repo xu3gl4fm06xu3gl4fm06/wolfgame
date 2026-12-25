@@ -166,6 +166,8 @@ export interface Seat {
 }
 
 export interface ChatMessage {
+  /** AS 增量聊天：伺服端單調遞增 id，前端合併去重用；舊訊息/舊伺服端可能缺省。 */
+  id?: number;
   channel: Channel;
   senderId: string | null; // system_log 為 null
   nickname: string | null;
@@ -444,6 +446,8 @@ export interface MiniSeat {
   ready: boolean;
 }
 export interface MiniMessage {
+  /** AS 增量聊天：伺服端單調遞增 id，前端合併去重用。 */
+  id?: number;
   senderId: string | null;
   nickname: string | null;
   text: string;
@@ -593,6 +597,9 @@ export interface ServerToClientEvents {
   heartbeat_ack: (p: { ts: number }) => void;
   uc_state: (p: UcPublicState) => void;
   mp_state: (p: MpPublicState) => void;
+  /** AS 增量聊天：純聊天只送這一則，不再全量 uc_state/mp_state（+狼人殺 state）。 */
+  uc_message: (p: MiniMessage) => void;
+  mp_message: (p: MiniMessage) => void;
   /** 某款遊戲關房/被踢：回選擇頁保留登入。 */
   mini_closed: (p: { game: 'undercover' | 'monopoly'; message: string }) => void;
   mini_kicked: (p: { game: 'undercover' | 'monopoly'; message: string }) => void;

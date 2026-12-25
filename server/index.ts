@@ -409,7 +409,7 @@ function pushAiSpeech(state: RoomState, who: string, text: string): ChatMessage 
     channel: 'public_speech', senderId: who, nickname: nicknameOf(state, who), text, ts: Date.now(),
   };
   pushMessage(state, msg);
-  broadcaster.broadcast();
+  // AS 增量聊天：純發言不改其他狀態，只送 message 增量，不再全量 broadcast。
   broadcaster.broadcastMessage(msg);
   return msg;
 }
@@ -1371,7 +1371,7 @@ io.on('connection', (socket) => {
       text: data.text, ts: now,
     };
     pushMessage(state, msg);
-    broadcaster.broadcast();
+    // AS 增量聊天：只送 message 增量（前端合併去重、重連 join 全量校準）。
     broadcaster.broadcastMessage(msg);
     // V20 輕量自由討論：被點名的 AI 會回覆（節流在 maybeAiDiscussReplies）。
     if (state.phase === 'SMALL_DISCUSS') maybeAiDiscussReplies(msg);
@@ -1477,8 +1477,7 @@ io.on('connection', (socket) => {
       text: data.text, ts: Date.now(),
     };
     pushMessage(state, msg);
-    // dead_chat 只送已出局者（由 broadcaster 依視角裁剪）
-    broadcaster.broadcast();
+    // dead_chat 只送已出局者（由 broadcaster 依視角裁剪）；AS：只送增量。
     broadcaster.broadcastMessage(msg);
   }));
 
@@ -1711,7 +1710,7 @@ io.on('connection', (socket) => {
       text: data.text, ts: now,
     };
     pushMessage(state, msg);
-    broadcaster.broadcast();
+    // AS 增量聊天：只送 message 增量（前端合併去重、重連 join 全量校準）。
     broadcaster.broadcastMessage(msg);
   }));
 
@@ -1763,7 +1762,7 @@ io.on('connection', (socket) => {
       text: data.text, ts: Date.now(), ghostViewers: pair,
     };
     pushMessage(state, msg);
-    broadcaster.broadcast();
+    // AS 增量聊天：只送 message 增量（前端合併去重、重連 join 全量校準）。
     broadcaster.broadcastMessage(msg);
   }));
 

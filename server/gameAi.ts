@@ -1,6 +1,6 @@
 // 誰是臥底/大富翁 AI 決策共用層：判斷交真模型，程式只給合法選項、驗證、備援。
 // 備援觸發一律 log（只寫遊戲與原因，不寫私有資訊）。
-import { generateAiText} from './gemini.js';
+import { extractJsonObject, generateAiText} from './gemini.js';
 import { personaById} from './aiPersonas.js';
 
 export type GameAiModelFn = (system: string, user: string) => Promise<string | null>;
@@ -67,16 +67,11 @@ fallbackCount += 1;
 console.warn(`[game-ai] fallback game=${game} reason=no_model`);
 return null;
 }
-try {
-const start = raw.indexOf('{');
-const end = raw.lastIndexOf('}');
-if (start < 0 || end <= start) throw new Error('no json');
-return JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
-} catch {
+const parsed = extractJsonObject(raw);
+if (parsed) return parsed;
 fallbackCount += 1;
 console.warn(`[game-ai] fallback game=${game} reason=parse_error`);
 return null;
-}
 }
 
 export function logGameAiFallback(game: string, reason: string): void {

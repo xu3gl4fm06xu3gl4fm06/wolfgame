@@ -15,7 +15,7 @@
 import type { RoomState, Seat, RoleId } from '../shared/types.js';
 import { ROLE_BY_ID, MAX_SEATS, campOf } from '../shared/constants.js';
 import { AI_PERSONAS, personaById } from './aiPersonas.js';
-import { generateAiText } from './gemini.js';
+import { extractJsonObject, generateAiText } from './gemini.js';
 import { seatedPlayers, livingPlayers, nicknameOf } from './state.js';
 import { roleCanAct } from './roleHandlers.js';
 
@@ -1558,16 +1558,19 @@ export function setAiModelForTest(fn: AiModelFn | null): void {
 
 interface AiUsageStats {
   calls: number;
+  /** 實際打到模型的次數（含 parse 失敗的重呼叫）；calls 是決策數，兩者分開計。 */
+  modelCalls: number;
   fallbacks: number;
   byType: Record<string, number>;
   fallbackReasons: Record<string, number>;
 }
 
-const aiUsage: AiUsageStats = { calls: 0, fallbacks: 0, byType: {}, fallbackReasons: {} };
+const aiUsage: AiUsageStats = { calls: 0, modelCalls: 0, fallbacks: 0, byType: {}, fallbackReasons: {} };
 
 export function getAiUsageStats(): AiUsageStats {
   return {
     calls: aiUsage.calls,
+    modelCalls: aiUsage.modelCalls,
     fallbacks: aiUsage.fallbacks,
     byType: { ...aiUsage.byType },
     fallbackReasons: { ...aiUsage.fallbackReasons },
@@ -1576,6 +1579,7 @@ export function getAiUsageStats(): AiUsageStats {
 
 export function resetAiUsageStats(): void {
   aiUsage.calls = 0;
+  aiUsage.modelCalls = 0;
   aiUsage.fallbacks = 0;
   aiUsage.byType = {};
   aiUsage.fallbackReasons = {};
@@ -1671,7 +1675,9 @@ function asSeatArray(v: unknown): number[] | null | undefined {
 
 function cleanSpeech(v: unknown): string | null {
   if (typeof v !== 'string') return null;
-  let t = v.replace(/\s*\n\s*/g, ' ').trim().replace(/^["'「『]+|["'」』]+$/g, '').trim();
+  // 零寬字元/控制字元先清掉：只有這些的「發言」畫面上是空白訊息，視同無效。
+  let t = v.replace(/[\u200B-\u200D\uFEFF\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s*\n\s*/g, ' ').trim().replace(/^["'「『]+|["'」』]+$/g, '').trim();
   if (!t) return null;
   if (t.length > 200) t = `${t.slice(0, 199)}…`;
   return t;
@@ -2256,40 +2262,9 @@ function validateDecision(
   return null;
 }
 
-/** 容錯 JSON 解析：去 code fence、抓第一個平衡的 {...}。失敗回 null。 */
+/** 容錯 JSON 解析（共用 gemini.ts 的平衡括號抽取，與小遊戲同一套）。 */
 function parseDecisionJson(text: string): Record<string, unknown> | null {
-  const stripped = text.replace(/```(?:json)?/gi, '').trim();
-  const tryParse = (s: string): Record<string, unknown> | null => {
-    try {
-      const v = JSON.parse(s) as unknown;
-      return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
-    } catch {
-      return null;
-    }
-  };
-  const whole = tryParse(stripped);
-  if (whole) return whole;
-  const start = stripped.indexOf('{');
-  if (start < 0) return null;
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = start; i < stripped.length; i += 1) {
-    const ch = stripped[i]!;
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === '\\') escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') inString = true;
-    else if (ch === '{') depth += 1;
-    else if (ch === '}') {
-      depth -= 1;
-      if (depth === 0) return tryParse(stripped.slice(start, i + 1));
-    }
-  }
-  return null;
+  return extractJsonObject(text);
 }
 
 // ---- Fallback 決策（舊關鍵字邏輯；正常路徑不走這裡）----
@@ -2393,7 +2368,7 @@ function recordFallback(type: AiDecisionType, reason: string): void {
 /**
 * V20 統一 AI 決策：永遠回傳可用決策。
 * 模型成功且回傳合法 → source:'model'；失敗／不合法 → 舊 fallback，
-* source:'fallback' 並計入 getAiUsageStats()。解析失敗或不合法不重呼叫模型。
+* source:'fallback' 並計入 getAiUsageStats()。解析失敗重呼叫一次（計入 modelCalls），不合法不重呼叫。
 * 輸出上限：發言類 maxOutputTokens 1024、決策類 640（thinking 計入上限，Gemini 3.x 用 thinkingLevel）；
 * Gemini 2.5 的 maxOutputTokens 含 thinking tokens，故可見輸出約 220／140 tokens。
 */
@@ -2413,6 +2388,7 @@ export async function aiDecide(
   let modelError = false;
   try {
     rawText = await withAiSemaphore(async () => {
+      aiUsage.modelCalls += 1;
       const { system, user } = buildAiContext(state, playerId, type);
       if (aiModelForTest) return aiModelForTest(system, user, opts);
       return generateAiText(system, user, { ...opts, json: true });
@@ -2437,6 +2413,7 @@ export async function aiDecide(
     // 模型偶爾輸出非 JSON 或被截斷：重呼叫一次，明確要求短 JSON。
     try {
       const retryText = await withAiSemaphore(async () => {
+        aiUsage.modelCalls += 1;
         const { system, user } = buildAiContext(state, playerId, type);
         if (aiModelForTest) return aiModelForTest(system, user, opts);
         return generateAiText(system, `${user}\n\n注意：上次輸出不是合法 JSON。這次只輸出一個 JSON 物件，notes 限 50 字內，不要任何其他文字。`, { ...opts, json: true });

@@ -54,9 +54,12 @@ export class GamesManager {
   private names(seats: MiniSeat[]): Record<string, string> {
     return Object.fromEntries(seats.map((s) => [s.playerId, s.nickname]));
   }
-  private push(room: UcRoom | MpRoom, senderId: string | null, nickname: string | null, text: string): void {
-    room.messages.push({ senderId, nickname, text, ts: Date.now(), system: senderId === null });
+  private nextMiniMessageId = 1; // AS 增量聊天去重 id（重置不清零）
+  private push(room: UcRoom | MpRoom, senderId: string | null, nickname: string | null, text: string) {
+    const msg = { id: this.nextMiniMessageId++, senderId, nickname, text, ts: Date.now(), system: senderId === null };
+    room.messages.push(msg);
     if (room.messages.length > 300) room.messages.splice(0, room.messages.length - 300);
+    return msg;
   }
   private announce(room: UcRoom | MpRoom, text: string): void { this.push(room, null, '系統', text); }
 
@@ -345,8 +348,15 @@ export class GamesManager {
     if (this.lastChatAt.size > 500) {
       for (const [k, v] of this.lastChatAt) if (now - v > 60000) this.lastChatAt.delete(k);
     }
-    this.push(room, pid, seat.nickname, t);
-    if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+    const msg = this.push(room, pid, seat.nickname, t);
+    // AS 增量聊天：只送這一則給該房入座者，不再全量 uc/mp_state + 狼人殺 state。
+    // 未入座者在 hub 看不到聊天；進房時 sendStatesTo 全量校準。
+    for (const s of room.seats) {
+      if (s.isAi) continue;
+      for (const sid of this.deps.getSocketIds().get(s.playerId) ?? []) {
+        this.deps.io.to(sid).emit(game === 'undercover' ? 'uc_message' : 'mp_message', msg);
+      }
+    }
   }
 
   private ready(game: 'undercover' | 'monopoly', pid: string, ready: boolean): void {

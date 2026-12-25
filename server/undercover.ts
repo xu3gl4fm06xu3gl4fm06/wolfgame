@@ -87,6 +87,8 @@ export function ucCurrentSpeaker(room: UcRoom): string | null {
 export function ucDescribeValid(room: UcRoom, playerId: string, text: string): boolean {
   const t = text.trim();
   if (!t || t.length > 80) return false;
+  // 只有零寬字元/標點的描述畫面上是空白，視同無效（模型與真人都擋）。
+  if (!/[\p{L}\p{N}]/u.test(t)) return false;
   const word = room.words[playerId];
   if (word) {
     // 只留文字/數字再比對：拆字加標點、表情、零寬字元都算說出詞。

@@ -321,13 +321,12 @@ export function isJailed(s: RoomState, playerId: string): boolean {
 // ---------------------------------------------------------------------------
 
 export function pushSystemLog(s: RoomState, text: string): void {
-  const ts = Date.now();
-  s.messages.push({
+  pushMessage(s, {
     channel: 'system_log',
     senderId: null,
     nickname: null,
     text,
-    ts,
+    ts: Date.now(),
   });
   // v3 規則 2.3：history 不再累積流程文字，恆為空陣列（欄位保留以向後相容）。
   // 上帝日誌只放在 messages 的 system_log；前端依 state.phase 自行顯示階段標題。
@@ -341,8 +340,12 @@ export function aiRosterForClient(): { id: string; displayName: string; work: st
 /** 訊息保留上限：避免長局／洗版讓每次 state_update 重播無限成長的訊息陣列。 */
 const MAX_STORED_MESSAGES = 1000;
 
+// AS 增量聊天：全域單調 id（房間重置不清零，避免前端去重誤殺新訊息）。
+let nextMessageId = 1;
+
 export function pushMessage(s: RoomState, m: ChatMessage): void {
   // 依 channel 標記原樣存放；可見性裁剪統一由 projectStateFor 處理。
+  if (m.id === undefined) m.id = nextMessageId++;
   s.messages.push(m);
   if (s.messages.length > MAX_STORED_MESSAGES) {
     s.messages.splice(0, s.messages.length - MAX_STORED_MESSAGES);
