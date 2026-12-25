@@ -194,7 +194,7 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
       </header>
       <LightString className="hub-lights" />
 
-      {notice && <div className="hub-notice" role="status" onClick={() => setNotice(null)}>{notice}</div>}
+      {notice && <button type="button" className="hub-notice" aria-label={`通知：${notice}，點擊關閉`} onClick={() => setNotice(null)}>{notice}</button>}
 
       <div className="hub-scroll" aria-label="遊戲列表，上下滑動選擇">
         <button type="button" className="game-card game-card-wolf" onClick={onEnterWolf}>

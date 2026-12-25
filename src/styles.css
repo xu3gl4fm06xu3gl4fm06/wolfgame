@@ -29,7 +29,7 @@ body {
   background: var(--bg);
   color: var(--text);
   /* 全域字級放大：桌機與手機皆適用（clamp 響應式） */
-  font-size: clamp(16px, 0.6vw + 14px, 20px);
+  font-size: clamp(1rem, 0.6vw + 0.875rem, 1.25rem);
   line-height: 1.55;
   -webkit-text-size-adjust: 100%;
 }
@@ -808,7 +808,7 @@ textarea.text-input { resize: vertical; min-height: 84px; }
   --on-accent: #0d1510;
 }
 body {
-  font-size: clamp(16px, 0.35vw + 14.5px, 18px);
+  font-size: clamp(1rem, 0.35vw + 0.90625rem, 1.125rem);
   font-weight: 450;
   line-height: 1.55;
 }
@@ -823,7 +823,7 @@ h1, h2, h3, .panel-head h2, .pane-head h2 { font-weight: 750; }
 .btn { min-height: 42px; font-weight: 650; }
 .btn-small { min-height: 38px; }
 .btn-tiny { min-height: 34px; }
-.text-input { font-size: 16px; font-weight: 450; }
+.text-input { font-size: 1rem; font-weight: 450; }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -982,7 +982,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 
 @media (max-width: 1024px) {
-  body { font-size: 16px; }
+  body { font-size: 1rem; }
   .mobile-tabs { padding: 8px 10px; gap: 6px; }
   .tab-btn { padding: 8px 6px; font-size: 0.92rem; }
   .lobby-grid, .game-grid { gap: 8px; padding: 8px; }
@@ -2877,3 +2877,79 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .xmas-flake, .xmas-bulb { animation: none; }
   .xmas-snow { display: none; }
 }
+
+/* =========================================================
+   無障礙修正（鍵盤 focus 可見 / 觸控目標 / 200% 字體）
+   不改配色與版面設計，只補可操作性。
+   ========================================================= */
+
+/* Focus 環：原本 0 0 0 3px var(--primary)，在 primary 底色按鈕（進入遊戲室、
+   開局、送出、icon-btn、回遊戲室）上與底色同色、完全看不見。
+   改雙環：內圈深色隔開按鈕底色，外圈 primary 在任何底色上都看得到。
+   同時補上連結、summary、可聚焦捲動區（原本不在清單內）。 */
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
+a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-deep, #0a1f29), 0 0 0 5px var(--primary, #f2b33d);
+}
+/* Windows 高對比（forced-colors）會移除 box-shadow，改用系統 Highlight 外框。 */
+@media (forced-colors: active) {
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
+  a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+}
+
+/* 通知改成真的 button 後繼承字體（外觀不變） */
+.toast, .hub-notice { font: inherit; }
+.hub-notice { border: none; }
+
+/* 觸控目標：主要操作至少 40px 高（WCAG 2.5.8 AA 下限 24、2.5.5 AAA 44；
+   頂欄空間有限取 40–44，不擠壓標題）。 */
+.btn-small { min-height: 44px; }
+.btn-tiny { min-height: 40px; }
+.stepper .btn-tiny { width: 40px; }
+.ai-chip { min-height: 44px; }
+.theme-btn { min-height: 44px; }
+.config-presets .btn { min-height: 44px; }
+.btn-back-hub { min-width: 44px; }
+.copyright-link {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 40px; padding: 8px 12px;
+}
+.saved-chip .link-btn { min-height: 36px; padding: 6px 8px; }
+.config-details summary { padding: 8px 0; min-height: 40px; }
+.toggle-row { min-height: 40px; align-items: center; }
+.toggle-row input[type='checkbox'] { width: 22px; height: 22px; flex: none; }
+/* 踢出鈕視覺維持 20px 小圓，點擊範圍用偽元素擴到 32px，不壓頭像。 */
+.chip-kick::after { content: ''; position: absolute; inset: -6px; border-radius: 50%; }
+/* 音量滑桿：軌道視覺維持 12px，點擊高度擴到 28px。 */
+.bgm-slider {
+  height: 28px;
+  background: linear-gradient(var(--panel-2), var(--panel-2)) center / 100% 12px no-repeat;
+}
+@media (max-width: 560px) {
+  /* 聊天室頂欄 icon 鈕原本縮到 34px，回到 40px；主題鈕同步。 */
+  .chatroom-head .icon-btn { width: 40px; height: 40px; }
+  .chatroom-head .theme-btn { min-height: 40px; }
+  .chatroom-head .btn-small { min-height: 40px; }
+}
+
+/* 200% 字體：頂欄放不下就換行，不要把標題截斷；玩家卡跟著字體變寬（橫滑），
+   名字不被省略號吃掉。100% 時數值與原設計相同。 */
+.chatroom-head, .hub-head { flex-wrap: wrap; }
+.hub-head-main { min-width: 0; }
+.player-chip { width: 4.75rem; }
+@media (max-width: 560px) {
+  .player-chip { flex: 0 0 clamp(3.625rem, calc((100% - 40px) / 6), 7.5rem); max-width: none; }
+}
+/* 頂欄狀態區給 rem 基準寬：200% 字體時整列換行，而不是把標題壓縮截斷。 */
+.chatroom-status { flex: 1 1 10rem; }
+.hub-head .view-head-actions .btn { min-height: 44px; }
+.hub-head .icon-btn { width: 44px; height: 44px; }
+/* 窄視口（200% zoom 等效）下 tag / 角色 chip 不被壓成直排或截斷到看不懂；
+   一般手機寬度下 max() 取原值，版面不變。 */
+.game-card-tag { max-width: max(calc(100% - 118px), 7em); }
+.role-chip { max-width: max(30vw, 7rem); }

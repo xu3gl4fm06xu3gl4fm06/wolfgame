@@ -25,6 +25,8 @@ export interface UcRoom {
   winner: 'civilian' | 'undercover' | null;
   messages: MiniMessage[];
   notes: Record<string, string>;
+  /** 本輪每位存活玩家的描述（公開資訊，供 AI 備援投票盤描述用）。 */
+  descriptions: Record<string, string>;
 }
 
 export function createUcRoom(): UcRoom {
@@ -32,7 +34,7 @@ export function createUcRoom(): UcRoom {
     phase: 'WAITING', seats: [], words: {}, undercoverIds: new Set(),
     civilianWord: '', undercoverWord: '', round: 0, describeQueue: [],
     describedIds: [], aliveIds: new Set(), revealed: {}, votes: {}, lastVotes: {},
-    pkCandidates: [], pkDone: false, winner: null, messages: [], notes: {},
+    pkCandidates: [], pkDone: false, winner: null, messages: [], notes: {}, descriptions: {},
   };
 }
 
@@ -68,6 +70,7 @@ export function ucBeginDescribe(room: UcRoom): void {
   room.phase = 'DESCRIBE';
   room.describeQueue = room.seats.map((s) => s.playerId).filter((id) => room.aliveIds.has(id));
   room.describedIds = [];
+  room.descriptions = {};
   room.votes = {};
   room.pkCandidates = [];
   room.pkDone = false;

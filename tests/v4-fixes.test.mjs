@@ -95,7 +95,7 @@ test('V4F-7 UI：靜音鈕整合進頁首、字級清楚、遊戲內不顯示標
   assert.ok(/\.view-head \{[^}]*display: flex/.test(css), '頁首應為單列 flex');
   assert.ok(/\.view-head-actions \{[^}]*display: flex/.test(css), '操作鈕在頁首右側');
   assert.ok(/body \{[^}]*font-weight: 450/.test(css), 'V6 全域字重 450，不再整頁粗體');
-  assert.ok(/body \{[^}]*font-size: clamp\(16px/.test(css), 'V6 字體 16px 起，避免手機過大擁擠');
+  assert.ok(/body \{[^}]*font-size: clamp\(1rem/.test(css), 'V6 字體 16px 起，避免手機過大擁擠');
   assert.ok(css.includes('h1, h2, h3, .panel-head h2, .pane-head h2 { font-weight: 750; }'), '標題保持層級但不整頁粗體');
   // 靜音鈕由 App 傳進各頁頁首，不再有獨立 topbar 佔一列
   const app = read('src/App.tsx');

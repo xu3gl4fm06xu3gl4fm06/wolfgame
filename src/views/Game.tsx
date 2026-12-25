@@ -265,7 +265,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
       <LightString className="chatroom-lights" />
 
       {/* 玩家頭像列：清楚可點，投票／開槍／技能直接點人 */}
-      <div className="player-strip" aria-label="玩家列表">
+      <div className="player-strip" role="group" aria-label="玩家列表">
         {state.seats.filter((s) => s.playerId !== null).map((s) => {
           const pid = s.playerId as string;
           const isMe = pid === self.playerId;
@@ -277,7 +277,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
               key={s.index}
               disabled={!selectable}
               onClick={() => stripClick(pid)}
-              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}${selectable ? '，點選' : ''}`}
+              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}，${s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}${isMe ? '，你自己' : ''}${selectable ? '，點選' : ''}`}
               className={cls('player-chip', isMe && 'is-me', s.alive === false && 'is-dead', s.aiTakeover && 'is-ai-takeover',
                 speaking && 'is-speaking', selectable && 'is-selectable', skillTarget === pid && 'is-picked')}
             >
@@ -400,7 +400,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
 
         {(privateInfo.ghostAvailable || privateInfo.ghostChatForMe) && (
           <div className="dock-ghost">
-            <button type="button" className="btn btn-small btn-ghost ghost-toggle" onClick={() => setGhostOpen((v) => !v)}>
+            <button type="button" className="btn btn-small btn-ghost ghost-toggle" aria-expanded={ghostOpen} onClick={() => setGhostOpen((v) => !v)}>
               幽靈私聊 {ghostOpen ? '收起 ▾' : '展開 ▸'}
             </button>
             {!ghostOpen ? null : privateInfo.ghostChatForMe ? (
@@ -414,7 +414,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
                 </div>
                 <form className="chat-form" onSubmit={sendGhostReply}>
                   <input className="text-input" type="text" value={ghostText} maxLength={MAX_MESSAGE}
-                    placeholder="輸入私聊訊息" onChange={(e) => setGhostText(e.target.value)} />
+                    placeholder="輸入私聊訊息" aria-label="幽靈私聊訊息" onChange={(e) => setGhostText(e.target.value)} />
                   <button type="submit" className="btn btn-small" disabled={ghostText.trim().length === 0}>送出</button>
                 </form>
               </>
@@ -494,25 +494,25 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
         {speechActive ? (
           <form className="chat-form composer" onSubmit={speak}>
             <input className="text-input" type="text" value={speechText} maxLength={MAX_MESSAGE}
-              placeholder="輸入發言，可連續多則…" onChange={(e) => setSpeechText(e.target.value)} autoFocus />
+              placeholder="輸入發言，可連續多則…" aria-label="你的發言" onChange={(e) => setSpeechText(e.target.value)} autoFocus />
             <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
             <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>結束發言</button>
           </form>
         ) : discussActive ? (
           <form className="chat-form composer" onSubmit={speak}>
             <input className="text-input" type="text" value={speechText} maxLength={MAX_MESSAGE}
-              placeholder="自由討論，輸入訊息…" onChange={(e) => setSpeechText(e.target.value)} autoFocus />
+              placeholder="自由討論，輸入訊息…" aria-label="自由討論訊息" onChange={(e) => setSpeechText(e.target.value)} autoFocus />
             <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
           </form>
         ) : isDead && !isGameOver ? (
           <form className="chat-form composer" onSubmit={sendDeadChat}>
             <input className="text-input" type="text" value={deadText} maxLength={MAX_MESSAGE}
-              placeholder="對其他出局玩家發言…" onChange={(e) => setDeadText(e.target.value)} />
+              placeholder="對其他出局玩家發言…" aria-label="出局玩家頻道訊息" onChange={(e) => setDeadText(e.target.value)} />
             <button type="submit" className="btn btn-primary" disabled={deadText.trim().length === 0}>送出</button>
           </form>
         ) : !isGameOver ? (
           <div className="chat-form composer composer-idle">
-            <input className="text-input" type="text" disabled readOnly
+            <input className="text-input" type="text" disabled readOnly aria-label="目前不能發言"
               placeholder={phase === 'SMALL_NIGHT' ? '夜晚行動中…' : SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發言中…` : '行動階段，用上方玩家列或操作區'} />
             <button type="button" className="btn" disabled>送出</button>
           </div>

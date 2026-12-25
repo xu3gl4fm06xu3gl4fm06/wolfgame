@@ -13,13 +13,14 @@ export default function BgmControl({ label = 'BGM' }: { label?: string }) {
   const [volume, setVolume] = useState<number>(() => getBgmVolume());
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => subscribeBgmVolume(setVolume), []);
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') { setOpen(false); toggleRef.current?.focus(); }
     };
     const onPointer = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
@@ -70,6 +71,7 @@ export default function BgmControl({ label = 'BGM' }: { label?: string }) {
     <div className="bgm-control" ref={wrapRef}>
       <button
         type="button"
+        ref={toggleRef}
         className="icon-btn mute-btn"
         aria-haspopup="dialog"
         aria-expanded={open}

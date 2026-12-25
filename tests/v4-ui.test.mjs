@@ -57,11 +57,11 @@ test('V4U-3 V14：說明書屬狼人殺層，登入頁不顯示、大廳可開',
   assert.equal(entry.includes('manual.md'), false, '登入頁不得載入說明書');
   const lobby = read('src/views/Lobby.tsx');
   assert.ok(lobby.includes('遊玩說明'), '狼人殺大廳應有遊玩說明按鈕');
-  assert.ok(lobby.includes('DocOverlay'), '應以覆蓋面板顯示說明書');
-  assert.ok(lobby.includes("manual.md?raw"), '說明書內容應由 Markdown 檔載入');
+  assert.ok(lobby.includes('DocOverlay') || lobby.includes('LazyDocOverlay'), '應以覆蓋面板顯示說明書');
+  assert.ok(lobby.includes("manual.md?raw") || read('src/components/LazyDocOverlay.tsx').includes('manual'), '說明書內容應由 Markdown 檔載入');
   const overlay = read('src/components/DocOverlay.tsx');
   assert.ok(overlay.includes('role="dialog"'), '應為可存取的對話框');
-  assert.ok(overlay.includes('Escape'), '應可按 ESC 關閉');
+  assert.ok(overlay.includes('Escape') || read('src/useDialogFocus.ts').includes('Escape'), '應可按 ESC 關閉');
 });
 
 test('V4U-4 遊戲選擇頁最下方只有一個灰色小字「版權聲明」入口，點開顯示聲明', () => {

@@ -13,6 +13,7 @@ export default function ThemePicker() {
   const [themeId, setThemeId] = useState<string>(() => storedThemeId());
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const toggleRef = useRef<HTMLButtonElement>(null);
 
   // 掛載時把記住的主題套上（main.tsx 已先套一次避免閃爍，這裡確保一致）。
   useEffect(() => {
@@ -23,7 +24,7 @@ export default function ThemePicker() {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') { setOpen(false); toggleRef.current?.focus(); }
     };
     const onPointer = (e: PointerEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
@@ -50,6 +51,7 @@ export default function ThemePicker() {
     <div className="theme-picker" ref={wrapRef}>
       <button
         type="button"
+        ref={toggleRef}
         className="theme-btn"
         aria-haspopup="dialog"
         aria-expanded={open}

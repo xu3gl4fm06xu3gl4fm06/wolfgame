@@ -284,7 +284,7 @@ test('AD-9 女巫 save 合法性、守衛連守不合法、丘比特兩人、獵
   assert.equal(d.source, 'model');
   assert.equal(d.targetSeat, null);
 
-  // small_discuss 沉默合法；fallback 也沉默不洗版
+  // small_discuss 沉默合法；fallback 會表態討論（舊版全場沉默，輕量等於沒討論）
   const sd = makeState(['villager', 'werewolf', 'seer', 'robber'], { mode: 'small', phase: 'SMALL_DISCUSS', round: 1 });
   sd.smallInitialRoles = { [ME]: 'villager', p2: 'werewolf', p3: 'seer', p4: 'robber' };
   sd.smallNightInfo = { [ME]: [] };
@@ -295,6 +295,6 @@ test('AD-9 女巫 save 合法性、守衛連守不合法、丘比特兩人、獵
   setAiModelForTest(async () => null);
   d = await aiDecide(sd, ME, 'small_discuss');
   assert.equal(d.source, 'fallback');
-  assert.equal(d.speech, null);
+  assert.ok(d.speech && d.speech.length >= 8, `備援應表態討論：${d.speech}`);
   setAiModelForTest(null);
 });

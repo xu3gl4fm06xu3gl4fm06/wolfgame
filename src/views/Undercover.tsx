@@ -103,7 +103,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
           myTurn ? (
             <form className="chat-form composer" onSubmit={describe}>
               <input className="text-input" value={text} onChange={(e) => setText(e.target.value)}
-                placeholder="一句話描述你的詞（不可說出詞）" maxLength={80} autoFocus />
+                placeholder="一句話描述你的詞（不可說出詞）" aria-label="描述你的詞" maxLength={80} autoFocus />
               <button type="submit" className="btn btn-primary" disabled={!text.trim()}>送出描述</button>
             </form>
           ) : (
@@ -137,7 +137,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
         {!myTurn && (
           <form className="chat-form composer" onSubmit={sendChat}>
             <input className="text-input" value={chat} onChange={(e) => setChat(e.target.value)}
-              placeholder="聊天…" maxLength={200} />
+              placeholder="聊天…" aria-label="聊天訊息" maxLength={200} />
             <button type="submit" className="btn" disabled={!chat.trim()}>送出</button>
           </form>
         )}

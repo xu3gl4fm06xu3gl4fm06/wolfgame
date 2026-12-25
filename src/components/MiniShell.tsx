@@ -70,7 +70,7 @@ export default function MiniShell(props: Props) {
       </header>
       <LightString className="chatroom-lights" />
 
-      <div className="player-strip" aria-label="玩家列表">
+      <div className="player-strip" role="group" aria-label="玩家列表">
         {seats.map((s) => {
           const isMe = s.playerId === selfId;
           const canPick = !!onPickSeat && !!pickable?.(s);
@@ -91,7 +91,7 @@ export default function MiniShell(props: Props) {
           return (
             <div key={s.playerId} className={cls('player-chip', isMe && 'is-me', deadIds?.has(s.playerId) && 'is-dead', pickedId === s.playerId && 'mini-picked')}>
               {canPick ? (
-                <button type="button" className="mini-chip-btn" onClick={() => onPickSeat(s)} aria-label={`選擇 ${s.nickname}`}>{chip}</button>
+                <button type="button" className="mini-chip-btn" onClick={() => onPickSeat(s)} aria-label={`選擇 ${s.index} 號 ${s.nickname}${flag ? `，${flag}` : ''}${deadIds?.has(s.playerId) ? '，已出局' : ''}`}>{chip}</button>
               ) : chip}
               {isHost && canKick && !isMe && (
                 <button type="button" className="chip-kick" title="踢出" aria-label={`踢出 ${s.nickname}`}

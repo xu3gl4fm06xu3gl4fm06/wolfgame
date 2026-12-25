@@ -5,6 +5,7 @@ import type { Server } from 'socket.io';
 import type { MiniAck, MiniSeat, MpSpeed } from '../shared/types.js';
 import { AI_PERSONAS } from './aiPersonas.js';
 import { gameAiDecideJson, isMiniAi, logGameAiFallback } from './gameAi.js';
+import { ucFallbackDescribe, ucFallbackVote, mpFallbackBuy, mpFallbackBuild, mpFallbackJail } from './miniFallback.js';
 import {
   createUcRoom, ucApplyDescribe, ucApplyVote, ucCanStart, ucCurrentSpeaker,
   ucDescribeValid, ucProject, ucStart, ucVoteTargets, UC_MAX, type UcRoom,
@@ -136,6 +137,7 @@ export class GamesManager {
       for (const s of room.seats) if (s.playerId === oldId) s.playerId = newId;
       for (const m of room.messages) if (m.senderId === oldId) m.senderId = newId;
       remapRecord(room.notes);
+    if ('descriptions' in room) remapRecord((room as UcRoom).descriptions);
     }
     const uc = this.uc;
     remapRecord(uc.words);
@@ -416,6 +418,7 @@ export class GamesManager {
     if (!ucDescribeValid(room, pid, t)) return err('描述不可直接說出自己的詞，且限 80 字');
     const seat = this.seatOf(room, pid)!;
     this.push(room, pid, seat.nickname, t);
+    room.descriptions[pid] = t;
     ucApplyDescribe(room, pid);
     if ((room.phase as string) === 'VOTE') this.announce(room, '描述結束，開始投票：點頭像投你懷疑的臥底，可棄票。');
     this.broadcastUc();
@@ -487,6 +490,7 @@ export class GamesManager {
           if (token !== this.ucToken || ucCurrentSpeaker(room) !== speaker) return;
           const seat = this.seatOf(room, speaker)!;
           this.push(room, speaker, seat.nickname, text);
+          room.descriptions[speaker] = text;
           ucApplyDescribe(room, speaker);
           if ((room.phase as string) === 'VOTE') this.announce(room, '描述結束，開始投票：點頭像投你懷疑的臥底，可棄票。');
           this.broadcastUc();
@@ -536,12 +540,12 @@ export class GamesManager {
     if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
     if (text && ucDescribeValid(room, pid, text)) return text.slice(0, 80);
     if (decision) logGameAiFallback('undercover', 'invalid_describe');
-    const fallbacks = [
-      '日常生活中很常會碰到它。', '算是大家都很熟悉的東西。',
-      '我覺得它跟吃的或用的有點關係。', '講太多會太明顯，先這樣。',
-      '它的用途蠻廣的，不只一種場合。',
-    ];
-    return fallbacks[Math.floor(Math.random() * fallbacks.length)]!;
+    return ucFallbackDescribe({
+      word, isUndercover: isUc, round: room.round,
+      seatIndex: this.seatOf(room, pid)?.index ?? 0, playerId: pid,
+      priorDescriptions: room.messages.filter((m) => m.senderId).map((m) => m.text),
+      ownCount: room.messages.filter((m) => m.senderId === pid).length,
+    });
   }
 
   private async ucAiVote(pid: string): Promise<string | null> {
@@ -564,12 +568,26 @@ export class GamesManager {
         '輸出 JSON：{"voteSeat":座位號數字或null,"notes":"筆記"}',
       ].filter(Boolean).join('\n'));
     if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
+    if (decision && decision.voteSeat === null) return null; // 模型明確棄票，照辦
     const seatNo = typeof decision?.voteSeat === 'number' ? decision.voteSeat : null;
-    const target = seatNo === null ? null
-      : targets.find((id) => this.seatOf(room, id)?.index === seatNo) ?? undefined;
+    const target = seatNo === null ? undefined
+      : targets.find((id) => this.seatOf(room, id)?.index === seatNo);
     if (target !== undefined) return target;
+    // 無模型／回傳不合法 → 備援投票（舊版在此誤回棄票，整場 AI 都不投票）
     if (decision) logGameAiFallback('undercover', 'invalid_vote');
-    return targets[Math.floor(Math.random() * targets.length)] ?? null;
+    const fb = ucFallbackVote({
+      voterId: pid, ownWord: word, isUndercover: isUc, round: room.round, targets,
+      descriptions: { ...room.descriptions },
+      revealed: { ...room.revealed },
+      lastVotes: { ...room.lastVotes },
+      notes: room.notes[pid] ?? '',
+      seatIndexOf: Object.fromEntries(room.seats.map((s) => [s.playerId, s.index])),
+    });
+    if (fb.targetId) {
+      const seatIdx = this.seatOf(room, fb.targetId)?.index;
+      room.notes[pid] = `備援懷疑：${seatIdx}號（${fb.reason}）`;
+    }
+    return fb.targetId;
   }
 
   // ---------- 大富翁 ----------
@@ -701,11 +719,11 @@ export class GamesManager {
           this.mpBuildsThisTurn = 0;
           this.mpAnnounceAll(mpRoll(room, cur, this.dice(), names));
         } else if (room.pending === 'buy') {
-          const buy = isMiniAi(cur) ? await this.mpAiBuy(cur) : this.mpFallbackBuy(cur);
+          const buy = isMiniAi(cur) ? await this.mpAiBuy(cur) : mpFallbackBuy(room, cur);
           if (token !== this.mpToken) return;
           this.mpAnnounceAll(mpBuy(room, cur, buy, names));
         } else if (room.pending === 'jail') {
-          const choice = isMiniAi(cur) ? await this.mpAiJail(cur) : this.mpFallbackJail(cur);
+          const choice = isMiniAi(cur) ? await this.mpAiJail(cur) : mpFallbackJail(room, cur);
           if (token !== this.mpToken) return;
           this.mpBuildsThisTurn = 0;
           this.mpAnnounceAll(mpJailChoice(room, cur, choice, this.dice(), names));
@@ -713,7 +731,7 @@ export class GamesManager {
           // 蓋房至多兩次/回合，之後結束回合
           let built = false;
           if (this.mpBuildsThisTurn < 2) {
-            const tile = isMiniAi(cur) ? await this.mpAiBuild(cur) : this.mpFallbackBuild(cur);
+            const tile = isMiniAi(cur) ? await this.mpAiBuild(cur) : mpFallbackBuild(room, cur, mpBuildableTiles(room, cur));
             if (token !== this.mpToken) return;
             if (tile !== null) {
               const events = mpBuild(room, cur, tile, names);
@@ -764,13 +782,7 @@ export class GamesManager {
     if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
     if (typeof decision?.buy === 'boolean') return decision.buy;
     if (decision) logGameAiFallback('monopoly', 'invalid_buy');
-    return this.mpFallbackBuy(pid);
-  }
-  private mpFallbackBuy(pid: string): boolean {
-    const room = this.mp;
-    const tile = MP_BOARD[room.pendingTile ?? 0]!;
-    const money = room.players[pid]?.money ?? 0;
-    return money > (tile.price ?? 0) * 1.6;
+    return mpFallbackBuy(room, pid);
   }
   private async mpAiBuild(pid: string): Promise<number | null> {
     const room = this.mp;
@@ -779,19 +791,12 @@ export class GamesManager {
     const decision = await gameAiDecideJson('monopoly', pid, GamesManager.MP_RULES,
       `${this.mpSituation(pid)}\n你可以蓋房的地：${options.map((i) => { const tile = MP_BOARD[i]!; const now = mpRent(tile, pid, room.owners, room.houses, 7); const after = mpRent(tile, pid, room.owners, { ...room.houses, [i]: (room.houses[i] ?? 0) + 1 }, 7); return `${i}號「${tile.name}」蓋房 ${tile.houseCost} 元、目前 ${room.houses[i] ?? 0} 棟、租金 ${now}→${after} 元`; }).join('；')}。蓋房後要留現金付租金；要在哪格蓋一棟？不蓋就結束回合。在 notes 寫下依據。\n輸出 JSON：{"buildTile":格號數字或null,"notes":"筆記"}`);
     if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
+    if (decision && decision.buildTile === null) return null; // 模型明確不蓋，照辦
     const t = typeof decision?.buildTile === 'number' ? decision.buildTile : null;
-    if (t === null) return null;
-    if (options.includes(t)) return t;
-    logGameAiFallback('monopoly', 'invalid_build');
-    return this.mpFallbackBuild(pid);
-  }
-  private mpFallbackBuild(pid: string): number | null {
-    const room = this.mp;
-    const money = room.players[pid]?.money ?? 0;
-    const options = mpBuildableTiles(room, pid)
-      .filter((i) => money > (MP_BOARD[i]!.houseCost ?? 0) * 2.5)
-      .sort((a, b) => (MP_BOARD[a]!.houseCost ?? 0) - (MP_BOARD[b]!.houseCost ?? 0));
-    return options[0] ?? null;
+    if (t !== null && options.includes(t)) return t;
+    // 無模型／回傳不合法 → 備援蓋房（舊版在此誤回不蓋，整場 AI 從不蓋房）
+    if (decision) logGameAiFallback('monopoly', 'invalid_build');
+    return mpFallbackBuild(room, pid, options);
   }
   private async mpAiJail(pid: string): Promise<'pay' | 'card' | 'roll'> {
     const room = this.mp;
@@ -807,11 +812,6 @@ export class GamesManager {
     if (c === 'pay' || c === 'roll') return c;
     if (c === 'card' && me.jailFreeCards > 0) return 'card';
     if (decision) logGameAiFallback('monopoly', 'invalid_jail');
-    return this.mpFallbackJail(pid);
-  }
-  private mpFallbackJail(pid: string): 'pay' | 'card' | 'roll' {
-    const me = this.mp.players[pid]!;
-    if (me.jailFreeCards > 0) return 'card';
-    return me.money > 4000 ? 'pay' : 'roll';
+    return mpFallbackJail(room, pid);
   }
 }

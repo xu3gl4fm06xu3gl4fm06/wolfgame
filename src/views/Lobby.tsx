@@ -10,6 +10,7 @@ import { cls, seatCount, totalOf } from '../helpers.js';
 import { formatClock } from '../labels.js';
 import { IconBook, IconClose, PlayerAvatar } from '../components/Icons.js';
 import { useFeedScroll } from '../useFeedScroll.js';
+import { useDialogFocus } from '../useDialogFocus.js';
 
 interface Props {
   state: PublicState;
@@ -43,6 +44,26 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   const [substituteError, setSubstituteError] = useState<string | null>(null);
   const [lobbyText, setLobbyText] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const settingsBtnRef = useRef<HTMLButtonElement>(null);
+  const settingsCloseRef = useRef<HTMLButtonElement>(null);
+  const kickModalRef = useRef<HTMLDivElement>(null);
+  // 踢出玩家 modal（aria-modal）：焦點移入（預設停在「取消」）、Tab 困住、Esc 取消、還原焦點。
+  useDialogFocus(kickModalRef, () => setKickTarget(null), kickTarget !== null);
+
+  // 設定 sheet：開啟時焦點移到「完成，關閉設定」，Esc 可關，關閉後焦點回「設定」鈕。
+  // 非 modal，不困 Tab（鍵盤使用者仍可 Tab 到聊天輸入）。
+  useEffect(() => {
+    if (!showSettings) return;
+    settingsCloseRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowSettings(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      settingsBtnRef.current?.focus();
+    };
+  }, [showSettings]);
 
   const seatIndexByPlayerId = new Map(seatedPlayers.map((s) => [s.playerId as string, s.index]));
   const lobbyMessages = state.messages.filter((m) => m.channel === 'lobby_chat');
@@ -125,7 +146,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
       <LightString className="chatroom-lights" />
 
       {/* 玩家頭像列 */}
-      <div className="player-strip" aria-label="玩家列表">
+      <div className="player-strip" role="group" aria-label="玩家列表">
         {seatedPlayers.map((s) => {
           const isMe = s.playerId === self.playerId;
           return (
@@ -174,7 +195,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
       <div className="action-dock">
         {showSettings && (
           <div className="dock-sheet settings-overlay">
-            <button type="button" className="btn btn-primary settings-close" onClick={() => setShowSettings(false)}>完成，關閉設定</button>
+            <button type="button" ref={settingsCloseRef} className="btn btn-primary settings-close" onClick={() => setShowSettings(false)}>完成，關閉設定</button>
             {iAmHost ? (
               <>
                 <ConfigPanel configDraft={state.configDraft} seatedCount={seated} frozen={frozen} onChange={changeConfig} />
@@ -220,7 +241,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
               {mySeat.ready ? '取消準備' : '準備'}
             </button>
           )}
-          <button type="button" className={cls('btn', showSettings && 'btn-target-active')} aria-expanded={showSettings}
+          <button type="button" ref={settingsBtnRef} className={cls('btn', showSettings && 'btn-target-active')} aria-expanded={showSettings}
             onClick={() => setShowSettings((v) => !v)}>
             {iAmHost ? `設定（${configTotalNum} 張牌）` : '規則'} {showSettings ? '▾' : '▸'}
           </button>
@@ -231,7 +252,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
         {iAmHost && <p className="dock-hint">{startHint}</p>}
 
         <form className="chat-form composer" onSubmit={sendLobbyChat}>
-          <input className="text-input" type="text" value={lobbyText} maxLength={MAX_MESSAGE}
+          <input className="text-input" type="text" value={lobbyText} maxLength={MAX_MESSAGE} aria-label="大廳聊天訊息"
             placeholder={frozen ? '遊戲已開始，大廳聊天已關閉' : '輸入訊息…'}
             onChange={(e) => setLobbyText(e.target.value)} disabled={frozen} />
           <button type="submit" className="btn btn-primary" disabled={frozen || lobbyText.trim().length === 0}>送出</button>
@@ -239,7 +260,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
       </div>
 
       {kickTarget && (
-        <div className="modal" role="dialog" aria-modal="true" aria-label="踢出玩家">
+        <div className="modal" role="dialog" aria-modal="true" aria-label="踢出玩家" ref={kickModalRef}>
           <div className="modal-card">
             <p>確定將 {kickTarget.index} 號 {kickTarget.nickname ?? '玩家'} 踢出房間？</p>
             <div className="modal-actions">

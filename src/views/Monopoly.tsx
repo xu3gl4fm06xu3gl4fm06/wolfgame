@@ -30,7 +30,7 @@ function Dice({ value }: { value: number }) {
     6: [[0, 0], [0, 1], [0, 2], [2, 0], [2, 1], [2, 2]],
   };
   return (
-    <span className="mp-dice" aria-label={`骰子 ${value}`}>
+    <span className="mp-dice" role="img" aria-label={`骰子 ${value} 點`}>
       {(pips[value] ?? []).map(([r, c], i) => (
         <span key={i} className="mp-pip" style={{ gridRow: r + 1, gridColumn: c + 1 }} />
       ))}
@@ -112,7 +112,7 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
           </div>
         )}
         {state.phase !== 'WAITING' && showBoard && (
-          <div className="mp-board" role="img" aria-label="大富翁棋盤">
+          <div className="mp-board" role="img" aria-label={`大富翁棋盤。${state.players.filter((p) => !p.bankrupt).map((p) => `${names.get(p.playerId) ?? '玩家'}在${MP_BOARD[p.position].name}，現金 ${p.money} 元${p.inJail ? '，在監獄' : ''}`).join('；')}${pendingTile ? `。待處理：${pendingTile.name}` : ''}`}>
             {MP_BOARD.map((tile) => {
               const pos = ringPos(tile.index);
               const owner = state.owners[tile.index];
@@ -239,7 +239,7 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
 
         <form className="chat-form composer" onSubmit={sendChat}>
           <input className="text-input" value={chat} onChange={(e) => setChat(e.target.value)}
-            placeholder="聊天…" maxLength={200} />
+            placeholder="聊天…" aria-label="聊天訊息" maxLength={200} />
           <button type="submit" className="btn" disabled={!chat.trim()}>送出</button>
         </form>
       </MiniShell>

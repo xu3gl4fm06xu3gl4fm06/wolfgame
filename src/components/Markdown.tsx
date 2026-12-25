@@ -165,7 +165,7 @@ export default function Markdown({ source }: { source: string }) {
             );
           case 'table':
             return (
-              <div key={idx} className="md-table-wrap">
+              <div key={idx} className="md-table-wrap" tabIndex={0} role="region" aria-label="表格，可左右捲動">
                 <table className="md-table">
                   <thead>
                     <tr>{b.header.map((h, j) => <th key={j}>{inline(h)}</th>)}</tr>

@@ -71,6 +71,7 @@ export default function AiPanel({ state, readOnly }: Props) {
                   key={p.id}
                   type="button"
                   className={on ? 'ai-chip ai-chip-on' : 'ai-chip'}
+                  aria-pressed={on}
                   onClick={() => toggle(p.id)}
                   disabled={disabled}
                   title={p.work}

@@ -438,9 +438,9 @@ export default function App() {
   }, [joined, connected, view]);
 
   const renderToast = toast && (
-    <div className="toast" role="status" onClick={() => setToast(null)}>
+    <button type="button" className="toast" aria-label={`通知：${toast.text}，點擊關閉`} onClick={() => setToast(null)}>
       [{toast.nickname ?? '上帝'}] {toast.text}
-    </div>
+    </button>
   );
 
   // 頁首控制：主題選擇＋BGM 音量（自繪喇叭圖示，點開滑桿面板）。

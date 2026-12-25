@@ -61,7 +61,7 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
           type="text"
           value={nickname}
           maxLength={MAX_NICKNAME}
-          autoComplete="off"
+          autoComplete="nickname"
           placeholder="你的暱稱"
           onChange={(e) => setNickname(e.target.value)}
           disabled={busy}
@@ -74,12 +74,12 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
           type="password"
           value={password}
           maxLength={MAX_PASSWORD_INPUT}
-          autoComplete="off"
+          autoComplete="current-password"
           onChange={(e) => setPassword(e.target.value)}
           disabled={busy}
         />
 
-        {(err ?? errorMsg) && <p className="entry-error">{err ?? errorMsg}</p>}
+        {(err ?? errorMsg) && <p className="entry-error" role="alert">{err ?? errorMsg}</p>}
 
         <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
           {busy ? '登入中…' : '進入遊戲室'}

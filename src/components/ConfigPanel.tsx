@@ -121,6 +121,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           <button
             type="button"
             className={cls('btn btn-small', !small && 'btn-primary')}
+            aria-pressed={!small}
             disabled={disabled}
             onClick={() => onChange({ ...configDraft, mode: 'standard' })}
           >
@@ -129,6 +130,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           <button
             type="button"
             className={cls('btn btn-small', small && 'btn-primary')}
+            aria-pressed={small}
             disabled={disabled}
             onClick={() => onChange({ ...configDraft, mode: 'small' })}
           >
@@ -255,7 +257,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
               <button type="button" className="link-btn" disabled={disabled} onClick={() => applyPreset(p.roles)}>
                 {p.name}
               </button>
-              <button type="button" className="link-btn link-danger" aria-label="刪除此預設" onClick={() => removeSaved(p.ts)}>
+              <button type="button" className="link-btn link-danger" aria-label={`刪除預設「${p.name}」`} onClick={() => removeSaved(p.ts)}>
                 <IconClose size={13} />
               </button>
             </span>
@@ -282,6 +284,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                     type="button"
                     className="btn btn-tiny"
                     disabled={disabled || phase2 || added}
+                    aria-label={phase2 ? `${def.name}尚未開放` : added ? `${def.name}已加入` : `加入${def.name}`}
                     onClick={() => emit(setRoleCount(roles, def.id, 1))}
                   >
                     {phase2 ? '尚未開放' : added ? '已加入' : '加入'}
@@ -304,21 +307,21 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                 <li className="selected-item" key={r.roleId}>
                   <span className="selected-name">{def?.name ?? r.roleId}</span>
                   <div className="stepper">
-                    <button type="button" className="btn btn-tiny" disabled={disabled} onClick={() => adjust(r.roleId, -1)} aria-label="減少">
+                    <button type="button" className="btn btn-tiny" disabled={disabled} onClick={() => adjust(r.roleId, -1)} aria-label={`減少${def?.name ?? r.roleId}`}>
                       <IconMinus size={14} />
                     </button>
-                    <span className="stepper-value">{r.count}</span>
+                    <span className="stepper-value" role="status" aria-label={`${def?.name ?? r.roleId}目前 ${r.count} 張`}>{r.count}</span>
                     <button
                       type="button"
                       className="btn btn-tiny"
                       disabled={disabled || r.count >= max}
                       onClick={() => adjust(r.roleId, 1)}
-                      aria-label="增加"
+                      aria-label={`增加${def?.name ?? r.roleId}`}
                     >
                       <IconPlus size={14} />
                     </button>
                   </div>
-                  <button type="button" className="btn btn-tiny btn-ghost" disabled={disabled} onClick={() => emit(setRoleCount(roles, r.roleId, 0))}>
+                  <button type="button" className="btn btn-tiny btn-ghost" disabled={disabled} aria-label={`移除${def?.name ?? r.roleId}`} onClick={() => emit(setRoleCount(roles, r.roleId, 0))}>
                     移除
                   </button>
                 </li>
