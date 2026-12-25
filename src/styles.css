@@ -1332,14 +1332,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --panel:#182f47; --panel-2:#213d5c; --surface-3:#2a4a6b;
   --ink:#eaf2fa; --ink-soft:#b7c9da; --body-text:#eaf2fa; --body-muted:#a9c2d8;
   --primary:#63aee8; --on-primary:#08131f; --primary-hover:#84c2f2;
-  --danger:#e85d5d; --on-danger:#ffffff; --good:#35a06f; --on-good:#ffffff;
+  --danger:#f07171; --on-danger:#2a0f0f; --good:#42b57f; --on-good:#06251a;
   --mist:#a9c2d8; --link:#8fc7f5; --god:#b7a6e8; --warn:#f2c14e;
   --danger-soft:#4a2326; --on-danger-soft:#ffd9d9; --warn-soft:#4a3a17; --on-warn-soft:#ffe9b0;
   --placeholder:#93a9bd; --selected-bg:#0d1d30; --selected-text:#eaf2fa;
   --head-text:#eaf2fa; --selected-muted:#a9c2d8;
   --on-god:#14102a;
   --logo-disc:#0d1d30; --logo-fur:#e8eef5; --logo-muzzle:#c9d8e8; --logo-accent:#63aee8; --logo-eye:#d64545;
-  --scene-sky:#16324e;
+  --scene-sky:#10263c;
   --scene-mountain:#21486b;
   --scene-forest:#0d2236;
   --scene-star:#cfe4f5;
@@ -1350,7 +1350,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --panel:#1e1a17; --panel-2:#2b2521; --surface-3:#38302a;
   --ink:#f5f1e8; --ink-soft:#c9c0b2; --body-text:#f5f1e8; --body-muted:#b8ad9d;
   --primary:#d43a2a; --on-primary:#ffffff; --primary-hover:#e5503d;
-  --danger:#ff8a75; --on-danger:#2a0f0b; --good:#6fa287; --on-good:#ffffff;
+  --danger:#ff8a75; --on-danger:#2a0f0b; --good:#6fa287; --on-good:#0d2018;
   --mist:#b8ad9d; --link:#ff9d8a; --god:#c48aa0; --warn:#f2c14e;
   --danger-soft:#3d1a14; --on-danger-soft:#ffc9bd; --warn-soft:#3d3013; --on-warn-soft:#ffe1a0;
   --placeholder:#a99c8c; --selected-bg:#f5f1e8; --selected-text:#171410;
@@ -1368,7 +1368,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --panel:#2a1e40; --panel-2:#382a55; --surface-3:#463468;
   --ink:#f3ecfa; --ink-soft:#cdbde0; --body-text:#f3ecfa; --body-muted:#c4b2dc;
   --primary:#f0a35e; --on-primary:#2a1608; --primary-hover:#f7b87e;
-  --danger:#d94f70; --on-danger:#ffffff; --good:#4db894; --on-good:#ffffff;
+  --danger:#e5638a; --on-danger:#2a0d16; --good:#4db894; --on-good:#06251c;
   --mist:#c4b2dc; --link:#f0b27a; --god:#c4a6f0; --warn:#f2c14e;
   --danger-soft:#47202f; --on-danger-soft:#ffd3de; --warn-soft:#4a3517; --on-warn-soft:#ffe3ae;
   --placeholder:#b3a0c9; --selected-bg:#1d1230; --selected-text:#f3ecfa;
@@ -1386,7 +1386,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --panel:#1a2f21; --panel-2:#26422e; --surface-3:#33573d;
   --ink:#eef5e9; --ink-soft:#bcd2b4; --body-text:#eef5e9; --body-muted:#aec7a6;
   --primary:#d9b84a; --on-primary:#241c05; --primary-hover:#e8cb6e;
-  --danger:#d95f43; --on-danger:#ffffff; --good:#6da34f; --on-good:#ffffff;
+  --danger:#e57152; --on-danger:#2a1208; --good:#6da34f; --on-good:#14240c;
   --mist:#aec7a6; --link:#b7d977; --god:#a8a3c7; --warn:#e0a458;
   --danger-soft:#47271c; --on-danger-soft:#ffd9c9; --warn-soft:#453a16; --on-warn-soft:#f7e3a1;
   --placeholder:#9db894; --selected-bg:#12241a; --selected-text:#eef5e9;
@@ -1403,65 +1403,65 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 :root[data-theme='silver-moon'] {
   color-scheme: light;
   --bg-deep:#e8f1f8; --bg-head:#f4f9fd; --bg-card2:#d7e7f4;
-  --panel:#ffffff; --panel-2:#e3eef7; --surface-3:#ffffff;
+  --panel:#ffffff; --panel-2:#e3eef7; --surface-3:#d7e7f4;
   --ink:#12202f; --ink-soft:#4c6175; --body-text:#12202f; --body-muted:#4c6175;
-  --primary:#2f7fc4; --on-primary:#ffffff; --primary-hover:#3d8fd4;
+  --primary:#2b76b8; --on-primary:#ffffff; --primary-hover:#357fb8;
   --danger:#c22e2e; --on-danger:#ffffff; --good:#2f7d57; --on-good:#ffffff;
   --mist:#4c6175; --link:#1d66a8; --god:#5b4a8a; --warn:#9a6508;
   --danger-soft:#f6d9d2; --on-danger-soft:#8f2d1b; --warn-soft:#f7e8bd; --on-warn-soft:#7a5205;
-  --placeholder:#71879a; --selected-bg:#b9d2ea; --selected-text:#12202f;
+  --placeholder:#5d7488; --selected-bg:#b9d2ea; --selected-text:#12202f;
   --head-text:#12202f; --selected-muted:#4c6175;
   --on-god:#ffffff;
-  --logo-disc:#b9d6ee; --logo-fur:#e8eef5; --logo-muzzle:#c9d8e8; --logo-accent:#63aee8; --logo-eye:#c22e2e;
-  --scene-sky:#cfe4f5; --scene-mountain:#a9cbe9; --scene-forest:#6f9cc4;
+  --logo-disc:#8fb8dd; --logo-fur:#e8eef5; --logo-muzzle:#c9d8e8; --logo-accent:#63aee8; --logo-eye:#c22e2e;
+  --scene-sky:#cfe4f5; --scene-mountain:#93bde0; --scene-forest:#6f9cc4;
   --scene-star:#2f7fc4;
 }
 :root[data-theme='stamp'] {
   color-scheme: light;
   --bg-deep:#f2ecdf; --bg-head:#faf6ec; --bg-card2:#e7dcc6;
-  --panel:#fffdf8; --panel-2:#f0e7d5; --surface-3:#ffffff;
+  --panel:#fffdf8; --panel-2:#f0e7d5; --surface-3:#e9dcbf;
   --ink:#1d1a16; --ink-soft:#5c554b; --body-text:#1d1a16; --body-muted:#5c554b;
   --primary:#d43a2a; --on-primary:#ffffff; --primary-hover:#e5503d;
   --danger:#b32b1e; --on-danger:#ffffff; --good:#2f7d57; --on-good:#ffffff;
   --mist:#5c554b; --link:#b32b1e; --god:#4a4a7a; --warn:#9a6508;
   --danger-soft:#f3d7d0; --on-danger-soft:#7c1d12; --warn-soft:#f7e8bd; --on-warn-soft:#7a5205;
-  --placeholder:#8a8072; --selected-bg:#e8dcc4; --selected-text:#1d1a16;
+  --placeholder:#6f6350; --selected-bg:#e8dcc4; --selected-text:#1d1a16;
   --head-text:#1d1a16; --selected-muted:#5c554b;
   --on-god:#ffffff;
-  --logo-disc:#e0d0ae; --logo-fur:#f5f1e8; --logo-muzzle:#d8d0bd; --logo-accent:#d43a2a; --logo-eye:#d43a2a;
-  --scene-sky:#f3e8cf; --scene-mountain:#e2d0ab; --scene-forest:#b39a72;
+  --logo-disc:#cbb27f; --logo-fur:#f5f1e8; --logo-muzzle:#d8d0bd; --logo-accent:#d43a2a; --logo-eye:#d43a2a;
+  --scene-sky:#f3e8cf; --scene-mountain:#d3ba8a; --scene-forest:#b39a72;
   --scene-star:#b32b1e;
 }
 :root[data-theme='lavender'] {
   color-scheme: light;
   --bg-deep:#f0e8f7; --bg-head:#f8f3fc; --bg-card2:#e2d2f0;
-  --panel:#ffffff; --panel-2:#efe4f8; --surface-3:#ffffff;
+  --panel:#ffffff; --panel-2:#efe4f8; --surface-3:#e2d2f0;
   --ink:#2a1b3d; --ink-soft:#655276; --body-text:#2a1b3d; --body-muted:#655276;
   --primary:#7b4fa6; --on-primary:#ffffff; --primary-hover:#8d5fb8;
   --danger:#c23b5e; --on-danger:#ffffff; --good:#2e7d6b; --on-good:#ffffff;
   --mist:#655276; --link:#8a4b9e; --god:#5b3a8a; --warn:#9a6508;
   --danger-soft:#f6d7e1; --on-danger-soft:#7c1f3a; --warn-soft:#f7e8bd; --on-warn-soft:#7a5205;
-  --placeholder:#8d7a9e; --selected-bg:#dcc9ee; --selected-text:#2a1b3d;
+  --placeholder:#715e84; --selected-bg:#dcc9ee; --selected-text:#2a1b3d;
   --head-text:#2a1b3d; --selected-muted:#655276;
   --on-god:#ffffff;
-  --logo-disc:#d9c4ef; --logo-fur:#f1e7f4; --logo-muzzle:#decdea; --logo-accent:#f0a35e; --logo-eye:#c23b5e;
-  --scene-sky:#e9dcf5; --scene-mountain:#cdb1e6; --scene-forest:#9d7fbc;
+  --logo-disc:#b795dd; --logo-fur:#f1e7f4; --logo-muzzle:#decdea; --logo-accent:#f0a35e; --logo-eye:#c23b5e;
+  --scene-sky:#e9dcf5; --scene-mountain:#bb98dc; --scene-forest:#9d7fbc;
   --scene-star:#7b4fa6;
 }
 :root[data-theme='milk-tea'] {
   color-scheme: light;
   --bg-deep:#f5ecdc; --bg-head:#fbf5e8; --bg-card2:#ecdcc0;
-  --panel:#fffaf0; --panel-2:#f5e9d2; --surface-3:#fffaf0;
+  --panel:#fffaf0; --panel-2:#f5e9d2; --surface-3:#ecdcc0;
   --ink:#38271a; --ink-soft:#77624e; --body-text:#38271a; --body-muted:#77624e;
   --primary:#a86428; --on-primary:#ffffff; --primary-hover:#bc7534;
   --danger:#b03a2e; --on-danger:#ffffff; --good:#5c7a3a; --on-good:#ffffff;
   --mist:#77624e; --link:#96551f; --god:#7a4a5e; --warn:#8a5f08;
   --danger-soft:#f3d9d2; --on-danger-soft:#7c241a; --warn-soft:#f7e8bd; --on-warn-soft:#7a5205;
-  --placeholder:#9a866c; --selected-bg:#e6cfa8; --selected-text:#38271a;
+  --placeholder:#7d6a50; --selected-bg:#e6cfa8; --selected-text:#38271a;
   --head-text:#38271a; --selected-muted:#77624e;
   --on-god:#ffffff;
-  --logo-disc:#e6cfa8; --logo-fur:#fbf4e6; --logo-muzzle:#e8d5b5; --logo-accent:#c47b3a; --logo-eye:#b03a2e;
-  --scene-sky:#f7e7c8; --scene-mountain:#e8cf9f; --scene-forest:#b98d5a;
+  --logo-disc:#d9b57e; --logo-fur:#fbf4e6; --logo-muzzle:#e8d5b5; --logo-accent:#c47b3a; --logo-eye:#b03a2e;
+  --scene-sky:#f7e7c8; --scene-mountain:#ddba7f; --scene-forest:#b98d5a;
   --scene-star:#a86428;
 }
 
@@ -2278,7 +2278,7 @@ input[type='checkbox']:active { transform: scale(1.35); }
   font-size: clamp(1.7rem, 5vw, 2.8rem); font-weight: 900; line-height: 1.1;
   font-family: "Noto Serif TC", "Songti TC", "PMingLiU", serif;
 }
-.game-card-desc { color: inherit; opacity: .78; font-weight: 650; line-height: 1.55; }
+.game-card-desc { color: inherit; opacity: .92; font-weight: 650; line-height: 1.55; }
 .game-card-cta {
   margin-top: 6px; background: var(--primary); color: var(--on-primary);
   font-weight: 900; font-size: 1.05rem; padding: 12px 22px; border-radius: 14px;
@@ -2536,7 +2536,7 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   flex: none; background: var(--bg-head); color: var(--head-text);
   border-radius: 22px 22px 0 0; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
   display: flex; flex-direction: column; gap: 8px;
-  max-height: 62dvh;
+  max-height: 62dvh; overflow-y: auto; overscroll-behavior: contain;
 }
 .dock-prompt {
   margin: 0; font-weight: 900; font-size: 1.02rem; display: flex; gap: 10px;
@@ -2653,7 +2653,7 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
 .game-scene-soon .game-scene-svg { height: 150px; }
 .game-card-body-soon { padding: 16px 22px 20px; gap: 2px; }
 .game-card-soon-kicker {
-  font-size: .72rem; font-weight: 900; letter-spacing: .34em; color: currentColor; opacity: .85;
+  font-size: .72rem; font-weight: 900; letter-spacing: .34em; color: currentColor;
 }
 .game-card-coming .game-card-name { font-size: clamp(1.8rem, 6vw, 2.6rem); letter-spacing: .14em; }
 
@@ -2830,10 +2830,10 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
 .mp-roll-btn { font-size: 1.1rem; padding: 14px 34px; }
 @media (max-width: 560px) {
   .mp-tile { font-size: .46rem; }
-  .mp-board { width: min(94vw, 38dvh); }
+  .mp-board { width: min(94vw, 33dvh); }
 }
 
-.game-card-beta { margin-top: 8px; font-size: .82rem; font-weight: 800; letter-spacing: .14em; opacity: .65; }
+.game-card-beta { margin-top: 8px; font-size: .82rem; font-weight: 800; letter-spacing: .14em; color: var(--ink-soft); }
 
 /* ---- V42 聖誕裝飾：飄雪、燈串、雪堆（季節結束整段不生效） ---- */
 .xmas-snow {

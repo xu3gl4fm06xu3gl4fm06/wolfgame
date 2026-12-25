@@ -1,9 +1,30 @@
-# 狼人殺（wolfgame V4）
+# 遊戲室（wolfgame V47）
+
+> **現行狀態（2026-12-26，V47 commit `54dcd99`）**：私人遊戲網站「遊戲室」，
+> 三款可玩——狼人殺（派對 5～10 人／輕量 One Night 式 3～6 人）、
+> 誰是臥底（4～10 人、80 組詞、Beta）、大富翁（2～6 人、原創 32 格、
+> 速戰／標準、Beta）；第三張卡仍只寫「即將推出」。登入先進遊戲選擇頁、
+> 按卡才入座；關房／被踢／離開只回選擇頁保留登入，只有選擇頁登出回登入頁。
+> 聖誕季節主題現行強制套用（`src/theme.ts` 的 `SEASONAL_THEME='christmas'`，
+> 舊 8 主題／BGM／logo 全保留，等管理人喊換回才切）。AI 模型
+> `gemini-3.1-flash-lite`。大富翁平衡：同色組過半可蓋房（租金加倍需集齊）、
+> 山頂別墅售價 4000／蓋房 3000、回合上限整輪走完才結算。投票不限時。
+> 開發鎖站機制已於 V24 整套刪除。線上：https://wolfgame-dqvd.onrender.com
+> （Render Free；部署狀態以 Render 後台與線上實查為準）。
+>
+> 本機整合測試（不需正式密碼）：非 production 可用 `ROOM_PASSWORD_SHA256`
+> （自設臨時密碼的 SHA-256 雜湊）覆寫驗證、`AI_DELAY_SCALE`（0–1）縮短
+> AI 節奏，配合 `TEST_PASSWORD` 跑 `npm test`／`npm run acceptance`；
+> production 一律忽略這兩個開關。測試 import dist，先 `npm run build` 再測。
+>
+> **以下內容為 V4 起的歷史紀錄**，與現行狀態衝突時以上面這段、程式碼與
+> `src/content/` 三份說明書為準；歷史段落中的輕量 3～4 人、舊模型名、
+> 即將推出卡數量等皆為當時狀態，不要照著改現行程式。
 
 單房間、文字輪麥的狼人殺網頁。前後端即時同步，伺服端全自動上帝（發牌、夜晚結算、白天輪麥、投票、勝負判定），前端以 `state_update` 的 `PublicState` 為唯一真值來源，自己不推導他人角色。入場需密碼門禁，最多 10 人入座，兩種模式：
 
 - **派對模式**：5～10 人，完整夜間流程與全部角色（V4 把最少人數由 4 人**改回 5 人**）。真人不足 5 人時須開啟 AI 陪玩補位。
-- **輕量模式**：3～4 人，沒有夜晚、只有村民與狼人，討論後投票一次定勝負（見 `docs/phase4-rules.md`）。
+- **輕量模式**：3～6 人，One Night 式（一夜行動＋3 張中央牌、自由討論、同時投票一次定勝負）。
 
 > 本專案狀態保存在**伺服器記憶體**（單例 `RoomState`）。這對免費部署的休眠／重啟行為影響很大，請務必讀「15.6 休眠與保活」與「查證更正與爭議」h 點；另注意**應用程式本身的 20 分鐘閒置清空**與 Render Free 的 15 分鐘休眠是兩個不同觸發點，見第八節與「本次改版功能與操作」。
 
@@ -17,7 +38,7 @@
 - **後端**：Express 4（HTTP `/api/login`、`/api/health`、`/api/logout`、dev-only `/api/test/reset`）、Socket.IO 4（即時事件）。
 - **前端**：React 19 + Vite 7 + TypeScript（ESM，`"type": "module"`）。登入採明確狀態機（`idle / loggingIn / joining`），解決過去「輸入一次後跳出連線中斷、必須填兩次」。
 - **安全**：SHA-256 密碼雜湊 + `timingSafeEqual`、以 `JWT_SECRET` 簽章的 session cookie（附 **session epoch**，關閉房間／閒置清空／重啟後舊 cookie 失效）、IP 登入失敗永久封鎖（密碼錯誤**超過 5 次**，即第 6 次，直接靜默切斷該 IP 的所有 HTTP／Socket.IO 連線，不回狀態碼、不回訊息、不再服務；`MAX_ATTEMPTS=5`，無 15 分鐘視窗）與連線數限制（**同 IP 10 條**、`MAX_TOTAL=20`）、伺服端視角裁剪（`projectStateFor`）。
-- **共用契約**：`shared/types.ts`、`shared/constants.ts`；`CONTRACT.md` 為內部介面契約。本次改版常數：`MIN_PLAYERS=5`（派對模式）、`SMALL_MIN_PLAYERS=3`／`SMALL_MAX_PLAYERS=4`（輕量模式）、`MAX_PER_IP=10`、`IDLE_RESET_MS`（20 分）、`WAITING_SEAT_TTL_MS`（2 分）、`PRESET_QUICK_5`（舊 `PRESET_QUICK_4` 僅保留常數相容）。
+- **共用契約**：`shared/types.ts`、`shared/constants.ts`；`CONTRACT.md` 為內部介面契約。本次改版常數：`MIN_PLAYERS=5`（派對模式）、`SMALL_MIN_PLAYERS=3`／`SMALL_MAX_PLAYERS=6`（輕量模式）、`MAX_PER_IP=10`、`IDLE_RESET_MS`（20 分）、`WAITING_SEAT_TTL_MS`（2 分）、`PRESET_QUICK_5`（舊 `PRESET_QUICK_4` 僅保留常數相容）。
 - **部署**：Oracle Cloud Always Free ARM + Cloudflare Tunnel（首選）／**Render Free Web Service（保底，目前實際上線）**。現行對外網址 `https://wolfgame-dqvd.onrender.com`。
 
 ## 二、本地啟動

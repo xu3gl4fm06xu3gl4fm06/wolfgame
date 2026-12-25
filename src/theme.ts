@@ -15,7 +15,7 @@ export const THEMES: ThemeDef[] = [
   { id: 'black-red', name: '黑紅夜幕', mode: 'dark', swatches: ['#0b0a09', '#1e1a17', '#d43a2a'] },
   { id: 'violet-fog', name: '深紫夜霧', mode: 'dark', swatches: ['#150d24', '#2a1e40', '#f0a35e'] },
   { id: 'forest-hunt', name: '森夜獵場', mode: 'dark', swatches: ['#0c1710', '#1a2f21', '#d9b84a'] },
-  { id: 'silver-moon', name: '冷月銀藍', mode: 'light', swatches: ['#e8f1f8', '#ffffff', '#2f7fc4'] },
+  { id: 'silver-moon', name: '冷月銀藍', mode: 'light', swatches: ['#e8f1f8', '#ffffff', '#2b76b8'] },
   { id: 'stamp', name: '黑白紅印章', mode: 'light', swatches: ['#f2ecdf', '#fffdf8', '#d43a2a'] },
   { id: 'lavender', name: '紫霧粉霞', mode: 'light', swatches: ['#f0e8f7', '#ffffff', '#7b4fa6'] },
   { id: 'milk-tea', name: '奶茶紙面', mode: 'light', swatches: ['#f5ecdc', '#fffaf0', '#a86428'] },
