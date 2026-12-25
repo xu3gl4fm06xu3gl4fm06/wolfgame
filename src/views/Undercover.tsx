@@ -2,8 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import type { UcPublicState } from '../../shared/types.js';
 import { typedSocket } from '../socket.js';
 import MiniShell from '../components/MiniShell.js';
-import DocOverlay from '../components/DocOverlay.js';
-import manualMd from '../content/undercover-manual.md?raw';
+import LazyDocOverlay from '../components/LazyDocOverlay.js';
 
 interface Props {
   state: UcPublicState;
@@ -143,7 +142,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
           </form>
         )}
       </MiniShell>
-      {showManual && <DocOverlay title="誰是臥底說明" markdown={manualMd} onClose={() => setShowManual(false)} />}
+      {showManual && <LazyDocOverlay title="誰是臥底說明" load={() => import('../content/undercover-manual.md?raw')} onClose={() => setShowManual(false)} />}
     </>
   );
 }

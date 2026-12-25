@@ -18,10 +18,19 @@ function describeAll(r) {
   while (r.phase === 'DESCRIBE') ucApplyDescribe(r, ucCurrentSpeaker(r));
 }
 
-test('UC-1 詞庫至少 60 組且不重複', () => {
-  assert.ok(UC_WORD_PAIRS.length >= 60);
+test('UC-1 詞庫 80 組、詞彙全庫不重複、無同義/子集壞詞對', () => {
+  assert.equal(UC_WORD_PAIRS.length, 80);
   assert.equal(new Set(UC_WORD_PAIRS.map((p) => p.join('/'))).size, UC_WORD_PAIRS.length);
-  for (const [a, b] of UC_WORD_PAIRS) assert.notEqual(a, b);
+  const words = UC_WORD_PAIRS.flat();
+  assert.equal(new Set(words).size, words.length, '同一個詞不可出現在多組');
+  for (const [a, b] of UC_WORD_PAIRS) {
+    assert.notEqual(a, b);
+    assert.ok(!a.includes(b) && !b.includes(a), `${a}/${b} 不可互為子字串`);
+  }
+  // 2026-12-26 稽核換掉的同義/子集/只差大小詞對不可回來
+  const banned = ['珍珠奶茶/波霸奶茶', '牛肉麵/牛肉湯麵', '滷肉飯/肉燥飯', '小籠包/湯包',
+    '火鍋/麻辣鍋', '燒烤/串燒', '咖啡/拿鐵', '毛巾/浴巾', '考試/測驗'];
+  for (const pair of UC_WORD_PAIRS) assert.ok(!banned.includes(pair.join('/')), pair.join('/'));
 });
 
 test('UC-2 臥底數：6 人 1 名、7 人 2 名；開局發詞正確', () => {
@@ -43,6 +52,9 @@ test('UC-3 描述不可含自己的詞；輪流描述完進投票', () => {
   const first = ucCurrentSpeaker(r);
   assert.equal(ucDescribeValid(r, first, `我的是${r.words[first]}`), false);
   assert.equal(ucDescribeValid(r, first, '日常很常見的東西'), true);
+  // 拆字加空白/標點不可繞過洩詞檢查
+  assert.equal(ucDescribeValid(r, first, [...r.words[first]].join(' ')), false);
+  assert.equal(ucDescribeValid(r, first, [...r.words[first]].join('、')), false);
   describeAll(r);
   assert.equal(r.phase, 'VOTE');
 });

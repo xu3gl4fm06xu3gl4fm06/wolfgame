@@ -5,8 +5,7 @@ import { MAX_MESSAGE } from '../../shared/constants.js';
 import type { GameConfig, PublicSeat, PublicState, SkillAck } from '../../shared/types.js';
 import ConfigPanel from '../components/ConfigPanel.js';
 import AiPanel from '../components/AiPanel.js';
-import DocOverlay from '../components/DocOverlay.js';
-import manualMd from '../content/manual.md?raw';
+import LazyDocOverlay from '../components/LazyDocOverlay.js';
 import { cls, seatCount, totalOf } from '../helpers.js';
 import { formatClock } from '../labels.js';
 import { IconBook, IconClose, PlayerAvatar } from '../components/Icons.js';
@@ -251,7 +250,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
         </div>
       )}
 
-      {showManual && <DocOverlay title="遊戲說明書" markdown={manualMd} onClose={() => setShowManual(false)} />}
+      {showManual && <LazyDocOverlay title="遊戲說明書" load={() => import('../content/manual.md?raw')} onClose={() => setShowManual(false)} />}
     </div>
   );
 }

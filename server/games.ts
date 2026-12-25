@@ -14,7 +14,7 @@ import {
   mpEndTurn, mpJailChoice, mpNetWorth, mpProject, mpRoll, mpStart, MP_MAX,
   type MpRoom,
 } from './monopoly.js';
-import { MP_BOARD, MP_JAIL_FINE } from '../shared/monopolyBoard.js';
+import { MP_BOARD, MP_GROUPS, MP_GROUP_NAMES, MP_JAIL_FINE, mpRent } from '../shared/monopolyBoard.js';
 
 export interface GamesDeps {
   io: Server;
@@ -145,11 +145,15 @@ export class GamesManager {
     uc.describeQueue = remapList(uc.describeQueue);
     uc.describedIds = remapList(uc.describedIds);
     uc.pkCandidates = remapList(uc.pkCandidates);
-    const votes: Record<string, string | null> = {};
-    for (const [voter, target] of Object.entries(uc.votes)) {
-      votes[voter === oldId ? newId : voter] = target === oldId ? newId : target;
-    }
-    uc.votes = votes;
+    const remapVotes = (src: Record<string, string | null>) => {
+      const out: Record<string, string | null> = {};
+      for (const [voter, target] of Object.entries(src)) {
+        out[voter === oldId ? newId : voter] = target === oldId ? newId : target;
+      }
+      return out;
+    };
+    uc.votes = remapVotes(uc.votes);
+    uc.lastVotes = remapVotes(uc.lastVotes);
     const mp = this.mp;
     remapRecord(mp.players);
     if (mp.players[newId]) mp.players[newId]!.playerId = newId;
@@ -435,9 +439,13 @@ export class GamesManager {
   private afterUcVote(outcome: ReturnType<typeof ucApplyVote>, _before: string): void {
     const room = this.uc;
     const names = this.names(room.seats);
-    const tally = new Map<string, number>();
-    // 票型在結算後公開（votes 已可能被清空進下一輪，故只在 pk/出局時由 outcome 提示）
-    void tally;
+    // 結算後公開完整票型：下一輪大家（與 AI）才有票型證據可盤。
+    if (outcome.kind !== 'waiting' && Object.keys(room.lastVotes).length > 0) {
+      const line = Object.entries(room.lastVotes)
+        .map(([voter, target]) => `${names[voter]}→${target ? names[target] : '棄票'}`)
+        .join('、');
+      this.announce(room, `本輪票型：${line}。`);
+    }
     if (outcome.kind === 'pk') {
       this.announce(room, `平票！${outcome.candidates.map((id) => names[id]).join('、')} 進入 PK，再投一次。`);
     } else if (outcome.kind === 'eliminated') {
@@ -516,7 +524,8 @@ export class GamesManager {
     const decision = await gameAiDecideJson('undercover', pid,
       '誰是臥底：多數人拿到同一個平民詞，少數臥底拿到相近但不同的詞。每輪依序用一句話描述自己的詞，不可直接說出詞本身。描述完投票淘汰一人；臥底全出局平民勝，臥底存活數大於等於平民時臥底勝。',
       [
-        `你的詞是「${word}」（${isUc ? '你是臥底，平民的詞跟你的相近但不同，你要裝得像平民：描述要模糊、跟著前面的人的說法走，不要講出只有你的詞才有的特徵' : '你是平民：描述要能讓其他平民認出是同一個詞，但不要太直白讓臥底猜到'}）。`,
+        `你的詞是「${word}」（${isUc ? '你是臥底，平民的詞跟你的相近但不同，你要裝得像平民：描述要模糊、貼近前面的人的說法，但不要照抄別人的句子或角度，也不要講出只有你的詞才有的特徵' : '你是平民：描述要能讓其他平民認出是同一個詞，但不要太直白讓臥底猜到'}）。`,
+        '描述角度每輪要換：不要重複你自己上一輪或別人剛講過的特徵；前面的人講得越具體，你越要挑另一個面向（用途、外觀、場合、口感等），全場講同一套只會幫臥底混過去。',
         `第 ${room.round} 輪，你是第 ${room.describedIds.length + 1} 位描述者。存活玩家：${[...room.aliveIds].map((id) => names[id]).join('、')}。`,
         room.notes[pid] ? `你之前的筆記：${room.notes[pid]}` : '',
         '公開紀錄：',
@@ -550,7 +559,8 @@ export class GamesManager {
         room.notes[pid] ? `你的筆記：${room.notes[pid]}` : '',
         '公開紀錄：',
         this.ucPublicLog(room),
-        '先用自己的詞與每個人的描述對照驗證，不要盲目跟票；帶節奏的人也可能是臥底。',
+        '先用自己的詞逐一對照每個人的描述再決定，不要盲目跟票；第一個帶節奏指控的人也可能是臥底，附和之前先驗證他的理由。',
+        'notes 要引用具體證據：寫下你投的人哪句描述跟你的詞對不上（原話用「」引述），以及你上一輪的懷疑有沒有改變、為什麼；只寫感覺不算。',
         '輸出 JSON：{"voteSeat":座位號數字或null,"notes":"筆記"}',
       ].filter(Boolean).join('\n'));
     if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
@@ -645,7 +655,7 @@ export class GamesManager {
     const bad = this.mpGuard(pid, 'build');
     if (bad) return err(bad);
     const events = mpBuild(this.mp, pid, tileIndex, this.names(this.mp.seats));
-    if (events.length === 0) return err('這格不能蓋房（需集齊色組且現金足夠）');
+    if (events.length === 0) return err('這格不能蓋房（需持有同色組過半且現金足夠）');
     this.mpAnnounceAll(events);
     this.broadcastMp();
     return ok;
@@ -733,18 +743,24 @@ export class GamesManager {
       return `${names[id]}：現金 ${p.money}、資產 ${mpNetWorth(room, id)}、位置「${MP_BOARD[p.position]!.name}」${p.inJail ? '（監獄）' : ''}${p.bankrupt ? '（破產）' : ''}、地產 ${lands}`;
     });
     return [
-      `你的現金 ${me.money} 元，位置「${MP_BOARD[me.position]!.name}」，第 ${room.turnCount + 1}/${room.speed === 'quick' ? 60 : 150} 回合。`,
+      `你的現金 ${me.money} 元，位置「${MP_BOARD[me.position]!.name}」，第 ${room.turnCount + 1}/${room.speed === 'quick' ? 60 : 150} 回合（剩約 ${Math.max(0, (room.speed === 'quick' ? 60 : 150) - room.turnCount)} 回合結算；越接近結算，資產總值越重要、留現金越沒用）。`,
       '全場狀態：', ...lines,
       room.notes[pid] ? `你的筆記：${room.notes[pid]}` : '',
     ].filter(Boolean).join('\n');
   }
-  private static MP_RULES = '大富翁：擲骰環形棋盤移動，經過起點領薪水。空地可買，踩到別人的地付租金（集齊同色組租金加倍、可蓋房，房子越多租金越高，最高旅館）。車站依持有數加倍，公用事業依骰子點數收費。機會/命運卡有獎懲、移動、入獄、出獄卡。入獄可付保釋金、用出獄卡、或擲雙骰。付不出錢會變賣資產，仍不夠破產淘汰。最後存活或回合上限資產最高者勝。保留現金付租金，不要買到破產。';
+  private static MP_RULES = '大富翁：擲骰環形棋盤移動，經過起點領薪水。空地可買，踩到別人的地付租金（集齊同色組租金加倍，持有同色組過半即可蓋房，房子越多租金越高，最高旅館）。車站依持有數加倍，公用事業依骰子點數收費。機會/命運卡有獎懲、移動、入獄、出獄卡。入獄可付保釋金、用出獄卡、或擲雙骰。付不出錢會變賣資產，仍不夠破產淘汰。最後存活或回合上限資產最高者勝。保留現金付租金，不要買到破產。';
 
   private async mpAiBuy(pid: string): Promise<boolean> {
     const room = this.mp;
     const tile = MP_BOARD[room.pendingTile ?? 0]!;
+    const me = room.players[pid]!;
+    const groupTiles = tile.group ? (MP_GROUPS[tile.group] ?? []) : [];
+    const groupFact = tile.group
+      ? `屬於「${MP_GROUP_NAMES[tile.group]}」色組（共 ${groupTiles.length} 格：${groupTiles.map((i) => `${MP_BOARD[i]!.name}${room.owners[i] ? `=${this.names(room.seats)[room.owners[i]!]}` : '=無主'}`).join('、')}；買下後你持有 ${groupTiles.filter((i) => room.owners[i] === pid).length + 1}/${groupTiles.length}，持有過半可蓋房、集齊租金加倍）`
+      : tile.kind === 'station' ? `車站（你已持有 ${MP_BOARD.filter((x) => x.kind === 'station' && room.owners[x.index] === pid).length} 個，持有越多租金倍增）`
+        : '公用事業（租金依對方骰子點數，持有兩個收費更高）';
     const decision = await gameAiDecideJson('monopoly', pid, GamesManager.MP_RULES,
-      `${this.mpSituation(pid)}\n你踩到無主地「${tile.name}」，售價 ${tile.price} 元、基礎租金 ${tile.rent} 元${tile.group ? `，屬於色組` : ''}。要買嗎？\n輸出 JSON：{"buy":true或false,"notes":"筆記"}`);
+      `${this.mpSituation(pid)}\n你踩到無主地「${tile.name}」，售價 ${tile.price} 元、基礎租金 ${tile.rent} 元，${groupFact}。買下後現金剩 ${me.money - (tile.price ?? 0)} 元。要買嗎？在 notes 寫下依據（色組進度、現金水位、離結算多久）。\n輸出 JSON：{"buy":true或false,"notes":"筆記"}`);
     if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
     if (typeof decision?.buy === 'boolean') return decision.buy;
     if (decision) logGameAiFallback('monopoly', 'invalid_buy');
@@ -761,7 +777,7 @@ export class GamesManager {
     const options = mpBuildableTiles(room, pid);
     if (options.length === 0) return null;
     const decision = await gameAiDecideJson('monopoly', pid, GamesManager.MP_RULES,
-      `${this.mpSituation(pid)}\n你可以蓋房的地：${options.map((i) => `${i}號「${MP_BOARD[i]!.name}」蓋房 ${MP_BOARD[i]!.houseCost} 元、目前 ${room.houses[i] ?? 0} 棟`).join('；')}。要在哪格蓋一棟？不蓋就結束回合。\n輸出 JSON：{"buildTile":格號數字或null,"notes":"筆記"}`);
+      `${this.mpSituation(pid)}\n你可以蓋房的地：${options.map((i) => { const tile = MP_BOARD[i]!; const now = mpRent(tile, pid, room.owners, room.houses, 7); const after = mpRent(tile, pid, room.owners, { ...room.houses, [i]: (room.houses[i] ?? 0) + 1 }, 7); return `${i}號「${tile.name}」蓋房 ${tile.houseCost} 元、目前 ${room.houses[i] ?? 0} 棟、租金 ${now}→${after} 元`; }).join('；')}。蓋房後要留現金付租金；要在哪格蓋一棟？不蓋就結束回合。在 notes 寫下依據。\n輸出 JSON：{"buildTile":格號數字或null,"notes":"筆記"}`);
     if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
     const t = typeof decision?.buildTile === 'number' ? decision.buildTile : null;
     if (t === null) return null;
@@ -780,8 +796,12 @@ export class GamesManager {
   private async mpAiJail(pid: string): Promise<'pay' | 'card' | 'roll'> {
     const room = this.mp;
     const me = room.players[pid]!;
+    const ahead = Array.from({ length: 12 }, (_, k) => MP_BOARD[(me.position + k + 1) % MP_BOARD.length]!)
+      .filter((tile) => room.owners[tile.index] && room.owners[tile.index] !== pid)
+      .map((tile) => `「${tile.name}」租金約 ${mpRent(tile, room.owners[tile.index]!, room.owners, room.houses, 7)} 元`)
+      .join('、') || '無別人高租金地';
     const decision = await gameAiDecideJson('monopoly', pid, GamesManager.MP_RULES,
-      `${this.mpSituation(pid)}\n你在監獄（已蹲 ${me.jailTurns} 回合，出獄卡 ${me.jailFreeCards} 張）。選擇：pay 付 ${MP_JAIL_FINE} 元保釋、card 用出獄卡、roll 擲雙骰碰運氣（蹲滿三回合強制付費）。\n輸出 JSON：{"choice":"pay"或"card"或"roll","notes":"筆記"}`);
+      `${this.mpSituation(pid)}\n你在監獄（已蹲 ${me.jailTurns} 回合，出獄卡 ${me.jailFreeCards} 張）。出獄後前方 12 格內的別人地產：${ahead}。蹲監獄期間不用付租金，有時蹲著比出獄安全。選擇：pay 付 ${MP_JAIL_FINE} 元保釋、card 用出獄卡、roll 擲雙骰碰運氣（蹲滿三回合強制付費）。在 notes 寫下依據。\n輸出 JSON：{"choice":"pay"或"card"或"roll","notes":"筆記"}`);
     if (typeof decision?.notes === 'string') room.notes[pid] = decision.notes.slice(0, 300);
     const c = decision?.choice;
     if (c === 'pay' || c === 'roll') return c;

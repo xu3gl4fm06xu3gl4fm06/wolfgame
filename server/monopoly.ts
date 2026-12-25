@@ -153,14 +153,19 @@ function mpCheckEnd(room: MpRoom, names: Record<string, string>): string[] {
     room.pending = null;
     return room.winnerId ? [`${names[room.winnerId]} 是最後存活者，獲勝！`] : ['全員破產，平手。'];
   }
-  if (room.turnCount >= MP_TURN_LIMIT[room.speed]) {
-    const ranked = [...alive].sort((a, b) => mpNetWorth(room, b) - mpNetWorth(room, a));
-    room.phase = 'GAME_OVER';
-    room.winnerId = ranked[0] ?? null;
-    room.pending = null;
-    return [`達到回合上限，依資產結算：${ranked.map((id) => `${names[id]} ${mpNetWorth(room, id)} 元`).join('、')}。${names[room.winnerId!]} 獲勝！`];
-  }
+  // 回合上限結算只在 mpEndTurn 整輪走完時判定（見該處），不在回合中途
+  // 結算，避免後座位少打一回合。
   return [];
+}
+
+/** 回合上限資產結算（整輪走完才呼叫）。 */
+function mpLimitEnd(room: MpRoom, names: Record<string, string>): string[] {
+  const alive = mpAliveIds(room);
+  const ranked = [...alive].sort((a, b) => mpNetWorth(room, b) - mpNetWorth(room, a));
+  room.phase = 'GAME_OVER';
+  room.winnerId = ranked[0] ?? null;
+  room.pending = null;
+  return [`達到回合上限，依資產結算：${ranked.map((id) => `${names[id]} ${mpNetWorth(room, id)} 元`).join('、')}。${names[room.winnerId!]} 獲勝！`];
 }
 
 /** 移動並結算落點；回傳事件與下一個 pending。 */
@@ -381,6 +386,7 @@ export function mpEndTurn(room: MpRoom, names: Record<string, string>): string[]
   }
   room.doublesCount = 0;
   room.lastDice = null;
+  const curIdx = room.turnIdx;
   room.turnCount += 1;
   events.push(...mpCheckEnd(room, names));
   if (room.phase !== 'PLAYING') return events;
@@ -389,6 +395,12 @@ export function mpEndTurn(room: MpRoom, names: Record<string, string>): string[]
     room.turnIdx = (room.turnIdx + 1) % room.order.length;
     const id = room.order[room.turnIdx]!;
     if (!room.players[id]?.bankrupt) break;
+  }
+  // 回合上限：整輪走完（下一位回到本輪起點之前）才結算，
+  // 每位存活者打的回合數相同，不因座位先後少一回合。
+  if (room.turnCount >= MP_TURN_LIMIT[room.speed] && room.turnIdx <= curIdx) {
+    events.push(...mpLimitEnd(room, names));
+    return events;
   }
   const next = mpCurrentId(room)!;
   room.pending = room.players[next]?.inJail ? 'jail' : 'roll';

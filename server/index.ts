@@ -222,11 +222,28 @@ app.post('/api/logout', (req, res) => {
 app.get('/api/health', (_req, res) => { res.status(200).json({ ok: true }); });
 
 if (IS_PROD) {
-  app.use(express.static(CLIENT_DIR));
+  // 快取分級：Vite hashed assets 內容不變可永久快取；BGM 檔名固定但內容
+  // 很少換（季節切換是換檔名），給 7 天；index.html 必須每次確認，
+  // 否則新版 hashed 檔名拿不到。先前全無 Cache-Control，BGM（1.9–5.2MB）
+  // 與 JS/CSS 每次進站都可能重抓。
+  app.use(express.static(CLIENT_DIR, {
+    setHeaders: (res, filePath) => {
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (filePath.includes(`${path.sep}audio${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=604800');
+      } else if (filePath.endsWith('index.html')) {
+        res.setHeader('Cache-Control', 'no-cache');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      }
+    },
+  }));
   app.get(/^\/(?!api\/|socket\.io\/).*/, (req, res) => {
     // 只對「頁面導覽」回 index.html。帶副檔名的資產路徑若不存在就 404，
     // 不要把 index.html 當成 .map／.json／.ts 回傳（避免掃描器誤判檔案存在）。
     if (/\.[a-z0-9]{1,8}$/i.test(req.path)) { res.status(404).end(); return; }
+    res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(CLIENT_DIR, 'index.html'));
   });
 }

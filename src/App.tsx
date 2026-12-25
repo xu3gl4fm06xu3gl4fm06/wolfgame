@@ -12,11 +12,10 @@ import type {
   MpPublicState,
 } from '../shared/types.js';
 import Entry from './views/Entry.js';
-import DocOverlay from './components/DocOverlay.js';
+import LazyDocOverlay from './components/LazyDocOverlay.js';
 import ThemePicker from './components/ThemePicker.js';
 import BgmControl from './components/BgmControl.js';
 import { Snowfall } from './components/Christmas.js';
-import copyrightMd from './content/copyright.md?raw';
 import Lobby from './views/Lobby.js';
 import Game from './views/Game.js';
 import GameHub from './views/GameHub.js';
@@ -563,9 +562,9 @@ export default function App() {
       <span className="sr-only" aria-hidden="true">{joined ? '已加入' : '未加入'}</span>
       {/* V18：版權聲明只有一個入口，在遊戲選擇頁面最下面（GameHub 捲動底部）；遊戲裡不放。 */}
       {showCopyright && (
-        <DocOverlay
+        <LazyDocOverlay
           title="版權聲明"
-          markdown={copyrightMd}
+          load={() => import('./content/copyright.md?raw')}
           onClose={() => setShowCopyright(false)}
         />
       )}

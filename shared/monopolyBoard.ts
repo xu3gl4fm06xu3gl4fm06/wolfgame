@@ -69,7 +69,9 @@ export const MP_BOARD: MpTile[] = [
   { index: 28, name: '電力公司', kind: 'utility', price: 1500, rent: 120 },
   prop(29, '山腰觀景台', 'hillside', 2800),
   { index: 30, name: '入獄', kind: 'go_jail' },
-  prop(31, '山頂別墅', 'summit', 3500),
+  // 山頂為單格色組（買下即集齊、可直接蓋房），模擬顯示首買者勝率過高，
+  // 故售價與蓋房費刻意高於公式（公式會給 rent 400／houseCost 2000）。
+  { index: 31, name: '山頂別墅', kind: 'property', group: 'summit', price: 4000, rent: 350, houseCost: 3000 },
 ];
 
 // summit 為單格高價地產（集齊即一格，蓋房條件同色組全有）。
@@ -153,9 +155,11 @@ export function mpRent(
   return fullSet ? base * 2 : base;
 }
 
-/** 集齊色組才可蓋房。 */
+/** 持有同色組過半即可蓋房（無交易機制，集齊三格太靠運氣；租金加倍仍需集齊）。 */
 export function mpCanBuild(tile: MpTile, ownerId: string, owners: Record<number, string>): boolean {
   if (tile.kind !== 'property' || !tile.group) return false;
   if (owners[tile.index] !== ownerId) return false;
-  return (MP_GROUPS[tile.group] ?? []).every((i) => owners[i] === ownerId);
+  const group = MP_GROUPS[tile.group] ?? [];
+  const owned = group.filter((i) => owners[i] === ownerId).length;
+  return owned * 2 > group.length;
 }

@@ -3,8 +3,7 @@ import type { MpPublicState } from '../../shared/types.js';
 import { MP_BOARD, MP_GROUP_NAMES, mpCanBuild } from '../../shared/monopolyBoard.js';
 import { typedSocket } from '../socket.js';
 import MiniShell from '../components/MiniShell.js';
-import DocOverlay from '../components/DocOverlay.js';
-import manualMd from '../content/monopoly-manual.md?raw';
+import LazyDocOverlay from '../components/LazyDocOverlay.js';
 import { cls } from '../helpers.js';
 
 interface Props {
@@ -73,7 +72,7 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
     ? `${state.seats.length}/6 人・${state.speed === 'quick' ? '速戰' : '標準'}`
     : state.phase === 'GAME_OVER'
       ? '對局結束'
-      : `回合 ${state.turnCount + 1}/${state.turnLimit}・${current?.nickname ?? ''} 的回合`;
+      : `回合 ${Math.min(state.turnCount + 1, state.turnLimit)}/${state.turnLimit}・${current?.nickname ?? ''} 的回合`;
 
   return (
     <>
@@ -244,7 +243,7 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
           <button type="submit" className="btn" disabled={!chat.trim()}>送出</button>
         </form>
       </MiniShell>
-      {showManual && <DocOverlay title="大富翁說明" markdown={manualMd} onClose={() => setShowManual(false)} />}
+      {showManual && <LazyDocOverlay title="大富翁說明" load={() => import('../content/monopoly-manual.md?raw')} onClose={() => setShowManual(false)} />}
     </>
   );
 }

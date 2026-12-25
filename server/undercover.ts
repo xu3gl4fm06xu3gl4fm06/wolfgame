@@ -18,6 +18,8 @@ export interface UcRoom {
   aliveIds: Set<string>;
   revealed: Record<string, 'undercover' | 'civilian'>;
   votes: Record<string, string | null>;
+  /** 最近一次結算的完整票型（結算後公開，供下一輪盤票型）。 */
+  lastVotes: Record<string, string | null>;
   pkCandidates: string[];
   pkDone: boolean;
   winner: 'civilian' | 'undercover' | null;
@@ -29,7 +31,7 @@ export function createUcRoom(): UcRoom {
   return {
     phase: 'WAITING', seats: [], words: {}, undercoverIds: new Set(),
     civilianWord: '', undercoverWord: '', round: 0, describeQueue: [],
-    describedIds: [], aliveIds: new Set(), revealed: {}, votes: {},
+    describedIds: [], aliveIds: new Set(), revealed: {}, votes: {}, lastVotes: {},
     pkCandidates: [], pkDone: false, winner: null, messages: [], notes: {},
   };
 }
@@ -75,12 +77,16 @@ export function ucCurrentSpeaker(room: UcRoom): string | null {
   return room.phase === 'DESCRIBE' ? room.describeQueue[0] ?? null : null;
 }
 
-/** 描述含自己的詞視為違規（直接說出詞）。 */
+/** 描述含自己的詞視為違規（直接說出詞）。先去掉空白與標點再比對，
+ *  避免「珍 珠 奶 茶」「珍、珠、奶、茶」拆字繞過。 */
 export function ucDescribeValid(room: UcRoom, playerId: string, text: string): boolean {
   const t = text.trim();
   if (!t || t.length > 80) return false;
   const word = room.words[playerId];
-  if (word && t.includes(word)) return false;
+  if (word) {
+    const strip = (s: string) => s.replace(/[\s，。！？、,.!?「」『』：:；;（）()～~·・\-_/\\]/g, '');
+    if (strip(t).includes(strip(word))) return false;
+  }
   return true;
 }
 
@@ -117,6 +123,7 @@ export function ucApplyVote(room: UcRoom, voterId: string, targetId: string | nu
 }
 
 export function ucResolveVotes(room: UcRoom): UcVoteOutcome {
+  room.lastVotes = { ...room.votes };
   const tally = new Map<string, number>();
   for (const t of Object.values(room.votes)) {
     if (t) tally.set(t, (tally.get(t) ?? 0) + 1);

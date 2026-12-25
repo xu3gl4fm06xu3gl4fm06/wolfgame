@@ -122,7 +122,7 @@ test('MP-7 連續三次雙骰進監獄；雙骰結束回合再擲', () => {
 test('MP-8 付不出錢變賣資產，仍不夠破產；最後存活者勝', () => {
   const r = room(2);
   r.players.p1.money = 100;
-  r.owners[31] = 'p1'; // 山頂別墅 3500，半價 1750
+  r.owners[31] = 'p1'; // 山頂別墅 4000，半價 2000
   mpPay(r, 'p1', 1000, 'p2', names);
   assert.equal(r.players.p1.bankrupt, false);
   assert.equal(r.owners[31], undefined);
@@ -135,15 +135,34 @@ test('MP-8 付不出錢變賣資產，仍不夠破產；最後存活者勝', () 
   assert.equal(r.winnerId, 'p2');
 });
 
-test('MP-9 回合上限依資產結算', () => {
+test('MP-9 回合上限整輪走完才依資產結算（後座位不少打一回合）', () => {
   const r = room(2, 'quick');
   r.turnCount = 59;
   r.players.p2.money += 5000;
   r.pending = 'build';
-  mpEndTurn(r, names);
+  mpEndTurn(r, names); // p1 打完第 60 回合，p2 還沒打，不可結算
+  assert.equal(r.phase, 'PLAYING');
+  assert.equal(mpCurrentId(r), 'p2');
+  r.pending = 'build';
+  mpEndTurn(r, names); // 整輪走完才結算
   assert.equal(r.phase, 'GAME_OVER');
   assert.equal(r.winnerId, 'p2');
   assert.ok(mpNetWorth(r, 'p2') > mpNetWorth(r, 'p1'));
+});
+
+test('MP-11 持有色組過半可蓋房、未過半不可；山頂價格與蓋房費', () => {
+  const r = room(2);
+  r.owners[6] = 'p1'; // 港灣 1/3
+  assert.equal(mpCanBuild(MP_BOARD[6], 'p1', r.owners), false);
+  r.owners[8] = 'p1'; // 港灣 2/3 過半
+  assert.equal(mpCanBuild(MP_BOARD[6], 'p1', r.owners), true);
+  // 租金加倍仍需集齊整組（2/3 不加倍）
+  assert.equal(mpRent(MP_BOARD[6], 'p1', r.owners, {}, 7), MP_BOARD[6].rent);
+  r.owners[9] = 'p1';
+  assert.equal(mpRent(MP_BOARD[6], 'p1', r.owners, {}, 7), MP_BOARD[6].rent * 2);
+  assert.equal(MP_BOARD[31].price, 4000);
+  assert.equal(MP_BOARD[31].houseCost, 3000);
+  assert.equal(mpCanBuild(MP_BOARD[31], 'p1', { 31: 'p1' }), true);
 });
 
 test('MP-10 機會卡移動與金錢效果', () => {
