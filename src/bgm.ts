@@ -5,6 +5,7 @@
 // 曲名／作者／來源／授權見 src/content/copyright.md。
 // 登入頁不播；回到輸入密碼畫面立即停止；音量滑桿與靜音共用同一設定。
 import { subscribeMuted, getMuted } from './audio.js';
+import { isChristmasSeason } from './theme.js';
 
 export type BgmScene = 'none' | 'hub' | 'wolfLobby' | 'wolfGame';
 type TrackKey = Exclude<BgmScene, 'none'>;
@@ -14,11 +15,21 @@ interface TrackDef {
   volume: number;
 }
 
-const TRACKS: Record<TrackKey, TrackDef> = {
+const CLASSIC_TRACKS: Record<TrackKey, TrackDef> = {
   hub: { url: '/audio/bgm-hub.mp3', volume: 0.42 },
   wolfLobby: { url: '/audio/bgm-party-lobby.mp3', volume: 0.48 },
   wolfGame: { url: '/audio/bgm-main.mp3', volume: 0.52 },
 };
+
+// V42 聖誕限定 BGM（Kevin MacLeod, CC BY 4.0；曲名/授權見 copyright.md）。
+// 舊曲目與音檔全部保留，季節結束改回 SEASONAL_THEME=null 即恢復原本三首。
+const CHRISTMAS_TRACKS: Record<TrackKey, TrackDef> = {
+  hub: { url: '/audio/bgm-hub-xmas.mp3', volume: 0.42 },
+  wolfLobby: { url: '/audio/bgm-party-lobby-xmas.mp3', volume: 0.48 },
+  wolfGame: { url: '/audio/bgm-main-xmas.mp3', volume: 0.52 },
+};
+
+const TRACKS: Record<TrackKey, TrackDef> = isChristmasSeason() ? CHRISTMAS_TRACKS : CLASSIC_TRACKS;
 
 const FADE_OUT_MS = 420;
 const FADE_IN_MS = 700;

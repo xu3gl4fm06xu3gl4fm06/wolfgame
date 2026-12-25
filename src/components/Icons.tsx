@@ -1,5 +1,8 @@
 // V10 自繪圖示：與 LOGO 相同的幾何實色語言（多邊形、實色填滿、無描邊符號風），
 // 取代 UI 全部表情符號。顏色用 currentColor，跟著按鈕/主題文字色走。
+import { SantaHat, Scarf } from './Christmas.js';
+import { isChristmasSeason } from '../theme.js';
+
 interface IconProps {
   size?: number;
   className?: string;
@@ -266,6 +269,13 @@ export function PlayerAvatar({ size = 28, className, seed }: IconProps & { seed?
             <path d="M26 44 Q24 16 50 15 Q72 16 70 40 L64 30 Q44 24 32 38 Z" fill={hair} />
             <path d="M68 38 L72 62 L64 58 L63 40 Z" fill={hair} />
             <circle cx="70" cy="62" r="3.2" fill={accent} />
+          </>
+        )}
+        {isChristmasSeason() && (
+          <>
+            {/* V42 聖誕版：玩家頭像戴聖誕帽＋紅圍巾，原造型保留 */}
+            <SantaHat transform="translate(40 24) rotate(-14) scale(0.66)" />
+            <Scarf transform="translate(48 84) scale(0.92)" />
           </>
         )}
       </g>

@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react';
 import type { PublicState } from '../../shared/types.js';
 import Logo from '../components/Logo.js';
 import RoomLogo from '../components/RoomLogo.js';
+import { GiftBox, LightString, SantaHat, Wreath, XmasTree } from '../components/Christmas.js';
+import { isChristmasSeason } from '../theme.js';
 
 interface Props {
   state: PublicState;
@@ -44,6 +46,16 @@ function UndercoverScene() {
         <circle cx="288" cy="56" r="5" fill="var(--scene-sky)" />
         <circle cx="312" cy="56" r="5" fill="var(--scene-sky)" />
         <path d="M286 78 L314 78 L300 88 Z" fill="var(--scene-sky)" />
+        {isChristmasSeason() && (
+          <>
+            <path d="M0 130 L0 116 Q100 104 200 114 Q300 124 400 112 L400 130 Z" fill="var(--xmas-snow)" />
+            <SantaHat transform="translate(112 34) rotate(-12) scale(0.72)" />
+            <SantaHat transform="translate(204 20) rotate(10) scale(0.8)" />
+            <SantaHat transform="translate(292 34) rotate(-8) scale(0.72)" />
+            <circle cx="52" cy="40" r="3" fill="var(--xmas-snow)" />
+            <circle cx="352" cy="30" r="3" fill="var(--xmas-snow)" />
+          </>
+        )}
       </svg>
     </span>
   );
@@ -78,6 +90,15 @@ function MonopolyScene() {
           <rect key={i} x={x} y={y} width="16" height="16" rx="3"
             fill={i % 4 === 0 ? groupColors[Math.floor(i / 4) % groupColors.length] : 'var(--panel)'} />
         ))}
+        {isChristmasSeason() && (
+          <>
+            <path d="M0 130 L0 118 Q120 106 240 116 Q330 122 400 114 L400 130 Z" fill="var(--xmas-snow)" />
+            <path d="M42 64 L88 32 L134 64 L122 64 L88 42 L54 64 Z" fill="var(--xmas-snow)" />
+            <Wreath transform="translate(88 84) scale(0.62)" />
+            <XmasTree transform="translate(216 124) scale(0.78)" />
+            <GiftBox transform="translate(34 126) scale(0.62)" />
+          </>
+        )}
       </svg>
     </span>
   );
@@ -99,6 +120,18 @@ function WolfScene() {
         {/* 松林剪影 */}
         <path d="M0 220 L0 176 L18 176 L8 150 L24 150 L14 124 L34 152 L24 152 L38 176 L52 176 L42 146 L58 146 L48 120 L68 148 L58 148 L72 176 L400 176 L400 220 Z" fill="var(--scene-forest)" />
         <path d="M330 220 L330 184 L344 184 L335 160 L350 160 L341 136 L359 162 L350 162 L362 184 L376 184 L367 158 L382 158 L373 134 L391 160 L382 160 L394 184 L400 184 L400 220 Z" fill="var(--scene-forest)" />
+        {isChristmasSeason() && (
+          <>
+            <path d="M0 220 L0 196 Q90 182 190 194 Q300 206 400 192 L400 220 Z" fill="var(--xmas-snow)" />
+            <XmasTree transform="translate(52 208) scale(1.05)" />
+            <XmasTree transform="translate(150 214) scale(0.72)" />
+            <GiftBox transform="translate(104 216) scale(0.8)" />
+            <GiftBox transform="translate(238 218) scale(0.62)" box="var(--xmas-pine)" ribbon="var(--xmas-red-bright)" />
+            <circle cx="90" cy="60" r="3.4" fill="var(--xmas-snow)" />
+            <circle cx="180" cy="40" r="3" fill="var(--xmas-snow)" />
+            <circle cx="262" cy="76" r="3.4" fill="var(--xmas-snow)" />
+          </>
+        )}
       </svg>
       <span className="game-scene-logo"><Logo size={168} /></span>
     </span>
@@ -118,6 +151,15 @@ function SoonScene() {
         <path d="M150 18 L152 24 L158 24 L153 28 L154 34 L150 30 L146 34 L147 28 L142 24 L148 24 Z" fill="var(--scene-star)" />
         <path d="M0 130 L0 92 L80 62 L150 92 L230 58 L310 94 L400 70 L400 130 Z" fill="var(--scene-mountain)" />
         <path d="M0 130 L0 108 L90 88 L190 110 L290 86 L400 104 L400 130 Z" fill="var(--scene-forest)" />
+        {isChristmasSeason() && (
+          <>
+            <path d="M0 130 L0 118 Q110 106 220 116 Q320 124 400 114 L400 130 Z" fill="var(--xmas-snow)" />
+            <XmasTree transform="translate(120 128) scale(0.92)" />
+            <GiftBox transform="translate(180 128) scale(0.72)" />
+            <GiftBox transform="translate(226 130) scale(0.55)" box="var(--xmas-pine)" ribbon="var(--xmas-snow)" />
+            <Wreath transform="translate(322 42) scale(1.15)" />
+          </>
+        )}
       </svg>
     </span>
   );
@@ -142,7 +184,7 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
         <div className="hub-head-main">
           <RoomLogo size={56} className="hub-logo" />
           <div className="hub-head-text">
-            <h1 className="hub-title">遊戲室</h1>
+            <h1 className="hub-title">{isChristmasSeason() ? '遊戲室・聖誕限定' : '遊戲室'}</h1>
           </div>
         </div>
         <div className="view-head-actions">
@@ -150,11 +192,13 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
           <button type="button" className="btn btn-small btn-ghost" onClick={() => { if (window.confirm('登出並離開遊戲室？')) onLeaveRoom(); }}>登出</button>
         </div>
       </header>
+      <LightString className="hub-lights" />
 
       {notice && <div className="hub-notice" role="status" onClick={() => setNotice(null)}>{notice}</div>}
 
       <div className="hub-scroll" aria-label="遊戲列表，上下滑動選擇">
         <button type="button" className="game-card game-card-wolf" onClick={onEnterWolf}>
+          <LightString className="game-card-lights" />
           <WolfScene />
           <span className="game-card-body">
             <span className="game-card-tag">{inGame ? '對局進行中' : waiting > 0 ? `${waiting} 人在大廳等你` : '現在可開局'}</span>
@@ -165,6 +209,7 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
         </button>
 
         <button type="button" className="game-card game-card-coming game-card-soon-1" onClick={onEnterUndercover}>
+          <LightString className="game-card-lights" />
           <UndercoverScene />
           <span className="game-card-body game-card-body-soon">
             <span className="game-card-tag">{state.ucInGame ? '對局進行中' : state.ucLobbyWaitingCount > 0 ? `${state.ucLobbyWaitingCount} 人在大廳等你` : '現在可開局'}</span>
@@ -176,6 +221,7 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
         </button>
 
         <button type="button" className="game-card game-card-coming game-card-soon-2" onClick={onEnterMonopoly}>
+          <LightString className="game-card-lights" />
           <MonopolyScene />
           <span className="game-card-body game-card-body-soon">
             <span className="game-card-tag">{state.mpInGame ? '對局進行中' : state.mpLobbyWaitingCount > 0 ? `${state.mpLobbyWaitingCount} 人在大廳等你` : '現在可開局'}</span>
@@ -194,7 +240,8 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
             className={`game-card game-card-coming ${g.cls}${shaking === g.id ? ' is-shaking' : ''}`}
             onClick={() => pokeComing(g.id)}
           >
-            <SoonScene />
+            <LightString className="game-card-lights" />
+          <SoonScene />
             <span className="game-card-body game-card-body-soon">
               <span className="game-card-soon-kicker">COMING SOON</span>
               <span className="game-card-name">即將推出</span>

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs><clipPath id="d"><circle cx="64" cy="64" r="61"/></clipPath></defs>
+  <circle cx="64" cy="64" r="61" fill="#171410"/>
+  <g clip-path="url(#d)">
+    <path d="M100 16 L103 25 L112 28 L103 31 L100 40 L97 31 L88 28 L97 25 Z" fill="#d43a2a"/>
+    <circle cx="24" cy="98" r="4" fill="#d43a2a"/>
+    <path d="M22 30 L24 36 L30 38 L24 40 L22 46 L20 40 L14 38 L20 36 Z" fill="#f5f1e8" opacity="0.8"/>
+    <path d="M64 30 L94 47 L64 64 L34 47 Z" fill="#d8d0bd"/>
+    <path d="M34 47 L64 64 L64 98 L34 81 Z" fill="#f5f1e8"/>
+    <path d="M64 64 L94 47 L94 81 L64 98 Z" fill="#d43a2a"/>
+    <circle cx="54" cy="47" r="4.2" fill="#171410"/>
+    <circle cx="74" cy="47" r="4.2" fill="#171410"/>
+    <circle cx="41" cy="59" r="4.2" fill="#171410"/>
+    <circle cx="49" cy="72" r="4.2" fill="#171410"/>
+    <circle cx="57" cy="85" r="4.2" fill="#171410"/>
+    <circle cx="71" cy="67" r="4" fill="#ffffff"/>
+    <circle cx="87" cy="58" r="4" fill="#ffffff"/>
+    <circle cx="79" cy="72" r="4" fill="#ffffff"/>
+    <circle cx="71" cy="85" r="4" fill="#ffffff"/>
+    <circle cx="87" cy="76" r="4" fill="#ffffff"/>
+  </g>
+</svg>

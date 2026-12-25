@@ -23,8 +23,8 @@ test('V19-1 網站程式與內容不得再出現「暴牙」', () => {
 
 test('V19-2 名稱：登入頁與遊戲選擇頁叫「遊戲室」，遊戲叫「狼人殺」', () => {
   assert.ok(read('src/views/Entry.tsx').includes('>遊戲室<'));
-  assert.ok(read('src/views/GameHub.tsx').includes('>遊戲室<'));
-  assert.ok(read('index.html').includes('<title>遊戲室</title>'));
+  assert.ok(read('src/views/GameHub.tsx').includes("'遊戲室'"));
+  assert.ok(/<title>遊戲室(・聖誕限定)?<\/title>/.test(read('index.html')));
 });
 
 test('V19-3 主題「黑紅暴牙」改名「黑紅夜幕」', () => {

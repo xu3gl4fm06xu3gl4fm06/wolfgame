@@ -4,6 +4,8 @@
 import type { ReactNode } from 'react';
 import type { RoleId } from '../../shared/types.js';
 import { ROLE_BY_ID } from '../../shared/constants.js';
+import { SantaHat, Scarf } from './Christmas.js';
+import { isChristmasSeason } from '../theme.js';
 
 interface Props {
   roleId: RoleId | null;
@@ -369,6 +371,16 @@ export default function RoleAvatar({ roleId, size = 56, title }: Props) {
           </>
         ) : (
           ART[roleId]
+        )}
+        {isChristmasSeason() && (
+          <>
+            {/* V42 聖誕版：每張立繪都戴聖誕帽＋紅圍巾＋雪點，原立繪保留 */}
+            <circle cx="14" cy="34" r="2.6" fill="var(--xmas-snow)" />
+            <circle cx="84" cy="44" r="2.6" fill="var(--xmas-snow)" />
+            <circle cx="78" cy="18" r="2.2" fill="var(--xmas-snow)" />
+            <SantaHat transform="translate(38 22) rotate(-16) scale(0.62)" />
+            <Scarf transform="translate(48 86) scale(0.9)" />
+          </>
         )}
       </g>
     </svg>

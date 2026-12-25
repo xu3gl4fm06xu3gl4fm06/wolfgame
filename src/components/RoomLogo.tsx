@@ -1,6 +1,9 @@
 // 遊戲室標誌（網站層）：原創幾何骰子——代表「這裡有很多遊戲」，
 // 不屬於任何一款遊戲；狼人殺的狼頭標誌只用在狼人殺卡上（見 Logo.tsx）。
 // 純 SVG 實色，顏色走主題變數，與狼頭標誌同一套色票。
+import { SantaHat } from './Christmas.js';
+import { isChristmasSeason } from '../theme.js';
+
 interface Props {
   size?: number;
   className?: string;
@@ -44,6 +47,18 @@ export default function RoomLogo({ size = 88, className }: Props) {
         <circle cx="79" cy="72" r="4" fill="#ffffff" />
         <circle cx="71" cy="85" r="4" fill="#ffffff" />
         <circle cx="87" cy="76" r="4" fill="#ffffff" />
+        {isChristmasSeason() && (
+          <>
+            {/* V42 聖誕版：雪地、骰子戴聖誕帽、冬青果 */}
+            <path d="M0 128 L0 112 Q32 100 64 110 Q96 120 128 108 L128 128 Z" fill="var(--xmas-snow)" />
+            <SantaHat transform="translate(58 34) rotate(-14) scale(0.92)" />
+            <circle cx="102" cy="96" r="5" fill="var(--xmas-red-bright)" />
+            <circle cx="112" cy="102" r="4.4" fill="var(--xmas-red-bright)" />
+            <path d="M104 88 Q114 80 120 88 Q112 94 104 88 Z" fill="var(--xmas-pine-light)" />
+            <circle cx="20" cy="62" r="3" fill="var(--xmas-snow)" />
+            <circle cx="108" cy="56" r="3" fill="var(--xmas-snow)" />
+          </>
+        )}
       </g>
     </svg>
   );

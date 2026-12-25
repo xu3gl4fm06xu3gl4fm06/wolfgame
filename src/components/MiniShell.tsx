@@ -1,6 +1,7 @@
 // 誰是臥底/大富翁共用聊天室外殼：頂欄、玩家列、訊息流、底部操作。
 // 比照狼人殺聊天室式操作：訊息佔滿、操作浮底部、點頭像操作。
 import type { ReactNode } from 'react';
+import { LightString } from './Christmas.js';
 import type { MiniMessage, MiniSeat } from '../../shared/types.js';
 import { PlayerAvatar, IconBook, IconClose } from './Icons.js';
 import { cls } from '../helpers.js';
@@ -67,6 +68,7 @@ export default function MiniShell(props: Props) {
           )}
         </div>
       </header>
+      <LightString className="chatroom-lights" />
 
       <div className="player-strip" aria-label="玩家列表">
         {seats.map((s) => {

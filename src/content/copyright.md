@@ -6,13 +6,15 @@
 
 一、遊戲室主畫面（遊戲選擇頁面）的網站程式、介面、LOGO、遊戲卡場景圖，均由管理人自行開發或以程式繪製；未經同意，不得轉載、重製或為商業利用。
 
-二、主畫面 BGM：《Carefree》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Carefree.mp3
+二、主畫面 BGM（聖誕節季節限定期間）：《We Wish You a Merry Christmas》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/We%20Wish%20You%20a%20Merry%20Christmas.mp3
 
 三、主畫面 BGM 依 Creative Commons Attribution 4.0 International（CC BY 4.0）授權使用：
 
-> "Carefree" Kevin MacLeod (incompetech.com)
+> "We Wish You a Merry Christmas" Kevin MacLeod (incompetech.com)
 > Licensed under Creative Commons: By Attribution 4.0
 > https://creativecommons.org/licenses/by/4.0/
+
+季節限定結束後，主畫面 BGM 恢復原本的《Carefree》／Kevin MacLeod (incompetech.com)，同依 CC BY 4.0 授權使用（https://creativecommons.org/licenses/by/4.0/）。
 
 本站已標註曲名、作者與授權連結；音檔僅經格式轉換（96 kbps MP3）與尾端漸弱處理以利循環播放，未為其他改作。音樂之著作權仍屬原作者所有，本站不主張任何權利。如需使用該音樂，請逕依 CC BY 4.0 授權自原作者網站取得並標註署名。
 
@@ -36,7 +38,7 @@
 
 九、本聲明未明示授予之權利，均保留於各權利人；本聲明不構成任何明示或默示之授權、代理或讓與。本聲明之解釋及適用，以中華民國（台灣）法律為準據法；因本聲明或本站使用所生爭議，以管理人住所地之地方法院為第一審管轄法院，但法律另有專屬管轄規定者，從其規定。本聲明之一部無效或不可執行者，不影響其他部分之效力。
 
-十、管理人得視實際情形修訂本聲明；修訂後以本檔案公告之內容為準。版權、授權、移除請求或其他權利事項，請聯絡管理人。生效日期：2026-12-02；音樂授權條款修訂日期：2026-12-13；版權聲明整合為單一份並分遊戲歸屬修訂日期：2026-12-13。
+十、管理人得視實際情形修訂本聲明；修訂後以本檔案公告之內容為準。版權、授權、移除請求或其他權利事項，請聯絡管理人。生效日期：2026-12-02；音樂授權條款修訂日期：2026-12-13；版權聲明整合為單一份並分遊戲歸屬修訂日期：2026-12-13；聖誕節季節限定 BGM 修訂日期：2026-12-25。
 
 ---
 
@@ -46,11 +48,23 @@
 
 一、「狼人殺」之遊戲規則係管理人自行設計之變體，非任何官方狼人殺產品之規則，亦與之無關；角色立繪、玩家頭像、介面文案除另有標註外，係由管理人自行設計或以程式繪製（SVG／CSS），未經同意不得轉載、重製或為商業利用。
 
-### 狼人殺 BGM（原本兩首）
+### 狼人殺 BGM（聖誕節季節限定期間換聖誕曲）
 
-一、對局 BGM（原本第 1 首）：《恐怖音乐：精神病者》（原標題）／YouTube 頻道「恐怖BGM - Topic」／https://music.youtube.com/watch?v=5UT3ANQ-tkQ
+一、對局 BGM（聖誕限定）：《Deck the Halls B》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Deck%20the%20Halls%20B.mp3
 
-二、大廳 BGM（原本第 2 首）：《廃墟のアリス人形》／作者 EigHt／https://music.youtube.com/watch?v=QsQT4D826ug
+二、大廳 BGM（聖誕限定）：《Jingle Bells》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Jingle%20Bells.mp3
+
+前開兩首聖誕曲均依 Creative Commons Attribution 4.0 International（CC BY 4.0）授權使用：
+
+> "Deck the Halls B" Kevin MacLeod (incompetech.com)
+> Licensed under Creative Commons: By Attribution 4.0
+> https://creativecommons.org/licenses/by/4.0/
+
+> "Jingle Bells" Kevin MacLeod (incompetech.com)
+> Licensed under Creative Commons: By Attribution 4.0
+> https://creativecommons.org/licenses/by/4.0/
+
+季節限定結束後，狼人殺 BGM 恢復原本兩首：對局 BGM（原本第 1 首）《恐怖音乐：精神病者》（原標題）／YouTube 頻道「恐怖BGM - Topic」／https://music.youtube.com/watch?v=5UT3ANQ-tkQ ；大廳 BGM（原本第 2 首）《廃墟のアリス人形》／作者 EigHt／https://music.youtube.com/watch?v=QsQT4D826ug 。以下第三至六項係就原本兩首之權利歸屬、合理使用主張與授權狀態揭露，於恢復播放時適用。
 
 三、前開兩首音樂之詞曲著作、錄音著作、表演、母帶及其他相關權利，依著作權法第二十二條、第二十六條之一、第二十八條之一等規定，屬各該權利人所有。本站不主張任何權利，亦不宣稱取得授權、代理或讓與；僅將音樂作為狼人殺大廳與對局背景播放，不獨立製作成商品、不販售、不出租、不授權、不廣告或為其他商業利用。
 
@@ -86,7 +100,7 @@
 
 一、「誰是臥底」之詞庫、規則變體、介面文案與場景圖，係管理人自行設計或以程式繪製；「大富翁」之棋盤、地名、價格、機會卡與命運卡內容、介面與場景圖，均為管理人原創設計，未使用任何官方棋盤、地名、美術或卡片內容，與任何官方大富翁／Monopoly 產品無關，亦無合作、授權或背書關係。未經同意，不得轉載、重製或為商業利用。
 
-二、誰是臥底與大富翁不另設專屬 BGM，沿用遊戲室主畫面 BGM《Carefree》（授權標註見遊戲室版權聲明段），未新增其他第三方音樂。
+二、誰是臥底與大富翁不另設專屬 BGM，沿用遊戲室主畫面 BGM（聖誕節季節限定期間為《We Wish You a Merry Christmas》，季節結束恢復《Carefree》；授權標註見遊戲室版權聲明段），未新增其他第三方音樂。
 
 三、兩款遊戲之 AI 陪玩角色與狼人殺共用同一批 AI 文字人格，其名稱、原作與權利歸屬、非官方同人性質及移除請求方式，依狼人殺版權聲明「AI 陪玩角色」段辦理。
 

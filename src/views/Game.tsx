@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { LightString } from '../components/Christmas.js';
 import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import { ROLE_BY_ID } from '../../shared/constants.js';
@@ -261,6 +262,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
           )}
         </div>
       </header>
+      <LightString className="chatroom-lights" />
 
       {/* 玩家頭像列：清楚可點，投票／開槍／技能直接點人 */}
       <div className="player-strip" aria-label="玩家列表">

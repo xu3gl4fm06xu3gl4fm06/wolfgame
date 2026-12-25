@@ -15,6 +15,7 @@ import Entry from './views/Entry.js';
 import DocOverlay from './components/DocOverlay.js';
 import ThemePicker from './components/ThemePicker.js';
 import BgmControl from './components/BgmControl.js';
+import { Snowfall } from './components/Christmas.js';
 import copyrightMd from './content/copyright.md?raw';
 import Lobby from './views/Lobby.js';
 import Game from './views/Game.js';
@@ -465,6 +466,7 @@ export default function App() {
     const busy = authPhase !== 'idle';
     return (
       <div className="app-root">
+        <Snowfall />
         {busy ? (
           <div className="conn-banner">登入中…</div>
         ) : !connected ? (
@@ -485,6 +487,7 @@ export default function App() {
   if (!state) {
     return (
       <div className="app-root">
+        <Snowfall />
         <div className="loading-view">載入遊戲狀態…</div>
         {errorMsg && <div className="conn-banner">{errorMsg}</div>}
       </div>
@@ -493,6 +496,7 @@ export default function App() {
 
   return (
     <div className="app-root">
+      <Snowfall />
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
       <div className="view-slot">
         {view === 'hub' ? (

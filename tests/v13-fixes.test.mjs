@@ -21,7 +21,7 @@ test('V13-2 全站改名狼人殺，遊戲室就叫遊戲室', () => {
   for (const f of ['index.html', 'package.json', 'src/views/GameHub.tsx', 'src/components/Logo.tsx', 'src/content/manual.md', 'src/content/copyright.md', 'server/index.ts']) {
     assert.equal(read(f).includes('暴牙狼人殺'), false, `${f} 不得再有暴牙狼人殺`);
   }
-  assert.ok(read('index.html').includes('<title>遊戲室</title>'));
+  assert.ok(/<title>遊戲室(・聖誕限定)?<\/title>/.test(read('index.html')));
   assert.ok(read('src/views/GameHub.tsx').includes('遊戲室'));
   assert.ok(read('src/views/GameHub.tsx').includes('>狼人殺<') || read('src/views/GameHub.tsx').includes('狼人殺</span>'));
 });

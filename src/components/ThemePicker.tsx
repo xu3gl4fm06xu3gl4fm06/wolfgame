@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { THEMES, applyTheme, storedThemeId, themeById, type ThemeMode } from '../theme.js';
+import { THEMES, applyTheme, isChristmasSeason, storedThemeId, themeById, type ThemeMode } from '../theme.js';
 import { IconPalette, IconCheck } from './Icons.js';
 
 // V9 主題選擇：放在畫面最上面 BGM 按鈕旁；面板分深色模式 / 淺色模式兩區塊，
@@ -42,6 +42,9 @@ export default function ThemePicker() {
   };
 
   const current = themeById(themeId);
+
+  // V42 聖誕限定：強制主題、不能選，選擇 UI 整個隱藏（舊選擇保留在 localStorage）。
+  if (isChristmasSeason()) return null;
 
   return (
     <div className="theme-picker" ref={wrapRef}>

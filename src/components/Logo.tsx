@@ -1,6 +1,9 @@
 // V13 網站標誌：原創幾何狼頭重做——耳朵外張、額前鬃毛、臉頰鬃毛層次、
 // 長吻部、怒眉紅眼、齜牙嘴與一顆明顯大獠牙，頭頂殘月（不壓耳朵）。純 SVG 實色，
 // 顏色走主題變數；不用圖片檔或 AI 生成圖。
+import { SantaHat } from './Christmas.js';
+import { isChristmasSeason } from '../theme.js';
+
 interface Props {
   size?: number;
   className?: string;
@@ -56,6 +59,17 @@ export default function Logo({ size = 88, className }: Props) {
         <path d="M48 100 L56 102 L50 113 Z" fill="#ffffff" />
         <path d="M58 103 L63 103 L60 110 Z" fill="#ffffff" />
         <path d="M67 102 L83 98 L74 123 Z" fill="#ffffff" />
+        {isChristmasSeason() && (
+          <>
+            {/* V42 聖誕版：狼頭戴聖誕帽、金星、雪點 */}
+            <path d="M64 2 L67 10 L75 10 L69 15 L71 23 L64 18 L57 23 L59 15 L53 10 L61 10 Z" fill="var(--xmas-gold)" />
+            <SantaHat transform="translate(88 30) rotate(18) scale(0.78)" />
+            <circle cx="18" cy="92" r="3.2" fill="var(--xmas-snow)" />
+            <circle cx="112" cy="86" r="3.2" fill="var(--xmas-snow)" />
+            <circle cx="26" cy="108" r="2.6" fill="var(--xmas-snow)" />
+            <circle cx="104" cy="110" r="2.6" fill="var(--xmas-snow)" />
+          </>
+        )}
       </g>
     </svg>
   );

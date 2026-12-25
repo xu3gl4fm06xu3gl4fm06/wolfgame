@@ -1465,6 +1465,30 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   --scene-star:#a86428;
 }
 
+
+/* ---- V42 聖誕節季節限定（強制套用、不可選；舊 8 主題保留，關掉季節開關即恢復） ---- */
+:root[data-theme='christmas'] {
+  color-scheme: dark;
+  --bg-deep:#0a2418; --bg-head:#10301f; --bg-card2:#17402a;
+  --panel:#143826; --panel-2:#1c4a33; --surface-3:#265c40;
+  --ink:#fff7ea; --ink-soft:#cfe3d2; --body-text:#fff7ea; --body-muted:#b9d6c0;
+  --primary:#d43a2a; --on-primary:#ffffff; --primary-hover:#e5503d;
+  --danger:#ff8a75; --on-danger:#2a0f0b; --good:#57b87e; --on-good:#06251a;
+  --mist:#b9d6c0; --link:#f2c14e; --god:#f2c14e; --warn:#f0a35e;
+  --danger-soft:#4a1f1a; --on-danger-soft:#ffd9d0; --warn-soft:#4a3a17; --on-warn-soft:#ffe9b0;
+  --placeholder:#9db8a6; --selected-bg:#fff7ea; --selected-text:#123524;
+  --head-text:#fff7ea; --selected-muted:#3d5c48;
+  --on-god:#2a1c05;
+  --logo-disc:#0d2f1e; --logo-fur:#fff7ea; --logo-muzzle:#e8dcc3; --logo-accent:#d43a2a; --logo-eye:#d43a2a;
+  --scene-sky:#0e3524;
+  --scene-mountain:#1d5c3a;
+  --scene-forest:#082015;
+  --scene-star:#f7e7b0;
+  --xmas-red:#c1272d; --xmas-red-bright:#e0342c; --xmas-gold:#f2c14e;
+  --xmas-snow:#ffffff; --xmas-pine:#1e6b45; --xmas-pine-light:#57b87e;
+  --xmas-pine-dark:#0d3b26; --xmas-trunk:#6b4226;
+}
+
 /* ---- 共用映射：V7 變數接到主題 token ---- */
 :root {
   --night: var(--bg-head);
@@ -2807,3 +2831,46 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
 }
 
 .game-card-beta { margin-top: 8px; font-size: .82rem; font-weight: 800; letter-spacing: .14em; opacity: .65; }
+
+/* ---- V42 聖誕裝飾：飄雪、燈串、雪堆（季節結束整段不生效） ---- */
+.xmas-snow {
+  position: fixed; inset: 0; z-index: 70; pointer-events: none; overflow: hidden;
+}
+.xmas-flake {
+  position: absolute; top: -12px; border-radius: 50%;
+  background: var(--xmas-snow, #ffffff);
+  animation-name: xmas-fall; animation-timing-function: linear; animation-iteration-count: infinite;
+}
+@keyframes xmas-fall {
+  0% { transform: translate3d(0, -4vh, 0); }
+  50% { transform: translate3d(var(--xmas-drift, 12px), 52vh, 0); }
+  100% { transform: translate3d(0, 108vh, 0); }
+}
+.xmas-lights { display: block; pointer-events: none; }
+.xmas-lights-svg { display: block; width: 100%; height: 30px; }
+.xmas-bulb { animation: xmas-twinkle 1.8s ease-in-out infinite alternate; }
+@keyframes xmas-twinkle { from { opacity: .55; } to { opacity: 1; } }
+.game-card-lights { position: absolute; top: 0; left: 0; right: 0; z-index: 3; }
+.game-card { position: relative; }
+.hub-lights { flex: none; padding: 0 var(--space-4); background: var(--bg-head); }
+.entry-lights { position: absolute; top: 0; left: 0; right: 0; z-index: 2; }
+.chatroom-lights { flex: none; background: var(--bg-head); }
+:root[data-theme='christmas'] body {
+  background:
+    radial-gradient(circle at 88% -6%, var(--bg-card2) 0 92px, transparent 93px),
+    radial-gradient(circle at -8% 108%, var(--bg-card2) 0 240px, transparent 241px),
+    var(--bg-deep);
+}
+:root[data-theme='christmas'] .entry-card {
+  box-shadow: 0 10px 0 rgba(0,0,0,.28);
+}
+:root[data-theme='christmas'] .mp-tile::before { box-shadow: inset 0 3px 0 var(--xmas-snow); }
+:root[data-theme='christmas'] .mp-board-center { background: var(--xmas-pine-dark); }
+:root[data-theme='christmas'] .mp-dice { background: var(--xmas-snow); }
+:root[data-theme='christmas'] .mp-pip { background: var(--xmas-red); }
+:root[data-theme='christmas'] .announce-card,
+:root[data-theme='christmas'] .feed-system { border-radius: 16px; }
+@media (prefers-reduced-motion: reduce) {
+  .xmas-flake, .xmas-bulb { animation: none; }
+  .xmas-snow { display: none; }
+}

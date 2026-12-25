@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { LightString } from '../components/Christmas.js';
 import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import type { GameConfig, PublicSeat, PublicState, SkillAck } from '../../shared/types.js';
@@ -122,6 +123,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
           {iAmHost && <button type="button" className="btn btn-small btn-danger" onClick={confirmClose}>關房</button>}
         </div>
       </header>
+      <LightString className="chatroom-lights" />
 
       {/* 玩家頭像列 */}
       <div className="player-strip" aria-label="玩家列表">
