@@ -347,8 +347,17 @@ setHubCountsProvider((pid) => games.hubCounts(pid));
 // ---------------------------------------------------------------------------
 const aiTimers = new Set<ReturnType<typeof setTimeout>>();
 
+// 本機整合測試專用：非 production 可用 AI_DELAY_SCALE 縮短 AI 節奏
+// （閱讀停留 5–14 秒等真人節奏不變，production 一律忽略）。
+const AI_DELAY_SCALE = !IS_PROD
+  && Number.isFinite(Number(process.env.AI_DELAY_SCALE))
+  && Number(process.env.AI_DELAY_SCALE) > 0
+  && Number(process.env.AI_DELAY_SCALE) <= 1
+  ? Number(process.env.AI_DELAY_SCALE)
+  : 1;
+
 function later(fn: () => void, ms: number): void {
-  const t = setTimeout(() => { aiTimers.delete(t); fn(); }, ms);
+  const t = setTimeout(() => { aiTimers.delete(t); fn(); }, ms * AI_DELAY_SCALE);
   aiTimers.add(t);
 }
 

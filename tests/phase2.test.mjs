@@ -32,34 +32,39 @@ async function waitFor(predicate, timeoutMs = 4000) {
 }
 
 async function startServer() {
-  const port = allocPort();
-  const base = `http://127.0.0.1:${port}`;
-  const proc = spawn(process.execPath, [SERVER], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      NODE_ENV: 'development',
-      PORT: String(port),
-      JWT_SECRET: 'integration_test_secret_32chars_min',
-      TEST_PASSWORD: '',
+  // port 碰撞（EADDRINUSE）換下一個 port 重試，避免殘留 listener 造成假失敗。
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const port = allocPort();
+    const base = `http://127.0.0.1:${port}`;
+    const proc = spawn(process.execPath, [SERVER], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        NODE_ENV: 'development',
+        PORT: String(port),
+        JWT_SECRET: 'phase2_test_secret_at_least_32_chars',
+        TEST_PASSWORD: '',
         BAN_STORE: 'file',
         BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
-      IDLE_RESET_MS: '60000',
-      WAITING_SEAT_TTL_MS: '60000',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let err = '';
-  proc.stderr.on('data', (d) => { err += String(d); });
-  for (let i = 0; i < 50; i += 1) {
-    try {
-      const r = await fetch(`${base}/api/health`);
-      if (r.status === 200) return { proc, base };
-    } catch { /* 尚未起來 */ }
-    await sleep(100);
+        IDLE_RESET_MS: '60000',
+        WAITING_SEAT_TTL_MS: '60000',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let err = '';
+    proc.stderr.on('data', (d) => { err += String(d); });
+    for (let i = 0; i < 50; i += 1) {
+      if (/EADDRINUSE/.test(err)) break;
+      try {
+        const r = await fetch(`${base}/api/health`);
+        if (r.status === 200) return { proc, base };
+      } catch { /* 尚未起來 */ }
+      await sleep(100);
+    }
+    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
+    if (!/EADDRINUSE/.test(err)) throw new Error(`伺服器未啟動：${err}`);
   }
-  proc.kill('SIGKILL');
-  throw new Error(`伺服器未啟動：${err}`);
+  throw new Error('無法取得可用測試埠（連續 5 次 EADDRINUSE）');
 }
 
 function cleanup(proc, sts) {

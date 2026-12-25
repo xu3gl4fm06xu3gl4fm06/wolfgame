@@ -38,6 +38,7 @@ async function startServer() {
       env: {
         ...process.env,
         NODE_ENV: 'development',
+        AI_DELAY_SCALE: '0.02', // 測試加速 AI 閱讀節奏（production 忽略）
         PORT: String(port),
         JWT_SECRET: 'ai_test_secret_32chars_minimum_ok',
         TEST_PASSWORD: '',

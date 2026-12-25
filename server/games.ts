@@ -27,7 +27,13 @@ export interface GamesDeps {
   broadcastWolf: () => void;
 }
 
-let delayScale = 1;
+// 本機整合測試專用：非 production 可用 AI_DELAY_SCALE 縮短小遊戲 AI 節奏。
+let delayScale = process.env.NODE_ENV !== 'production'
+  && Number.isFinite(Number(process.env.AI_DELAY_SCALE))
+  && Number(process.env.AI_DELAY_SCALE) > 0
+  && Number(process.env.AI_DELAY_SCALE) <= 1
+  ? Number(process.env.AI_DELAY_SCALE)
+  : 1;
 export function setMiniAiDelayScale(n: number): void { delayScale = n; }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms * delayScale));
 const err = (message: string): MiniAck => ({ ok: false, error: { code: 'GAME_ERROR', message } });

@@ -340,6 +340,7 @@ async function spawnOnPort(port) {
     env: {
       ...process.env,
       NODE_ENV: 'development',
+      AI_DELAY_SCALE: '0.02',
       PORT: String(port),
       JWT_SECRET: 'soulswap_test_secret_32chars_min',
       TEST_PASSWORD: '',
@@ -455,7 +456,32 @@ test('SW-12 真實對局：主持人開啟靈魂互換後，第 2 夜前會發�
     host.socket.emit('start_game');
     await waitFor(() => host.state?.phase && host.state.phase !== 'WAITING', 6000);
 
-    const swapped = await waitFor(() => (host.state?.soulSwapCount ?? 0) > 0, 40000);
+    // 投票不限時（V33）：真人要自己投票/結束發言/夜間空操作，流程才會推進。
+    const drive = setInterval(() => {
+      for (const s of sockets) {
+        const st = s.state;
+        if (!st?.self?.alive) continue;
+        const meta = { phase: st.phase, round: st.round, phaseToken: st.phaseToken };
+        if (st.phase === 'DAY_VOTE' || st.phase === 'EXILE_PK') {
+          // 投村民確保第 1 輪不結束（狼被投出會 GAME_OVER，撐不到第 2 夜互換）。
+          const villager = sockets.find((x) => x.state?.self?.role === 'villager' && x.state?.self?.alive);
+          const target = villager && st.voteTargets?.includes(villager.state.self.playerId)
+            ? villager.state.self.playerId
+            : st.voteTargets?.[0] ?? st.pkCandidates?.[0] ?? null;
+          s.socket.emit('vote', { targetId: target, ...meta });
+        } else if ((st.phase === 'DAY_SPEECH' || st.phase === 'LAST_WORDS') && st.currentSpeakerId === st.self.playerId) {
+          s.socket.emit('end_speech', { ...meta });
+        } else if (st.phase?.startsWith('NIGHT_')) {
+          s.socket.emit('night_action', { targetId: null, action: 'skip', ...meta });
+        } else if (st.phase === 'HUNTER_SHOOT' && st.hunterShooterId === st.self.playerId) {
+          s.socket.emit('hunter_shoot', { targetId: null, ...meta });
+        }
+      }
+    }, 150);
+    let swapped;
+    try {
+      swapped = await waitFor(() => (host.state?.soulSwapCount ?? 0) > 0, 40000);
+    } finally { clearInterval(drive); }
     assert.equal(swapped, true, `應在第 2 夜前發動靈魂互換（目前第 ${host.state?.round} 輪、phase=${host.state?.phase}）`);
     assert.ok(host.state.round >= 2, '互換後應已進入第 2 輪以上');
 

@@ -146,8 +146,12 @@ test('遊戲中關掉分頁後，同暱稱重新登入可接回原座位與角�
     // 陌生人（不同暱稱）仍不可加入進行中的遊戲
     const stranger = await connect(base, await login(base, '陌生人', '198.51.100.251'), '198.51.100.251');
     sockets.push(stranger);
-    assert.equal(stranger.joined, false, '陌生人不得加入進行中的遊戲');
-    assert.equal(stranger.joinFailed?.code, 'GAME_IN_PROGRESS', `應為 GAME_IN_PROGRESS：${JSON.stringify(stranger.joinFailed)}`);
+    // V32 層級：陌生人登入先進遊戲選擇頁，但不得入座；enter_wolf 被擋。
+    assert.equal(stranger.joined, true, '陌生人應進遊戲選擇頁');
+    assert.equal(stranger.state?.seats?.some((s) => s.nickname === '陌生人'), false, '陌生人不得入座');
+    const enterAck = await new Promise((res) => { stranger.socket.emit('enter_wolf', {}, res); setTimeout(() => res(null), 2000); });
+    assert.equal(enterAck?.ok, false);
+    assert.equal(enterAck?.error?.code, 'GAME_IN_PROGRESS');
   } finally {
     for (const s of sockets) { try { s.socket.close(); } catch { /* ignore */ } }
     try { proc.kill('SIGKILL'); } catch { /* ignore */ }

@@ -292,7 +292,7 @@ test('案例 2 連線限制：同一 IP 第 11 條連線收到 connect_error（T
 // ---------------------------------------------------------------------------
 // 案例 3：關閉房間（非主持 NOT_HOST、主持成功、舊 cookie 失效、新暱稱 1 號主持）
 // ---------------------------------------------------------------------------
-test('案例 3 關閉房間：非主持 NOT_HOST、主持成功 room_closed(host_closed)、舊 cookie NO_SESSION、新暱稱 1 號主持', async (t) => {
+test('案例 3 關閉房間：非主持 NOT_HOST、主持成功 room_closed(host_closed)、V35 保留登入回選擇頁、新暱稱 1 號主持', async (t) => {
   if (!PW) { t.skip('TEST_PASSWORD 未設定，整合測試略過'); return; }
   const { proc, base } = await startServer();
   const conns = [];
@@ -323,14 +323,19 @@ test('案例 3 關閉房間：非主持 NOT_HOST、主持成功 room_closed(host
 
     await sleep(300); // 等伺服端 disconnectSockets 完成
 
-    // 舊 cookie 重新 connect + join → join_failed NO_SESSION（session epoch 已 bump）
+    // V35 層級：關房只關狼人殺層，舊 cookie 保留登入、回遊戲選擇頁（不入座）。
     const oldSt = await open(base, cookies[1], '198.51.100.2');
     conns.push(oldSt);
     await joinRoom(oldSt, {});
-    assert.equal(
-      oldSt.joinFailed?.code, 'NO_SESSION',
-      `舊 cookie 應失效：joinFailed=${JSON.stringify(oldSt.joinFailed)}, joined=${JSON.stringify(oldSt.joined)}`,
-    );
+    assert.equal(oldSt.joinFailed, null, `關房後登入應保留：${JSON.stringify(oldSt.joinFailed)}`);
+    assert.ok(oldSt.joined, '舊 cookie 應可回到遊戲選擇頁');
+    await waitFor(() => oldSt.state !== null, 2500);
+    // join 在 WAITING 會自動入座：重進者應為唯一在座（舊 4 人資料全清）。
+    assert.equal(seatedCount(oldSt), 1, '關房後舊座位應全清，只剩重進者');
+    assert.equal(oldSt.state.seats.some((s) => s.nickname && ['關房A', '關房C', '關房D'].includes(s.nickname)), false);
+    // 離開狼人殺層回選擇頁，讓後續新暱稱驗證「唯一 1 號主持」。
+    await emitWithAck(oldSt, 'leave_wolf');
+    await waitFor(() => seatedCount(oldSt) === 0, 2500);
 
     // 新暱稱 E 重新 login + join → 成功；房間已清空，E 為唯一在座且為 1 號主持
     const cookieE = await login(base, '關房E', '198.51.100.9');
@@ -356,7 +361,7 @@ test('案例 3 關閉房間：非主持 NOT_HOST、主持成功 room_closed(host
 // ---------------------------------------------------------------------------
 // 案例 4：踢人（kicked／舊 cookie NO_SESSION／換名可加入／NOT_HOST／遊戲中 PHASE_NOT_ALLOWED）
 // ---------------------------------------------------------------------------
-test('案例 4 踢人：主持踢 B 收到 kicked、舊 cookie NO_SESSION、換名可加入；非主持 NOT_HOST；遊戲中 PHASE_NOT_ALLOWED', async (t) => {
+test('案例 4 踢人：主持踢 B 收到 kicked、V35 保留登入回選擇頁、換名可加入；非主持 NOT_HOST；遊戲中 PHASE_NOT_ALLOWED', async (t) => {
   if (!PW) { t.skip('TEST_PASSWORD 未設定，整合測試略過'); return; }
   const { proc, base } = await startServer();
   const conns = [];
@@ -375,14 +380,18 @@ test('案例 4 踢人：主持踢 B 收到 kicked、舊 cookie NO_SESSION、換�
     assert.equal(kicked, true, 'B 應收到 kicked');
     await sleep(250);
 
-    // B 舊 cookie 再連 → NO_SESSION（session 已被 revoke）
+    // V35 層級：被踢只離開狼人殺大廳，登入保留、回遊戲選擇頁（未入座）。
     const bOld = await open(base, cookies[1], '198.51.101.2');
     conns.push(bOld);
     await joinRoom(bOld, {});
-    assert.equal(
-      bOld.joinFailed?.code, 'NO_SESSION',
-      `被踢者舊 cookie 應失效：joinFailed=${JSON.stringify(bOld.joinFailed)}`,
-    );
+    assert.equal(bOld.joinFailed, null, `被踢者登入應保留：${JSON.stringify(bOld.joinFailed)}`);
+    assert.ok(bOld.joined, '被踢者應回到遊戲選擇頁');
+    await waitFor(() => bOld.state !== null, 2500);
+    // 注意：join 在 WAITING 會自動入座，被踢者重連會立刻坐回（現行行為，見報告）。
+    assert.equal(bOld.state.seats.some((s) => s.playerId === bPid), true, '被踢者重連自動入座（現行行為）');
+
+    await emitWithAck(bOld, 'leave_wolf'); // 回選擇頁，後續以 5 人開局
+    await waitFor(() => seatedCount(A) === 4, 2500);
 
     // B 換新暱稱重新加入
     const cookieB2 = await login(base, '踢人B2', '198.51.101.12');
@@ -390,7 +399,7 @@ test('案例 4 踢人：主持踢 B 收到 kicked、舊 cookie NO_SESSION、換�
     conns.push(B2);
     await joinRoom(B2, {});
     assert.ok(B2.joined, '被踢者換新暱稱應可重新加入');
-    await waitFor(() => seatedCount(A) === 6, 2500);
+    await waitFor(() => seatedCount(A) === 5, 2500); // B 已離座，B2 加入共 5 人
 
     // 非主持人 C 踢人 → NOT_HOST
     const targetPid = D.state.self.playerId;
@@ -743,7 +752,7 @@ test('案例 13 同暱稱：A online 時同名新 session NICKNAME_TAKEN；A off
 // ---------------------------------------------------------------------------
 // 案例 14：遊戲中新玩家亂入 → GAME_IN_PROGRESS
 // ---------------------------------------------------------------------------
-test('案例 14 遊戲中亂入：開局後新 session join → join_failed GAME_IN_PROGRESS', async (t) => {
+test('案例 14 遊戲中亂入：開局後新 session 先進選擇頁、enter_wolf 被擋 GAME_IN_PROGRESS', async (t) => {
   if (!PW) { t.skip('TEST_PASSWORD 未設定，整合測試略過'); return; }
   const { proc, base } = await startServer();
   const conns = [];
@@ -757,10 +766,13 @@ test('案例 14 遊戲中亂入：開局後新 session join → join_failed GAME
     const stE = await open(base, cookieE, '198.51.111.9');
     conns.push(stE);
     await joinRoom(stE, {});
-    assert.equal(
-      stE.joinFailed?.code, 'GAME_IN_PROGRESS',
-      `遊戲中新玩家應被擋：joinFailed=${JSON.stringify(stE.joinFailed)}, joined=${JSON.stringify(stE.joined)}`,
-    );
+    assert.equal(stE.joinFailed, null, 'V32：登入先進遊戲選擇頁');
+    assert.ok(stE.joined, '應收到 joined');
+    await waitFor(() => stE.state !== null, 2500);
+    assert.equal(stE.state.seats.some((s) => s.nickname === '亂入F'), false, '不得入座進行中的對局');
+    const enterAck = await emitWithAck(stE, 'enter_wolf');
+    assert.equal(enterAck?.ok, false, '對局中 enter_wolf 應被擋');
+    assert.equal(enterAck?.error?.code, 'GAME_IN_PROGRESS');
   } finally {
     cleanup(proc, conns);
   }

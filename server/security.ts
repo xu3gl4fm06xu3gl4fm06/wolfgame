@@ -53,8 +53,17 @@ export function clearRevokedSessions(): void {
 export function verifyPassword(input: string): boolean {
   if (typeof input !== 'string') return false;
   const candidate = crypto.createHash('sha256').update(input, 'utf8').digest();
-  if (candidate.length !== HASH_BYTES.length) return false;
-  return crypto.timingSafeEqual(candidate, HASH_BYTES);
+  // 本機整合測試專用：非 production 且提供合法 SHA-256 雜湊時，
+  // 以臨時密碼雜湊覆寫，讓 TEST_PASSWORD 整合測試不必使用正式密碼。
+  // production（Render）一律忽略此環境變數，正式密碼行為不變。
+  const override = process.env.NODE_ENV !== 'production'
+    ? process.env.ROOM_PASSWORD_SHA256
+    : undefined;
+  const expected = override && /^[0-9a-f]{64}$/i.test(override)
+    ? Buffer.from(override, 'hex')
+    : HASH_BYTES;
+  if (candidate.length !== expected.length) return false;
+  return crypto.timingSafeEqual(candidate, expected);
 }
 
 

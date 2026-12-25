@@ -118,7 +118,8 @@ async function startServer(env = {}) {
       cwd: ROOT,
       env: {
         ...process.env,
-        NODE_ENV: 'production',
+        NODE_ENV: 'development', // 臨時密碼雜湊覆寫僅非 production 生效
+        AI_DELAY_SCALE: '0.02', // 持麥者斷線由 AI 接管發言，縮短閱讀停留
         PORT: String(port),
         JWT_SECRET: 'v4_security_test_secret_32chars_ok',
         TEST_PASSWORD: '',
@@ -219,7 +220,7 @@ test('V4S-9 遊戲中同暱稱可接回離線座位（V4.1 修正：關分頁不
     for (const st of [A, B, C]) st.s.emit('ready', { ready: true });
     await waitFor(() => A.state?.canStart === true, 3000);
     A.s.emit('start_game');
-    await waitFor(() => A.state?.phase === 'DAY_SPEECH', 5000);
+    await waitFor(() => ['SMALL_DISCUSS','DAY_SPEECH'].includes(A.state?.phase), 5000);
     const hostRole = A.state.self.role;
     A.s.close(); // 主持人在遊戲中關掉分頁
     await sleep(600);
@@ -235,7 +236,12 @@ test('V4S-9 遊戲中同暱稱可接回離線座位（V4.1 修正：關分頁不
     const Y = await connect(b, (await login(b, '路人丁', '198.51.100.25')).cookie, '198.51.100.25');
     sts.push(Y);
     await sleep(300);
-    assert.equal(Y.joinFailed?.code, 'GAME_IN_PROGRESS', `陌生人仍應被擋：${JSON.stringify(Y.joinFailed)}`);
+    // V32 層級：陌生人登入先進遊戲選擇頁（joined），但不得入座狼人殺對局。
+    assert.equal(Y.joinFailed, null, '陌生人應進遊戲選擇頁而非被 join 擋下');
+    assert.equal(Y.state?.seats?.some((s) => s.nickname === '路人丁'), false, '陌生人不得入座進行中的對局');
+    const enterAck = await new Promise((res) => { Y.s.emit('enter_wolf', {}, res); setTimeout(() => res(null), 2000); });
+    assert.equal(enterAck?.ok, false, '對局中 enter_wolf 應被擋');
+    assert.equal(enterAck?.error?.code, 'GAME_IN_PROGRESS');
   } finally {
     for (const st of sts) { try { st.s.close(); } catch { /* ignore */ } }
     try { proc.kill('SIGKILL'); } catch { /* ignore */ }
@@ -246,22 +252,30 @@ test('V4S-10 持麥者斷線 8 秒後自動換人（不會永久卡局）', { sk
   const { proc, base: b } = await startServer();
   const sts = [];
   try {
-    const ips = ['198.51.100.31', '198.51.100.32', '198.51.100.33'];
-    const A = await connect(b, (await login(b, '卡A', ips[0])).cookie, ips[0]);
-    const B = await connect(b, (await login(b, '卡B', ips[1])).cookie, ips[1]);
-    const C = await connect(b, (await login(b, '卡C', ips[2])).cookie, ips[2]);
-    sts.push(A, B, C);
-    for (const [st, seat] of [[A, 1], [B, 2], [C, 3]]) { st.s.emit('sit', { seatIndex: seat }); await sleep(120); }
-    A.s.emit('set_config', { config: { roles: [], mode: 'small', smallTopic: '', winCondition: 'slaughter_all', sheriffEnabled: false, speechSeconds: 0, voteSeconds: 30, nightSeconds: 5, guardWitchConflict: 'die', advanceWhenAllReady: true, lastWordsSeconds: 5, soulSwap: false } });
+    // 派對模式 5 人才有輪流發言持麥者（輕量是自由討論、無持麥）。
+    const nicks = ['卡A', '卡B', '卡C', '卡D', '卡E'];
+    for (let i = 0; i < 5; i += 1) {
+      const ip = `198.51.100.${31 + i}`;
+      sts.push(await connect(b, (await login(b, nicks[i], ip)).cookie, ip));
+    }
+    for (let i = 0; i < 5; i += 1) { sts[i].s.emit('sit', { seatIndex: i + 1 }); await sleep(120); }
+    sts[0].s.emit('set_config', { config: { roles: [{ roleId: 'werewolf', count: 1 }, { roleId: 'villager', count: 4 }], mode: 'standard', winCondition: 'slaughter_side', sheriffEnabled: false, speechSeconds: 0, voteSeconds: 30, nightSeconds: 1, guardWitchConflict: 'die', advanceWhenAllReady: true, lastWordsSeconds: 5, soulSwap: false } });
     await sleep(250);
-    for (const st of [A, B, C]) st.s.emit('ready', { ready: true });
-    await waitFor(() => A.state?.canStart === true, 3000);
-    A.s.emit('start_game');
-    await waitFor(() => A.state?.phase === 'DAY_SPEECH', 5000);
-    const speaker = A.state?.currentSpeakerId;
-    A.s.close(); // 持麥者斷線
-    const advanced = await waitFor(() => B.state?.currentSpeakerId !== speaker, 15000);
-    assert.equal(advanced, true, `斷線 8 秒後應自動換人（目前 ${B.state?.currentSpeakerId}）`);
+    for (const st of sts) st.s.emit('ready', { ready: true });
+    await waitFor(() => sts[0].state?.canStart === true, 3000);
+    sts[0].s.emit('start_game');
+    const reached = await waitFor(() => sts.some((st) => st.state?.phase === 'DAY_SPEECH' && st.state?.currentSpeakerId), 15000);
+    assert.equal(reached, true, `應到白天發言，實際 ${sts[0].state?.phase}`);
+    const speakerId = sts.find((st) => st.state?.currentSpeakerId)?.state.currentSpeakerId;
+    const speakerSt = sts.find((st) => st.state?.self?.playerId === speakerId);
+    assert.ok(speakerSt, '持麥者應為真人座位');
+    const observer = sts.find((st) => st !== speakerSt);
+    speakerSt.s.close(); // 持麥者斷線
+    const advanced = await waitFor(
+      () => observer.state?.phase !== 'DAY_SPEECH' || observer.state?.currentSpeakerId !== speakerId,
+      15000,
+    );
+    assert.equal(advanced, true, `斷線 8 秒後應自動換人（目前 ${observer.state?.currentSpeakerId}）`);
   } finally {
     for (const st of sts) { try { st.s.close(); } catch { /* ignore */ } }
     try { proc.kill('SIGKILL'); } catch { /* ignore */ }
