@@ -341,6 +341,10 @@ export class GamesManager {
     const now = Date.now();
     if (now - (this.lastChatAt.get(pid) ?? 0) < 1000) return;
     this.lastChatAt.set(pid, now);
+    // 長期運行防 Map 無限成長：超過 500 筆就清掉一分鐘前的舊紀錄。
+    if (this.lastChatAt.size > 500) {
+      for (const [k, v] of this.lastChatAt) if (now - v > 60000) this.lastChatAt.delete(k);
+    }
     this.push(room, pid, seat.nickname, t);
     if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
   }
@@ -372,6 +376,7 @@ export class GamesManager {
     this.mp = createMpRoom();
     this.ucToken += 1;
     this.mpToken += 1;
+    this.lastChatAt.clear();
   }
 
   // ---------- 誰是臥底 ----------
@@ -430,6 +435,7 @@ export class GamesManager {
     const room = this.uc;
     if (room.phase !== 'VOTE' && room.phase !== 'PK_VOTE') return err('現在不是投票階段');
     if (!room.aliveIds.has(pid)) return err('你已出局，不能投票');
+    if (pid in room.votes) return err('已投票，送出後不可改票');
     if (targetId !== null && !ucVoteTargets(room, pid).includes(targetId)) return err('投票目標不合法');
     const before = room.phase;
     const outcome = ucApplyVote(room, pid, targetId);

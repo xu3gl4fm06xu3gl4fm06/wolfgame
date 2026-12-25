@@ -69,6 +69,7 @@ test('MP-4 集齊色組才可蓋房，蓋房扣錢', () => {
   r.owners[3] = 'p1';
   assert.equal(mpCanBuild(MP_BOARD[1], 'p1', r.owners), true);
   const before = r.players.p1.money;
+  r.pending = 'build';
   const events = mpBuild(r, 'p1', 1, names);
   assert.ok(events.length > 0);
   assert.equal(r.houses[1], 1);

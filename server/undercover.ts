@@ -43,6 +43,7 @@ export function ucUndercoverCount(n: number): number { return n >= 7 ? 2 : 1; }
 export function ucCanStart(room: UcRoom): { ok: boolean; reason: string | null } {
   if (room.phase !== 'WAITING') return { ok: false, reason: '對局進行中' };
   if (room.seats.length < UC_MIN) return { ok: false, reason: `至少 ${UC_MIN} 人才能開局（目前 ${room.seats.length} 人）` };
+  if (room.seats.length > UC_MAX) return { ok: false, reason: `最多 ${UC_MAX} 人（目前 ${room.seats.length} 人）` };
   if (room.seats.some((s) => !s.isAi && !s.ready)) return { ok: false, reason: '還有真人沒準備' };
   return { ok: true, reason: null };
 }
@@ -60,6 +61,7 @@ export function ucStart(room: UcRoom, rng: () => number = Math.random): void {
   for (const id of ids) room.words[id] = room.undercoverIds.has(id) ? room.undercoverWord : room.civilianWord;
   room.aliveIds = new Set(ids);
   room.revealed = {};
+  room.lastVotes = {};
   room.round = 1;
   room.winner = null;
   room.notes = {};
@@ -87,7 +89,8 @@ export function ucDescribeValid(room: UcRoom, playerId: string, text: string): b
   if (!t || t.length > 80) return false;
   const word = room.words[playerId];
   if (word) {
-    const strip = (s: string) => s.replace(/[\s，。！？、,.!?「」『』：:；;（）()～~·・\-_/\\]/g, '');
+    // 只留文字/數字再比對：拆字加標點、表情、零寬字元都算說出詞。
+    const strip = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, '');
     if (strip(t).includes(strip(word))) return false;
   }
   return true;
@@ -118,6 +121,7 @@ export type UcVoteOutcome =
 export function ucApplyVote(room: UcRoom, voterId: string, targetId: string | null): UcVoteOutcome {
   if (room.phase !== 'VOTE' && room.phase !== 'PK_VOTE') return { kind: 'waiting' };
   if (!room.aliveIds.has(voterId)) return { kind: 'waiting' };
+  if (voterId in room.votes) return { kind: 'waiting' }; // 送出後鎖定，不可改票
   if (targetId !== null && !ucVoteTargets(room, voterId).includes(targetId)) return { kind: 'waiting' };
   room.votes[voterId] = targetId;
   const alive = [...room.aliveIds];

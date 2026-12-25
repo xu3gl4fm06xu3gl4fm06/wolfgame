@@ -43,6 +43,7 @@ export function createMpRoom(): MpRoom {
 export function mpCanStart(room: MpRoom): { ok: boolean; reason: string | null } {
   if (room.phase !== 'WAITING') return { ok: false, reason: '對局進行中' };
   if (room.seats.length < MP_MIN) return { ok: false, reason: `至少 ${MP_MIN} 人才能開局（目前 ${room.seats.length} 人）` };
+  if (room.seats.length > MP_MAX) return { ok: false, reason: `最多 ${MP_MAX} 人（目前 ${room.seats.length} 人）` };
   if (room.seats.some((s) => !s.isAi && !s.ready)) return { ok: false, reason: '還有真人沒準備' };
   return { ok: true, reason: null };
 }
@@ -109,7 +110,7 @@ export interface MpEvent { text: string }
 export function mpPay(room: MpRoom, fromId: string, amount: number, toId: string | null, names: Record<string, string>): string[] {
   const events: string[] = [];
   const from = room.players[fromId];
-  if (!from || amount <= 0) return events;
+  if (!from || from.bankrupt || amount <= 0) return events;
   // 自動變賣：先賣房子（半價），再賣地產（半價），直到夠付或賣光。
   while (from.money < amount) {
     const houseTile = Object.keys(room.houses).map(Number)
@@ -146,6 +147,7 @@ export function mpPay(room: MpRoom, fromId: string, amount: number, toId: string
 }
 
 function mpCheckEnd(room: MpRoom, names: Record<string, string>): string[] {
+  if (room.phase === 'GAME_OVER') return []; // 卡片連鎖結算不可重複公告獲勝
   const alive = mpAliveIds(room);
   if (alive.length <= 1) {
     room.phase = 'GAME_OVER';
@@ -163,9 +165,14 @@ function mpLimitEnd(room: MpRoom, names: Record<string, string>): string[] {
   const alive = mpAliveIds(room);
   const ranked = [...alive].sort((a, b) => mpNetWorth(room, b) - mpNetWorth(room, a));
   room.phase = 'GAME_OVER';
-  room.winnerId = ranked[0] ?? null;
   room.pending = null;
-  return [`達到回合上限，依資產結算：${ranked.map((id) => `${names[id]} ${mpNetWorth(room, id)} 元`).join('、')}。${names[room.winnerId!]} 獲勝！`];
+  const ranking = ranked.map((id) => `${names[id]} ${mpNetWorth(room, id)} 元`).join('、');
+  // 資產最高者不只一人時平手，不可依座位順序判贏家。
+  const tied = ranked.length > 1 && mpNetWorth(room, ranked[0]!) === mpNetWorth(room, ranked[1]!);
+  room.winnerId = tied ? null : ranked[0] ?? null;
+  return [tied
+    ? `達到回合上限，依資產結算：${ranking}。資產相同，平手。`
+    : `達到回合上限，依資產結算：${ranking}。${names[room.winnerId!]} 獲勝！`];
 }
 
 /** 移動並結算落點；回傳事件與下一個 pending。 */
@@ -309,6 +316,8 @@ export function mpRoll(
 ): string[] {
   const events: string[] = [];
   if (mpCurrentId(room) !== playerId) return events;
+  if (room.pending !== 'roll' || room.players[playerId]?.inJail || room.players[playerId]?.bankrupt) return events;
+  if (!dice.every((d) => Number.isInteger(d) && d >= 1 && d <= 6)) return events;
   room.lastDice = dice;
   const [a, b] = dice;
   events.push(`${names[playerId]} 擲出 ${a}＋${b}＝${a + b}。`);
@@ -361,6 +370,7 @@ export function mpBuildableTiles(room: MpRoom, playerId: string): number[] {
 
 export function mpBuild(room: MpRoom, playerId: string, tileIndex: number, names: Record<string, string>): string[] {
   if (mpCurrentId(room) !== playerId) return [];
+  if (room.pending !== 'build') return [];
   const tile = MP_BOARD[tileIndex];
   if (!tile || !mpBuildableTiles(room, playerId).includes(tileIndex)) return [];
   const p = room.players[playerId]!;
@@ -373,7 +383,7 @@ export function mpBuild(room: MpRoom, playerId: string, tileIndex: number, names
 /** 結束回合：雙骰再擲、換下一位、回合上限結算。 */
 export function mpEndTurn(room: MpRoom, names: Record<string, string>): string[] {
   const events: string[] = [];
-  if (room.phase !== 'PLAYING') return events;
+  if (room.phase !== 'PLAYING' || room.pending !== 'build') return events;
   const cur = mpCurrentId(room);
   const wasDoubles = room.lastDice !== null && room.lastDice[0] === room.lastDice[1]
     && room.doublesCount > 0 && cur !== null && !room.players[cur]?.bankrupt
@@ -415,8 +425,11 @@ export function mpJailChoice(
 ): string[] {
   const events: string[] = [];
   if (mpCurrentId(room) !== playerId) return events;
+  if (room.pending !== 'jail') return events;
   const p = room.players[playerId]!;
   if (!p.inJail) { room.pending = 'roll'; return events; }
+  if (choice === 'card' && p.jailFreeCards <= 0) return events;
+  if (choice !== 'pay' && choice !== 'card' && choice !== 'roll') return events;
   if (choice === 'pay') {
     events.push(`${names[playerId]} 付 ${MP_JAIL_FINE} 元保釋出獄。`);
     events.push(...mpPay(room, playerId, MP_JAIL_FINE, null, names));

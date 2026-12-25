@@ -88,10 +88,17 @@ function clearFade(): void {
   }
 }
 
+/** 釋放已不用的音檔元素：清 src 並 load()，中止瀏覽器繼續下載整首舊曲。 */
+function releaseEl(a: HTMLAudioElement): void {
+  a.pause();
+  a.removeAttribute('src');
+  try { a.load(); } catch { /* 已釋放即可 */ }
+}
+
 function ensureEl(key: TrackKey): HTMLAudioElement | null {
   if (typeof window === 'undefined') return null;
   if (current && currentKey === key) return current;
-  if (current) { current.pause(); current.currentTime = 0; }
+  if (current) releaseEl(current);
   try {
     const a = new Audio(TRACKS[key].url);
     a.loop = true;
@@ -199,8 +206,7 @@ export function setBgmScene(next: BgmScene): void {
   if (current && !current.paused && currentKey !== (next === 'none' ? null : next)) {
     const old = current;
     fade(old.volume, 0, FADE_OUT_MS, () => {
-      old.pause();
-      old.currentTime = 0;
+      releaseEl(old);
       if (current === old) { current = null; currentKey = null; }
       if (id !== transitionId) return;
       apply();

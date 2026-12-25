@@ -38,6 +38,7 @@ import {
 } from './ai.js';
 import { smallNightActors } from './game.js';
 import { GamesManager } from './games.js';
+import { compressedStatic } from './staticCompress.js';
 import { setHubCountsProvider } from './state.js';
 
 interface SocketData {
@@ -226,18 +227,16 @@ if (IS_PROD) {
   // 很少換（季節切換是換檔名），給 7 天；index.html 必須每次確認，
   // 否則新版 hashed 檔名拿不到。先前全無 Cache-Control，BGM（1.9–5.2MB）
   // 與 JS/CSS 每次進站都可能重抓。
+  const cacheControlFor = (filePath: string): string => {
+    if (filePath.includes(`${path.sep}assets${path.sep}`)) return 'public, max-age=31536000, immutable';
+    if (filePath.includes(`${path.sep}audio${path.sep}`)) return 'public, max-age=604800';
+    if (filePath.endsWith('index.html')) return 'no-cache';
+    return 'public, max-age=86400';
+  };
+  // 文字資產先走 brotli/gzip（首屏 472KB → 約 135KB 以下）；音檔與 Range 交給 static。
+  app.use(compressedStatic(CLIENT_DIR, cacheControlFor));
   app.use(express.static(CLIENT_DIR, {
-    setHeaders: (res, filePath) => {
-      if (filePath.includes(`${path.sep}assets${path.sep}`)) {
-        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      } else if (filePath.includes(`${path.sep}audio${path.sep}`)) {
-        res.setHeader('Cache-Control', 'public, max-age=604800');
-      } else if (filePath.endsWith('index.html')) {
-        res.setHeader('Cache-Control', 'no-cache');
-      } else {
-        res.setHeader('Cache-Control', 'public, max-age=86400');
-      }
-    },
+    setHeaders: (res, filePath) => { res.setHeader('Cache-Control', cacheControlFor(filePath)); },
   }));
   app.get(/^\/(?!api\/|socket\.io\/).*/, (req, res) => {
     // 只對「頁面導覽」回 index.html。帶副檔名的資產路徑若不存在就 404，
@@ -727,6 +726,13 @@ function clearAllTimers(): void {
   for (const t of seatTtlTimers.values()) clearTimeout(t);
   seatTtlTimers.clear();
   if (disconnectTimer) { clearTimeout(disconnectTimer); disconnectTimer = null; }
+  // AI 驅動與持麥寬限計時器也要清：先前 clearAiTimers 從未被呼叫，
+  // 關房／閒置重置後舊 timer 仍存活，phaseToken 重置後可能與新局碰撞而重複驅動 AI。
+  clearAiTimers();
+  for (const t of speakerGraceTimers.values()) clearTimeout(t);
+  speakerGraceTimers.clear();
+  smallDiscussAi.clear();
+  smallDiscussPending.clear();
 }
 
 /**
@@ -1008,8 +1014,11 @@ io.on('connection', (socket) => {
       setSession(pid, pid, nick);
       socket.emit('joined', { playerId: pid, nickname: nick, resumed });
       replyAck(ack, { ok: true });
-      emitStateTo(socket.id, pid);
       games.sendStatesTo(socket.id, pid);
+      // 已入座者接下來的 broadcast 就包含自己，不再先單點送一份全量 state
+      // （10 人依序加入先前共 65 份 state_update，含 10 份重複）。
+      // hubOnly 且未入 socketIds 者（對局中新登入）仍需單點送，否則收不到。
+      if (!socketIds.get(pid)?.has(socket.id)) emitStateTo(socket.id, pid);
       broadcaster.broadcast();
       cancelIdleTimer();
       clearSeatTtl(pid);
