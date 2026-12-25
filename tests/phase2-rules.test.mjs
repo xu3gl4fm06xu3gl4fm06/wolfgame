@@ -126,6 +126,7 @@ test('bear：左右鄰居有狼時上帝公開熊咆哮', () => {
 
 test('elder：禁言指定後下一輪 setupSpeech 排除', () => {
   const s = gameState(['werewolf', 'elder', 'villager', 'villager']);
+  s.phase = 'DAY_SPEECH'; // 禁言僅白天發言階段（純函式守衛）
   transition(s, { type: 'ELDER_SILENCE', actorId: 'p2', targetId: 'p3' });
   assert.equal(s.silencedNextDay, 'p3');
   assert.equal(s.elderSilenceUsed.p2, true);

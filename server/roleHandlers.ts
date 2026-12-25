@@ -37,6 +37,15 @@ function wolfKill(state: RoomState, actorId: string, targetId: string | null): v
   const tied = [...tally.entries()].filter(([, n]) => n === max).map(([t]) => t);
   // 平票隨機選一個，後座位的狼選的目標也有同等機會。
   na.wolfTarget = tied.length ? tied[Math.floor(Math.random() * tied.length)]! : null;
+  // 狼美人魅惑＝狼隊最終刀口（說明書：不能刀 A、魅惑 B）。
+  // 只有「本夜有投出刀口票」的狼美人才更新魅惑：棄票保留舊魅惑（V44），
+  // 被關押者票不會寫入 wolfVotes、魅惑同樣不更新。隊友後投改刀口時在此同步。
+  if (na.wolfTarget) {
+    const beautyActed = wolves.some(
+      (w) => w.role === 'wolf_beauty' && na.wolfVotes[w.playerId!],
+    );
+    if (beautyActed) na.beautyCharmTarget = na.wolfTarget;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -134,13 +143,10 @@ const wolf_king: RoleHandler = (state, actorId, targetId) => {
   wolfKill(state, actorId, targetId);
 };
 
-/** 狼美人：與狼隊共同刀人，另可魅惑一名存活玩家（可空）；殉情由 game.ts 的 markDead 結算。
- *  單一 targetId 兼作魅惑對象（task-12 前端合併按鈕的折衷）。 */
+/** 狼美人：與狼隊共同刀人，魅惑對象＝狼隊最終刀口（wolfKill 內同步，
+ *  說明書：不能刀 A、魅惑 B）；空提交保留舊魅惑。殉情由 game.ts 的 markDead 結算。 */
 const wolf_beauty: RoleHandler = (state, actorId, targetId) => {
   wolfKill(state, actorId, targetId);
-  // 空提交保留舊魅惑，與逾時未提交一致（舊版空提交會清掉、逾時卻保留）。
-  const chosen = validLivingTarget(state, targetId, actorId);
-  if (chosen) state.nightActions.beautyCharmTarget = chosen;
 };
 
 /** 烏鴉：每晚詛咒一名存活玩家（可空）；天亮後轉為本輪投票加票對象。 */

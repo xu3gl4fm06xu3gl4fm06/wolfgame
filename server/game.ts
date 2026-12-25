@@ -973,6 +973,8 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
 
     case 'VOTE': {
       if (state.phase !== 'DAY_VOTE') return state;
+      // 投票送出後鎖定（說明書 2.6）：已投（含棄票）不可改票，伺服端把關不只靠前端。
+      if (event.voterId in state.votes) return state;
       const seat = findSeatByPlayerId(state, event.voterId);
       if (!seat || seat.alive !== true) return state;
       // 目標必須是存活玩家或棄票；投已死者視為無效票（不記錄）。
@@ -1018,6 +1020,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
 
     case 'PK_VOTE': {
       if (state.phase !== 'EXILE_PK') return state;
+      if (event.voterId in state.votes) return state; // PK 同樣送出鎖定
       const seat = findSeatByPlayerId(state, event.voterId);
       if (!seat || seat.alive !== true) return state;
       if (event.targetId !== null) {
@@ -1049,6 +1052,9 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'HUNTER_SHOOT': {
+      // 只能在開槍階段開槍：hunterPending 在遺言階段就已設定，
+      // 若不擋階段，獵人可跳過遺言提前開槍並跳過白天流程。
+      if (state.phase !== 'HUNTER_SHOOT') return state;
       // 偽造 shooterId（非目前待開槍者）直接忽略，不消耗開槍機會。
       if (event.shooterId && event.shooterId !== state.hunterPending) return state;
       const shooter = state.hunterPending;
@@ -1068,6 +1074,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'HUNTER_TIMEOUT': {
+      if (state.phase !== 'HUNTER_SHOOT') return state;
       state.hunterPending = null;
       pushSystemLog(state, '開槍逾時，視為不帶人。');
       enter(state, 'CHECK_WIN');
@@ -1098,14 +1105,19 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       return state;
     }
 
-    // ---- 第二階段角色主動技能（伺服端驗角色／階段／一次性由 index.ts 的 guard 把關，這裡只結算）----
+    // ---- 第二階段角色主動技能 ----
+    // index.ts 入口層已驗角色／階段／一次性；這裡再做純函式層第二道防線
+    // （比照 V46 夜間行動 actor 驗證），偽造事件不得繞過入口直接結算。
 
     case 'KNIGHT_DUEL': {
       // 決鬥：查到狼 → 目標出局；查到好人 → 發起者自己出局。之後進勝負判定。
       // v3：不公開「騎士」「決鬥查驗結論」等字，只保留「場上發生決鬥」與「某人出局」。
+      if (state.phase !== 'DAY_SPEECH') return state;
+      if (state.knightDuelUsed[event.actorId]) return state;
       const knight = findSeatByPlayerId(state, event.actorId);
       const target = findSeatByPlayerId(state, event.targetId);
-      if (!knight || !target || knight.alive !== true || target.alive !== true) return state;
+      if (!knight || knight.role !== 'knight' || knight.alive !== true) return state;
+      if (!target || target.alive !== true || event.targetId === event.actorId) return state;
       const isWolf = campOf(target.role!) === 'wolf';
       pushSystemLog(state, '場上發生決鬥，結果如下。');
       state.knightDuelUsed[event.actorId] = true;
@@ -1120,11 +1132,14 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'ELDER_SILENCE': {
-      // 禁言：指定一名存活玩家，下一輪 DAY_SPEECH 跳過（本輪若已設則覆蓋）。
+      // 禁言：指定一名存活玩家，下一輪 DAY_SPEECH 跳過。
       // v3：不公開「禁言長老」技能來源，只說「下輪有玩家將被跳過發言」。
+      if (state.phase !== 'DAY_SPEECH') return state;
+      if (state.elderSilenceUsed[event.actorId]) return state;
       const elder = findSeatByPlayerId(state, event.actorId);
       const target = findSeatByPlayerId(state, event.targetId);
-      if (!elder || !target || elder.alive !== true || target.alive !== true) return state;
+      if (!elder || elder.role !== 'elder' || elder.alive !== true) return state;
+      if (!target || target.alive !== true || event.targetId === event.actorId) return state;
       state.elderSilenceUsed[event.actorId] = true;
       state.silencedNextDay = event.targetId;
       pushSystemLog(state, '下輪有玩家將被跳過發言。');
@@ -1134,16 +1149,20 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     case 'WHITE_WOLF_EXPLODE': {
       // 自爆：自己與指定目標出局，立即入夜、無遺言、不開槍。
       // v3：不公開「白狼王」，只說「有玩家自爆，立即入夜」。
+      // 情侶／魅惑殉情照常連鎖（說明書未給自爆例外）；cause='self_explode'
+      // 與殉情 cause='lover' 本來就不產生開槍資格。
+      if (state.phase !== 'DAY_SPEECH' && state.phase !== 'DAY_VOTE') return state;
       const wolf = findSeatByPlayerId(state, event.actorId);
-      if (!wolf || wolf.alive !== true || state.whiteWolfExploded) return state;
+      if (!wolf || wolf.role !== 'white_wolf_king' || wolf.alive !== true) return state;
+      if (state.whiteWolfExploded) return state;
+      if (event.targetId === event.actorId) return state;
+      const target = event.targetId ? findSeatByPlayerId(state, event.targetId) : null;
+      if (event.targetId && (!target || target.alive !== true)) return state;
       state.whiteWolfExploded = true;
       pushSystemLog(state, '有玩家自爆，立即入夜。');
-      markDead(state, event.actorId, 'self_explode', false);
-      if (event.targetId && event.targetId !== event.actorId) {
-        const target = findSeatByPlayerId(state, event.targetId);
-        if (target && target.alive === true) {
-          markDead(state, event.targetId, 'self_explode', false);
-        }
+      markDead(state, event.actorId, 'self_explode');
+      if (event.targetId && target && target.alive === true) {
+        markDead(state, event.targetId, 'self_explode');
       }
       if (state.winner) {
         state.revealedRoles = rolesOfAll(state);
@@ -1159,10 +1178,12 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     case 'CUPID_LINK': {
       // 情侶：第一夜連結兩名存活玩家（公開只說「有情侶」，對象僅本人可見）。
       // v3：不公開「丘比特」技能名／發起者；被關押者當夜不得連情侶。
+      if (state.phase !== 'NIGHT_GUARD' || state.round !== 1 || state.lovers) return state;
       const cupid = findSeatByPlayerId(state, event.actorId);
       const a = findSeatByPlayerId(state, event.firstId);
       const b = findSeatByPlayerId(state, event.secondId);
-      if (!cupid || !a || !b || a.alive !== true || b.alive !== true || event.firstId === event.secondId) return state;
+      if (!cupid || cupid.role !== 'cupid' || cupid.alive !== true) return state;
+      if (!a || !b || a.alive !== true || b.alive !== true || event.firstId === event.secondId) return state;
       if (state.nightActions.jailTarget === event.actorId) return state;
       state.lovers = [event.firstId, event.secondId];
       pushSystemLog(state, '本局有兩位玩家成為情侶。');

@@ -2558,7 +2558,7 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   display: flex; align-items: center; gap: 14px; background: var(--panel);
   color: var(--ink); border-radius: 16px; padding: 10px 14px;
 }
-.action-dock .composer { margin: 0; }
+.action-dock .composer { margin: 0; position: sticky; bottom: 0; z-index: 3; background: var(--bg-head); padding-top: 4px; }
 .action-dock .night-panel {
   background: var(--panel); color: var(--ink); border-radius: 16px; padding: 12px;
   overflow-y: auto; min-height: 0;
@@ -2585,7 +2585,7 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .chatroom-head { padding: 7px 8px; gap: 6px; }
   .chatroom-status { font-size: .84rem; gap: 6px; }
   .chatroom-status strong { font-size: 1rem; }
-  .role-chip { padding: 4px 9px 4px 4px; font-size: .84rem; }
+  .role-chip { padding: 4px 9px 4px 4px; font-size: .84rem; min-height: 36px; }
   .player-chip { width: 68px; }
   .feed { padding: 12px 10px 8px; }
   .feed-row { max-width: 94%; }
@@ -2830,7 +2830,7 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
 .mp-roll-btn { font-size: 1.1rem; padding: 14px 34px; }
 @media (max-width: 560px) {
   .mp-tile { font-size: .46rem; }
-  .mp-board { width: min(94vw, 33dvh); }
+  .mp-board { width: min(94vw, 29dvh); }
 }
 
 .game-card-beta { margin-top: 8px; font-size: .82rem; font-weight: 800; letter-spacing: .14em; color: var(--ink-soft); }

@@ -1451,7 +1451,7 @@ io.on('connection', (socket) => {
 
   on('hunter_shoot', g('hunter_shoot', ({ playerId }, data) => {
     const state = getState();
-    if (state.hunterPending !== playerId) {
+    if (state.phase !== 'HUNTER_SHOOT' || state.hunterPending !== playerId) {
       socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是你可開槍的時機' }); return;
     }
     engine.apply({ type: 'HUNTER_SHOOT', shooterId: playerId, targetId: data.targetId ?? null });
@@ -1562,8 +1562,8 @@ io.on('connection', (socket) => {
       }
       if (state.whiteWolfExploded) return { code: 'ALREADY_USED', message: '白狼王已自爆過' };
       const targetId: string | null = data.targetId ?? null;
-      if (targetId !== null && !livingSeat(state, targetId)) {
-        return { code: 'INVALID_TARGET', message: '請選擇一名存活的玩家，或選擇不帶人' };
+      if (targetId !== null && !livingOther(state, targetId, playerId)) {
+        return { code: 'INVALID_TARGET', message: '請選擇一名存活的其他玩家，或選擇不帶人' };
       }
       return null;
     }, ({ playerId, data }) => {

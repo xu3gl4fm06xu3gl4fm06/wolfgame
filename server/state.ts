@@ -389,10 +389,16 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
     return { ok: false, reason: `角色總數（${total}）必須等於入座人數（${n}）` };
   }
 
+  const seenRoleIds = new Set<string>();
   for (const rc of cfg.roles) {
     if (!Number.isInteger(rc.count) || rc.count < 0) {
       return { ok: false, reason: '角色數量設定無效，請輸入非負整數' };
     }
+    // 同一角色不可拆成多筆條目（繞過張數上限／公開配置重複列）。
+    if (seenRoleIds.has(rc.roleId)) {
+      return { ok: false, reason: '角色數量設定無效，同一角色不可重複列出' };
+    }
+    seenRoleIds.add(rc.roleId);
     if (rc.count > 0) {
       const def = ROLE_BY_ID[rc.roleId];
       if (!def || !def.implemented) {
@@ -401,6 +407,12 @@ export function canStartGame(s: RoomState): { ok: boolean; reason: string | null
       // V20：強盜／搗蛋鬼僅輕量模式可用，派對模式設定含它們一律擋下。
       if (SMALL_ONLY_ROLE_IDS.includes(rc.roleId)) {
         return { ok: false, reason: `角色「${def.name}」僅輕量模式可用，請移除後再開局` };
+      }
+      // 張數上限（說明書 7.1）：神職與丘比特每種最多 2 張，狼人與村民最多 10 張。
+      // UI 已擋，伺服器再把關，避免自製封包開出超限板子。
+      const max = def.camp === 'god' || def.camp === 'third' ? 2 : 10;
+      if (rc.count > max) {
+        return { ok: false, reason: `角色「${def.name}」最多 ${max} 張` };
       }
     }
   }

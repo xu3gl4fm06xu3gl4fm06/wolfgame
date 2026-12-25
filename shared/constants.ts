@@ -71,7 +71,7 @@ export const ROLE_DEFS: RoleDef[] = [
   { id: 'elder', name: '禁言長老', camp: 'god', nightOrder: null, desc: '每局一次，白天可指定一名存活玩家，使其下一輪發言被跳過。', implemented: true },
   { id: 'crow', name: '烏鴉', camp: 'god', nightOrder: null, desc: '每晚可詛咒一名玩家；被詛咒者次日若被投票，得票額外加 1 票。', implemented: true },
   { id: 'white_wolf_king', name: '白狼王', camp: 'wolf', nightOrder: 2, desc: '與狼隊共同刀人；白天可自爆帶走一人，立即入夜且無遺言。', implemented: true },
-  { id: 'wolf_beauty', name: '狼美人', camp: 'wolf', nightOrder: 2, desc: '與狼隊共同刀人，另可魅惑一人；自己出局時被魅惑者殉情。', implemented: true },
+  { id: 'wolf_beauty', name: '狼美人', camp: 'wolf', nightOrder: 2, desc: '與狼隊共同刀人，魅惑對象即當晚刀口；自己出局時被魅惑者殉情。', implemented: true },
   { id: 'wolf_king', name: '狼王', camp: 'wolf', nightOrder: 2, desc: '與狼隊共同刀人；出局時可開槍帶走一人（遭毒殺不可開槍）。', implemented: true },
   { id: 'hidden_wolf', name: '隱狼', camp: 'wolf', nightOrder: 2, desc: '與狼隊共同刀人並互見；被預言家或偵探村民查驗時顯示為好人。', implemented: true },
   { id: 'vote_villager', name: '投票村民', camp: 'villager', nightOrder: null, desc: '投票時擁有 2 票權（與烏鴉詛咒加票可疊加）。', implemented: true },
