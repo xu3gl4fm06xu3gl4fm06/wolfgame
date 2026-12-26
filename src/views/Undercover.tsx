@@ -17,6 +17,8 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
   const [text, setText] = useState('');
   const [chat, setChat] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [resetSent, setResetSent] = useState(false); // CO 連點鎖
+  const hostSeat = state.seats.find((s) => s.isHost);
   const me = state.seats.find((s) => s.playerId === state.selfId);
   const isHost = me?.isHost === true;
   const alive = new Set(state.aliveIds);
@@ -64,6 +66,8 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
         deadIds={dead}
         flagOf={(s) => {
           if (state.phase === 'WAITING') return s.ready ? '已準備' : '未準備';
+          // CO 結算：存活者也要標身分（舊版只標出局者，存活臥底/平民都只寫存活）
+          if (state.phase === 'GAME_OVER' && state.finalReveal) return state.finalReveal.undercoverIds.includes(s.playerId) ? '臥底' : '平民';
           if (state.revealed[s.playerId]) return state.revealed[s.playerId] === 'undercover' ? '臥底' : '平民';
           if (state.currentSpeakerId === s.playerId) return '描述中';
           if (voting && state.votedIds.includes(s.playerId)) return '已投票';
@@ -140,8 +144,11 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
               {state.finalReveal && ` 臥底是 ${state.finalReveal.undercoverIds.map((id) => state.seats.find((x) => x.playerId === id)?.nickname ?? '玩家').join('、')}。`}
               {state.finalReveal && ` 平民詞「${state.finalReveal.civilianWord}」、臥底詞「${state.finalReveal.undercoverWord}」。`}
             </p>
-            {isHost && (
-              <button type="button" className="btn btn-primary" onClick={() => typedSocket.emit('uc_reset', ack)}>回大廳再開一局</button>
+            {isHost ? (
+              <button type="button" className="btn btn-primary" disabled={resetSent}
+                onClick={() => { if (resetSent) return; setResetSent(true); typedSocket.emit('uc_reset', ack); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
+            ) : (
+              <span className="dock-hint">等主持人「{hostSeat?.nickname ?? '主持人'}」回大廳再開一局</span>
             )}
           </div>
         )}

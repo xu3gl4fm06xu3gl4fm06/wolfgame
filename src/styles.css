@@ -3076,3 +3076,17 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
   .chatroom-head.mini-head .chatroom-status { gap: 4px; font-size: .78rem; }
   .chatroom-head.mini-head .chatroom-status strong { font-size: .92rem; }
 }
+
+/* CO 結算/再來一局：陣營一眼分、中央牌不直排、等主持提示佔位 */
+.reveal-role.reveal-camp-wolf { color: var(--danger); }
+.reveal-role.reveal-camp-god { color: var(--god); }
+.reveal-role.reveal-camp-third { color: var(--warn); }
+.small-final-center .reveal-role { white-space: nowrap; }
+.small-final-center .reveal-row { align-items: center; }
+.over-actions .over-wait-host { flex: 1 1 auto; align-self: center; }
+.dock-over { gap: 8px; }
+.dock-over .reveal-list, .dock-over .small-final-center { flex: none; }
+.dock-over .small-final-center { margin-bottom: 0; }
+.dock-over .reveal-row { min-height: 40px; }
+.dock-over .small-final-center .reveal-row { min-height: 36px; padding: 4px 8px; }
+.dock-over .small-final-center svg { width: 20px; height: 20px; }

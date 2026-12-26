@@ -44,6 +44,8 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
   const [showBoard, setShowBoard] = useState(true);
   const [chat, setChat] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [resetSent, setResetSent] = useState(false); // CO 連點鎖
+  const hostSeat = state.seats.find((s) => s.isHost);
   const me = state.seats.find((s) => s.playerId === state.selfId);
   const isHost = me?.isHost === true;
   const myPlayer = state.players.find((p) => p.playerId === state.selfId);
@@ -200,16 +202,20 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
             <p className="dock-prompt">
               {state.winnerId ? `${names.get(state.winnerId) ?? '玩家'} 獲勝！` : '平手。'}
             </p>
-            {isHost && (
-              <button type="button" className="btn btn-primary" onClick={() => typedSocket.emit('mp_reset', ack)}>回大廳再開一局</button>
+            {isHost ? (
+              <button type="button" className="btn btn-primary" disabled={resetSent}
+                onClick={() => { if (resetSent) return; setResetSent(true); typedSocket.emit('mp_reset', ack); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
+            ) : (
+              <span className="dock-hint">等主持人「{hostSeat?.nickname ?? '主持人'}」回大廳再開一局</span>
             )}
             <ol className="mp-rank">
               {[...state.players]
                 .map((p) => ({ p, worth: p.money + MP_BOARD.reduce((sum, t) => sum + (state.owners[t.index] === p.playerId ? (t.price ?? 0) + (state.houses[t.index] ?? 0) * (t.houseCost ?? 0) : 0), 0) }))
                 .sort((a, b) => Number(a.p.bankrupt) - Number(b.p.bankrupt) || b.worth - a.worth)
-                .map(({ p, worth }, i) => (
+                .map(({ p, worth }, i, arr) => (
                   <li key={p.playerId} className={p.playerId === state.selfId ? 'mp-rank-me' : undefined}>
-                    <span>{i + 1}. {names.get(p.playerId) ?? '玩家'}{p.bankrupt ? '（破產）' : ''}</span>
+                    {/* CO：同資產並列同名次（舊版硬分 1/2 名，與伺服端平手判定矛盾） */}
+                    <span>{arr.findIndex((x) => x.worth === worth && x.p.bankrupt === p.bankrupt) + 1}. {names.get(p.playerId) ?? '玩家'}{p.bankrupt ? '（破產）' : ''}{state.winnerId === p.playerId ? '・獲勝' : ''}</span>
                     <span>總資產 {worth} 元</span>
                   </li>
                 ))}

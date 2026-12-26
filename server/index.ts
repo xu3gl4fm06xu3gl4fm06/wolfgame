@@ -1348,6 +1348,10 @@ io.on('connection', (socket) => {
     }
     const me = findSeatByPlayerId(state, playerId);
     if (!me) { socket.emit('error', { code: 'NOT_SEATED', message: '尚未入座' }); return; }
+    // CO：比照誰是臥底/大富翁僅主持人可重開。舊版任一入座者（甚至出局者）
+    // 按「再來一局」就立刻清掉全場結算名單與聊天，別人還沒看完就沒了。
+    // 主持人斷線時 GAME_OVER 會釋座並移交主持（disconnect/ensureOnlineHost），不會卡死。
+    if (!me.isHost) { socket.emit('error', { code: 'NOT_HOST', message: '僅主持人可回大廳再開一局' }); return; }
     resetAiMemory(); // 回到大廳：清空 AI 推理記憶
     engine.apply({ type: 'RESET_GAME' });
   }));

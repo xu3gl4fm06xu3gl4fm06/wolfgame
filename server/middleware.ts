@@ -100,8 +100,10 @@ export function assertDeadChatAllowed(state: RoomState, playerId: string): { ok:
  */
 export function assertLobbyChatAllowed(state: RoomState, playerId: string): { ok: boolean; code?: string; message?: string } {
   void playerId; // 身分已由 withGuard 的 NO_SESSION 檢查把關
-  if (state.phase !== 'WAITING') {
-    return { ok: false, code: 'LOBBY_CHAT_CLOSED', message: '大廳聊天僅在等待階段開放' };
+  // CO：結算（GAME_OVER）也開放同一頻道聊結果，比照小遊戲結算可聊天；
+  // 訊息在回大廳（RESET_GAME clearAllChat）時清空，不帶進下一局。
+  if (state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
+    return { ok: false, code: 'LOBBY_CHAT_CLOSED', message: '大廳聊天僅在等待與結算階段開放' };
   }
   return { ok: true };
 }

@@ -48,6 +48,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   const [ghostError, setGhostError] = useState<string | null>(null);
   const [ghostOpen, setGhostOpen] = useState(true);
   const [showRole, setShowRole] = useState(false);
+  const [resetSent, setResetSent] = useState(false); // CO 再來一局連點鎖
   // 換 phaseToken 時清空輸入與各種「已送出」鎖（發言可多則，故不在此鎖發言）。
   useEffect(() => {
     setSpeechText('');
@@ -134,7 +135,17 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
     setShotToken(state.phaseToken);
   };
 
-  const backToLobby = () => typedSocket.emit('reset_game');
+  const backToLobby = () => { if (resetSent) return; setResetSent(true); typedSocket.emit('reset_game'); };
+  const hostSeat = state.seats.find((s) => s.isHost && s.playerId !== null);
+  // CO 結算聊天：沿用 lobby_chat 頻道（伺服端 GAME_OVER 開放），回大廳時清空。
+  const sendSettleChat = (e: FormEvent) => {
+    e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
+    const text = speechText.trim();
+    if (!text) return;
+    queueSpeak(() => typedSocket.emit('chat_lobby', { text }));
+    setSpeechText('');
+  };
 
   const confirmClose = () => {
     if (window.confirm('關閉後會刪除本局所有資料，所有人回到遊戲選擇頁，確定？')) onCloseRoom();
@@ -311,7 +322,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
               data-pid={pid}
               disabled={!selectable}
               onClick={() => stripClick(pid)}
-              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}，${phase === 'LAST_WORDS' && speaking ? '遺言中' : phase === 'EXILE_PK' && state.pkCandidates.includes(pid) ? 'PK 候選' : s.aiTakeover ? 'AI 接管，座位保留' : s.alive === false ? '出局' : !s.online && !s.isAi ? '離線，座位保留' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}${isMe ? '，你自己' : ''}${selectable ? '，點選' : ''}`}
+              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}，${isGameOver && state.revealedRoles?.[pid] ? ROLE_BY_ID[state.revealedRoles[pid]].name : phase === 'LAST_WORDS' && speaking ? '遺言中' : phase === 'EXILE_PK' && state.pkCandidates.includes(pid) ? 'PK 候選' : s.aiTakeover ? 'AI 接管，座位保留' : s.alive === false ? '出局' : !s.online && !s.isAi ? '離線，座位保留' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}${isMe ? '，你自己' : ''}${selectable ? '，點選' : ''}`}
               className={cls('player-chip', isMe && 'is-me', s.alive === false && 'is-dead', s.aiTakeover && 'is-ai-takeover', !s.online && !s.isAi && 'is-offline',
                 speaking && 'is-speaking', selectable && 'is-selectable', skillTarget === pid && 'is-picked',
                 phase === 'EXILE_PK' && state.pkCandidates.includes(pid) && 'is-pk-candidate')}
@@ -319,7 +330,8 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
               <span className="player-chip-avatar"><PlayerAvatar size={40} seed={s.index} /><span className="player-chip-seat">{s.index}</span></span>
               <span className="player-chip-name">{s.nickname ?? '玩家'}</span>
               <span className="player-chip-flag">
-                {phase === 'LAST_WORDS' && speaking ? '遺言中'
+                {isGameOver && state.revealedRoles?.[pid] ? ROLE_BY_ID[state.revealedRoles[pid]].name
+                  : phase === 'LAST_WORDS' && speaking ? '遺言中'
                   : phase === 'EXILE_PK' && state.pkCandidates.includes(pid) ? 'PK 候選'
                   : s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : !s.online && !s.isAi ? '離線' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}
               </span>
@@ -328,7 +340,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
         })}
       </div>
 
-      {(state.mode === 'small' || state.publicRoleConfig.length > 0 || revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.hasLovers || state.soulSwapCount > 0 || state.smallTopic) && (
+      {!isGameOver && (state.mode === 'small' || state.publicRoleConfig.length > 0 || revealedIds.length > 0 || state.silencedThisDay || state.crowCurseForVote || state.hasLovers || state.soulSwapCount > 0 || state.smallTopic) && (
         <div className="flag-row">
           {state.mode === 'small' && <span className="public-flag">輕量模式：3 張中央牌，一夜行動後自由討論，投票一次定勝負</span>}
           {state.smallTopic && <span className="public-flag">題目：{state.smallTopic}</span>}
@@ -503,8 +515,8 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
                   return (
                     <li key={pid} className={cls('reveal-row', pid === self.playerId && 'reveal-me')}>
                       <span className="reveal-seat">{s.index}</span>
-                      <span className="reveal-name">{s.nickname ?? nameOf(pid)}</span>
-                      <span className="reveal-role">{roleId ? ROLE_BY_ID[roleId].name : '未知'}</span>
+                      <span className="reveal-name">{s.nickname ?? nameOf(pid)}{s.alive === false ? '・出局' : ''}</span>
+                      <span className={cls('reveal-role', roleId && `reveal-camp-${ROLE_BY_ID[roleId].camp}`)}>{roleId ? ROLE_BY_ID[roleId].name : '未知'}</span>
                       {pid === self.playerId && <span className="me-tag">我</span>}
                     </li>
                   );
@@ -526,8 +538,14 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
               </>
             )}
             <div className="action-row over-actions">
-              <button type="button" className="btn btn-primary" onClick={backToLobby}>再來一局（回大廳）</button>
-              <button type="button" className="btn btn-ghost" onClick={() => { backToLobby(); onBackToHub(); }}>回遊戲室</button>
+              {self.isHost ? (
+                <button type="button" className="btn btn-primary" disabled={resetSent} onClick={backToLobby}>{resetSent ? '回大廳中…' : '再來一局（回大廳）'}</button>
+              ) : (
+                <span className="dock-hint over-wait-host">等主持人「{hostSeat?.nickname ?? '主持人'}」回大廳再開一局</span>
+              )}
+              {/* CO：回遊戲室只切自己的畫面（座位保留、可回來看結算），
+                  舊版順手 reset_game 把全場結算與聊天一起清掉。 */}
+              <button type="button" className="btn btn-ghost" onClick={onBackToHub}>回遊戲室</button>
             </div>
           </div>
         )}
@@ -560,13 +578,24 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
               onChange={(e) => setDeadText(e.target.value)} />
             <button type="submit" className="btn btn-primary" disabled={deadText.trim().length === 0}>送出</button>
           </form>
-        ) : !isGameOver ? (
+        ) : isGameOver ? (
+          <form className="chat-form composer" onSubmit={sendSettleChat}>
+            <input className="text-input" type="text" value={speechText} maxLength={MAX_MESSAGE}
+              placeholder="結算聊天…" aria-label="結算聊天訊息" {...chatInputProps}
+              onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
+              onChange={(e) => setSpeechText(e.target.value)} />
+            {speechText.length >= MAX_MESSAGE * 0.8 && (
+              <span className="char-count" aria-live="polite">{speechText.length}/{MAX_MESSAGE}</span>
+            )}
+            <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
+          </form>
+        ) : (
           <div className="chat-form composer composer-idle">
             <input className="text-input" type="text" disabled readOnly aria-label="目前不能發言"
               placeholder={phase === 'SMALL_NIGHT' || NIGHT_PHASES.includes(phase) ? '夜晚行動中…' : phase === 'LAST_WORDS' ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發表遺言中…` : SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發言中…` : '行動階段，用上方玩家列或操作區'} />
             <button type="button" className="btn" disabled>送出</button>
           </div>
-        ) : null}
+        )}
       </div>
     </div>
   );

@@ -629,7 +629,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
       case 'dead_chat':
         return selfAlive === false;
       case 'lobby_chat':
-        return s.phase === 'WAITING';
+        return s.phase === 'WAITING' || s.phase === 'GAME_OVER'; // CO 結算聊天
       case 'ghost_chat':
         return m.ghostViewers !== undefined
           && isGhostViewer

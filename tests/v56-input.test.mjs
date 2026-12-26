@@ -38,7 +38,7 @@ test('INPUT-2 IME 組字 Enter 選字不誤送（全部聊天表單＋登入）'
   }
   // Game 有 speak／dead／ghost 三個送出路徑都要擋
   const game = read('src/views/Game.tsx');
-  assert.equal(game.split('ime.shouldBlockSubmit()').length - 1, 3, 'Game 三個表單都要擋');
+  assert.equal(game.split('ime.shouldBlockSubmit()').length - 1, 4, 'Game 四個表單都要擋（含結算聊天）');
 });
 
 test('INPUT-3 enterKeyHint／自動填入：聊天顯示傳送鍵、暱稱 Enter 跳密碼欄', () => {
