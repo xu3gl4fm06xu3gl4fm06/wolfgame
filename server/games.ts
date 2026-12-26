@@ -96,7 +96,14 @@ export class GamesManager {
   private push(room: UcRoom | MpRoom, senderId: string | null, nickname: string | null, text: string) {
     const msg = { id: this.nextMiniMessageId++, senderId, nickname, text, ts: Date.now(), system: senderId === null };
     room.messages.push(msg);
-    if (room.messages.length > 300) room.messages.splice(0, room.messages.length - 300);
+    if (room.messages.length > 300) {
+      // EV：淘汰先丟聊天，系統公告/票型/結算保底保留。
+      let excess = room.messages.length - 300;
+      for (let i = 0; i < room.messages.length && excess > 0;) {
+        if (!room.messages[i]!.system) { room.messages.splice(i, 1); excess--; } else i++;
+      }
+      if (excess > 0) room.messages.splice(0, excess);
+    }
     return msg;
   }
   private announce(room: UcRoom | MpRoom, text: string): void { this.push(room, null, '系統', text); }
@@ -247,6 +254,7 @@ export class GamesManager {
       for (const s of room.seats) if (s.playerId === oldId) s.playerId = newId;
       for (const m of room.messages) if (m.senderId === oldId) m.senderId = newId;
       remapRecord(room.notes);
+      remapRecord(room.nameSnapshot);
     if ('descriptions' in room) remapRecord((room as UcRoom).descriptions);
     }
     const uc = this.uc;
@@ -635,7 +643,7 @@ export class GamesManager {
     return ok;
   }
 
-  private afterUcVote(outcome: ReturnType<typeof ucApplyVote>, _before: string): void {
+  private afterUcVote(outcome: ReturnType<typeof ucApplyVote>, before: string): void {
     const room = this.uc;
     const names = this.names(room.seats);
     // 結算後公開完整票型：下一輪大家（與 AI）才有票型證據可盤。
@@ -643,7 +651,7 @@ export class GamesManager {
       const line = Object.entries(room.lastVotes)
         .map(([voter, target]) => `${names[voter]}→${target ? names[target] : '棄票'}`)
         .join('、');
-      this.announce(room, `本輪票型：${line}。`);
+      this.announce(room, `${before === 'PK_VOTE' ? '本輪 PK 票型' : '本輪票型'}：${line}。`);
     }
     if (outcome.kind === 'pk') {
       this.announce(room, `平票！${outcome.candidates.map((id) => names[id]).join('、')} 進入 PK，再投一次。`);

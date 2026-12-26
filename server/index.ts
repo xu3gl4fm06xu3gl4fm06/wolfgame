@@ -452,29 +452,38 @@ function pushAiSpeech(state: RoomState, who: string, text: string): ChatMessage 
 const SMALL_DISCUSS_AI_CAP = 4;
 const SMALL_DISCUSS_AI_COOLDOWN_MS = 8000;
 const smallDiscussAi = new Map<string, { count: number; lastAt: number }>();
-const smallDiscussPending = new Set<string>();
+// EW：pending 記 phaseToken，舊局的 async 收尾不可刪掉新局的 pending 標記。
+const smallDiscussPending = new Map<string, number>();
 let smallDiscussLastLineAt = 0;
 
 function maybeAiDiscussSpeak(pid: string, delayMs: number): void {
+  // EW：綁定這一場討論的 phaseToken。舊版只查 phase 名稱，
+  // 討論結束→投票→結算→新局又進 SMALL_DISCUSS 時，舊決策會落進新局；
+  // 本人重連接回（aiTakeover 解除）後 AI 也還會替他講話。
+  const token = getState().phaseToken;
   const rec = smallDiscussAi.get(pid) ?? { count: 0, lastAt: 0 };
   smallDiscussAi.set(pid, rec);
   if (rec.count >= SMALL_DISCUSS_AI_CAP || smallDiscussPending.has(pid)) return;
   const now = Date.now();
   const wait = Math.max(delayMs, rec.lastAt + SMALL_DISCUSS_AI_COOLDOWN_MS - now,
     smallDiscussLastLineAt + 1500 - now, 0);
-  smallDiscussPending.add(pid);
+  smallDiscussPending.set(pid, token);
   later(() => {
     guardAsync('ai-drive', (async () => {
       try {
         const cur = getState();
-        if (cur.phase !== 'SMALL_DISCUSS' || !isAiDriven(cur, pid)) return;
+        if (cur.phase !== 'SMALL_DISCUSS' || cur.phaseToken !== token || !isAiDriven(cur, pid)) return;
         const seat = findSeatByPlayerId(cur, pid);
         if (!seat || seat.alive !== true) return;
-        const r = smallDiscussAi.get(pid)!;
-        if (r.count >= SMALL_DISCUSS_AI_CAP) return;
+        const r = smallDiscussAi.get(pid);
+        if (!r || r !== rec || r.count >= SMALL_DISCUSS_AI_CAP) return;
         const decision = await aiDecide(cur, pid, 'small_discuss');
         const nowState = getState();
-        if (nowState.phase !== 'SMALL_DISCUSS') return;
+        if (nowState.phase !== 'SMALL_DISCUSS' || nowState.phaseToken !== token) return;
+        if (!isAiDriven(nowState, pid)) return;
+        if (smallDiscussAi.get(pid) !== rec) return;
+        const seatNow = findSeatByPlayerId(nowState, pid);
+        if (!seatNow || seatNow.alive !== true) return;
         r.count += 1;
         r.lastAt = Date.now();
         smallDiscussLastLineAt = Date.now();
@@ -483,7 +492,7 @@ function maybeAiDiscussSpeak(pid: string, delayMs: number): void {
           maybeAiDiscussReplies(msg);
         }
       } finally {
-        smallDiscussPending.delete(pid);
+        if (smallDiscussPending.get(pid) === token) smallDiscussPending.delete(pid);
       }
     })());
   }, wait);
@@ -1545,28 +1554,59 @@ io.on('connection', (socket) => {
   }));
 
   // V20 輕量夜晚行動（真人）：驗證在 game transition，非法行動不標記已行動。
-  on('small_night_action', g('small_night_action', ({ playerId }, data) => {
+  // EW：補 ack。舊版無 ack，前端送出就鎖面板，行動被拒（步驟已逾時／
+  // 目標不合法）時玩家只看到「已送出」卻無法重試。ack 以實際生效為準：
+  // 已標記已行動、或步驟已推進（phaseToken 變）才算 ok。
+  on('small_night_action', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
+    const fail = (code: string, message: string) => {
+      socket.emit('error', { code, message });
+      replyAck(ack, { ok: false, error: { code, message } });
+    };
+    const checked = validatePayload('small_night_action', payload);
+    if (!checked.ok) { fail('INVALID_INPUT', checked.reason ?? '輸入不合法'); return; }
+    const playerId = socket.data.playerId;
+    if (!playerId) { fail('NO_SESSION', '尚未加入房間'); return; }
     const state = getState();
     if (state.phase !== 'SMALL_NIGHT') {
-      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是輕量夜晚階段' }); return;
+      fail('PHASE_NOT_ALLOWED', '目前不是輕量夜晚階段'); return;
     }
+    const data = checked.value ?? {};
+    const tokenBefore = state.phaseToken;
     engine.apply({
       type: 'SMALL_NIGHT_ACTION', actorId: playerId, action: data.action,
       targetId: data.targetId ?? undefined, targetIds: data.targetIds,
       centerIndex: data.centerIndex, centerIndexes: data.centerIndexes,
     });
-  }));
+    const after = getState();
+    if (after.phaseToken !== tokenBefore || after.smallActed[playerId] === true) {
+      replyAck(ack, { ok: true });
+    } else {
+      fail('INVALID_ACTION', '行動不合法或已過期，請重新選擇');
+    }
+  });
 
-  // V20 輕量討論：主持人提前結束進投票。
-  on('small_end_discussion', g('small_end_discussion', ({ playerId }) => {
+  // V20 輕量討論：主持人提前結束進投票。EW：同補 ack。
+  on('small_end_discussion', (...args: any[]) => {
+    const { payload, ack } = splitArgs(args);
+    const fail = (code: string, message: string) => {
+      socket.emit('error', { code, message });
+      replyAck(ack, { ok: false, error: { code, message } });
+    };
+    const checked = validatePayload('small_end_discussion', payload);
+    if (!checked.ok) { fail('INVALID_INPUT', checked.reason ?? '輸入不合法'); return; }
+    const playerId = socket.data.playerId;
+    if (!playerId) { fail('NO_SESSION', '尚未加入房間'); return; }
     const state = getState();
     const me = findSeatByPlayerId(state, playerId);
-    if (!me?.isHost) { socket.emit('error', { code: 'NOT_HOST', message: '僅主持人可結束討論' }); return; }
+    if (!me?.isHost) { fail('NOT_HOST', '僅主持人可結束討論'); return; }
     if (state.phase !== 'SMALL_DISCUSS') {
-      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是討論階段' }); return;
+      fail('PHASE_NOT_ALLOWED', '目前不是討論階段'); return;
     }
     engine.apply({ type: 'SMALL_DISCUSS_END' });
-  }));
+    if (getState().phase === 'DAY_VOTE') replyAck(ack, { ok: true });
+    else fail('PHASE_NOT_ALLOWED', '目前不是討論階段');
+  });
 
   on('hunter_shoot', g('hunter_shoot', ({ playerId }, data) => {
     const state = getState();

@@ -491,6 +491,8 @@ export interface UcPublicState {
   winner: 'civilian' | 'undercover' | null;
   /** 結算公開：臥底名單與雙方詞（僅 GAME_OVER）。 */
   finalReveal: { undercoverIds: string[]; civilianWord: string; undercoverWord: string } | null;
+  /** EV：含結算後已離座者的暱稱快照。 */
+  nicknameByPlayerId: Record<string, string>;
   messages: MiniMessage[];
   canStart: boolean;
   startBlockReason: string | null;
@@ -524,6 +526,7 @@ export interface MpPublicState {
   turnCount: number;
   turnLimit: number;
   winnerId: string | null;
+  nicknameByPlayerId: Record<string, string>;
   messages: MiniMessage[];
   canStart: boolean;
   startBlockReason: string | null;
@@ -691,10 +694,10 @@ export interface ClientToServerEvents {
   fill_ai: (p: FillAiPayload, ack?: (r: SkillAck) => void) => void;
   clear_ai: (ack?: (r: SkillAck) => void) => void;
   // ---- V20 輕量模式 ----
-  /** 夜間行動（依 privateInfo.smallCanAct 顯示操作）。 */
-  small_night_action: (p: SmallNightActionPayload) => void;
+  /** 夜間行動（依 privateInfo.smallCanAct 顯示操作）。EW：ack 以實際生效為準。 */
+  small_night_action: (p: SmallNightActionPayload, ack?: (r: SkillAck) => void) => void;
   /** 主持人提前結束自由討論，進入投票。 */
-  small_end_discussion: () => void;
+  small_end_discussion: (ack?: (r: SkillAck) => void) => void;
   // ---- 誰是臥底 ----
   uc_enter: (ack?: (r: MiniAck) => void) => void;
   uc_leave: (ack?: (r: MiniAck) => void) => void;

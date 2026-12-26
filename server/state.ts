@@ -351,7 +351,13 @@ export function pushMessage(s: RoomState, m: ChatMessage): void {
   if (m.id === undefined) m.id = nextMessageId++;
   s.messages.push(m);
   if (s.messages.length > MAX_STORED_MESSAGES) {
-    s.messages.splice(0, s.messages.length - MAX_STORED_MESSAGES);
+    // EV：淘汰先丟非 system_log，避免 dead/ghost/lobby 洗版擠掉放逐/結算公告。
+    let excess = s.messages.length - MAX_STORED_MESSAGES;
+    for (let i = 0; i < s.messages.length && excess > 0;) {
+      if (s.messages[i]!.channel !== 'system_log') { s.messages.splice(i, 1); excess--; }
+      else i++;
+    }
+    if (excess > 0) s.messages.splice(0, excess);
   }
 }
 
@@ -764,7 +770,9 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     voteTargets,
     pkCandidates: s.pkCandidates.slice(),
     privateInfo,
-    winner: s.winner,
+    // EV：winner 僅 GAME_OVER 才投影。markDead 每次死亡就寫 winner（獵人開槍
+    // 還能翻盤），結算前送出等於提前公告「最後一狼已死」並讓勝負音效播錯。
+    winner: s.phase === 'GAME_OVER' ? s.winner : null,
     revealedRoles,
     // 開槍者身分只給本人（log 已刻意中性化，投影具名等於洩漏獵人/狼王）。
     hunterShooterId: s.phase === 'HUNTER_SHOOT' && s.hunterPending === playerId ? s.hunterPending : null,

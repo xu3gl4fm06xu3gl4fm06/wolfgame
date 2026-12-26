@@ -6,7 +6,7 @@ import RoleAvatar from './RoleAvatar.js';
 
 interface Props {
   state: PublicState;
-  onAction: (payload: SmallNightActionPayload) => void;
+  onAction: (payload: SmallNightActionPayload, onError: (msg: string) => void) => void;
 }
 
 // V20 輕量模式夜間面板：只顯示自己的初始牌與私有夜間資訊。
@@ -17,11 +17,13 @@ export default function SmallNightPanel({ state, onAction }: Props) {
   const [pickedPlayers, setPickedPlayers] = useState<string[]>([]);
   const [pickedCenter, setPickedCenter] = useState<number[]>([]);
   const [sentKey, setSentKey] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
 
   const stepKey = `${phaseToken}:${smallNightStep}`;
   useEffect(() => {
     setPickedPlayers([]);
     setPickedCenter([]);
+    setSendError(null);
   }, [stepKey]);
 
   const canAct = privateInfo.smallCanAct && sentKey !== stepKey;
@@ -34,7 +36,13 @@ export default function SmallNightPanel({ state, onAction }: Props) {
   const send = (payload: SmallNightActionPayload) => {
     if (!canAct) return;
     setSentKey(stepKey);
-    onAction(payload);
+    setSendError(null);
+    // EW：ack 被拒／逾時／斷線時解鎖，讓玩家在同一步重新選擇，
+    // 不要鎖死在「已送出」等逾時。
+    onAction(payload, (msg) => {
+      setSentKey((cur) => (cur === stepKey ? null : cur));
+      setSendError(msg);
+    });
   };
 
   const togglePlayer = (pid: string, max: number) => {
@@ -119,6 +127,10 @@ export default function SmallNightPanel({ state, onAction }: Props) {
         <p className="waiting-hint">
           {sentKey === stepKey ? '行動已送出，等待其他玩家。' : '夜晚行動中，請等待。'}
         </p>
+      )}
+
+      {sendError && privateInfo.smallCanAct && (
+        <p className="hint-bad" role="alert">{sendError}</p>
       )}
 
       {privateInfo.smallCanAct && smallNightStep === 'wolf' && (

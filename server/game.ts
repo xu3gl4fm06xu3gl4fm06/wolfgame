@@ -469,7 +469,7 @@ function markDead(state: RoomState, playerId: string, cause: DeathCause, allowCh
       if (other && findSeatByPlayerId(state, other)?.alive === true) {
         pushSystemLog(state, '一位玩家出局，另一位玩家隨之出局。');
         extraDeaths.push(other);
-        markDead(state, other, 'lover', false); // 不再連鎖
+        markDead(state, other, 'lover', false); // 說明書明定殉情不再連鎖
       }
     }
     // 狼美人魅惑殉情：不公開魅惑者／被魅惑者關聯；出局後清除標記避免下一輪誤觸發。
@@ -1192,16 +1192,18 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       const target = event.targetId ? findSeatByPlayerId(state, event.targetId) : null;
       if (event.targetId && (!target || target.alive !== true)) return state;
       state.whiteWolfExploded = true;
-      pushSystemLog(state, '有玩家自爆，立即入夜。');
+      pushSystemLog(state, '有玩家自爆。');
       markDead(state, event.actorId, 'self_explode');
       if (event.targetId && target && target.alive === true) {
         markDead(state, event.targetId, 'self_explode');
       }
       if (state.winner) {
         state.revealedRoles = rolesOfAll(state);
+        pushSystemLog(state, `遊戲結束：${state.winner === 'wolf' ? '狼陣營' : '好人陣營'}獲勝！所有人身分已公開。`);
         state.currentSpeakerId = null;
         enter(state, 'GAME_OVER');
       } else {
+        pushSystemLog(state, '立即入夜。');
         state.lastWordsQueue = [];
         state.hunterPending = null;
         startNewRound(state);

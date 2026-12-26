@@ -111,7 +111,7 @@ const seer: RoleHandler = (state, actorId, targetId) => {
   state.nightActions.seerResults[actorId] = result;
   // 逐晚累積的查驗歷史：跨輪保留，僅開新局／RESET_GAME 時清空。
   const history = state.seerHistory[actorId];
-  if (history) history.push(result);
+  if (history) { history.push(result); if (history.length > 100) history.splice(0, history.length - 100); }
   else state.seerHistory[actorId] = [result];
 };
 

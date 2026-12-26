@@ -171,16 +171,24 @@ function scoreOf(m: AiMemory, targetId: string): number {
 
 /**
  * 解析自己合法的輕量夜間資訊（smallNightInfo 是本人私有字串）：
- * 預言家查到的狼／好人、狼隊友、搗蛋鬼換過的兩人。
+ * 預言家查到的狼／好人、狼隊友、強盜換到的新牌、中央牌看到的狼數。
  * 只讀自己的 info，不碰他人角色或中央牌。
+ * EW：強盜換完看得到新牌——換到狼就已經是狼陣營，備援討論／投票
+ * 必須依新牌判斷，舊版只認初始牌，會公開跳強盜還投好人。
  */
 function parseSmallInfo(state: RoomState, meId: string): {
   knownWolfSeat: number | null; knownGoodSeats: number[]; teammateSeats: number[];
+  /** 強盜換到的新牌名稱（沒換／不是強盜為 null）；之後仍可能被搗蛋鬼換走。 */
+  selfNewCardName: string | null;
+  /** 自己親眼看到在中央的狼張數（獨狼看 1 張／預言家看 2 張）。 */
+  centerWolvesSeen: number;
 } {
   const info = ((state as unknown as Record<string, unknown>).smallNightInfo as Record<string, string[]> | undefined)?.[meId] ?? [];
   let knownWolfSeat: number | null = null;
   const knownGoodSeats: number[] = [];
   const teammateSeats: number[] = [];
+  let selfNewCardName: string | null = null;
+  let centerWolvesSeen = 0;
   for (const line of info) {
     const peek = line.match(/查看了\s*(\d+)\s*號.+的牌，是「(.+?)」/);
     if (peek) {
@@ -188,10 +196,35 @@ function parseSmallInfo(state: RoomState, meId: string): {
       else knownGoodSeats.push(Number(peek[1]));
       continue;
     }
+    // 強盜：與 N 號交換，新牌是「X」。對方拿到的是強盜牌（好人），
+    // 搗蛋鬼之後沒再動他之前，他是已知好人。
+    const rob = line.match(/與\s*(\d+)\s*號.+交換了牌，你的新牌是「(.+?)」/);
+    if (rob) {
+      selfNewCardName = rob[2]!;
+      knownGoodSeats.push(Number(rob[1]));
+      continue;
+    }
+    // 中央牌：獨狼「中央牌第 N 張是「X」」、預言家「查看了中央牌第 N 張「X」與第 M 張「Y」」。
+    if (line.includes('中央牌')) {
+      for (const m of line.matchAll(/「(.+?)」/g)) {
+        if (m[1] === '狼人') centerWolvesSeen += 1;
+      }
+      continue;
+    }
     const mate = line.match(/另一名狼人是\s*(\d+)\s*號/);
     if (mate) teammateSeats.push(Number(mate[1]));
   }
-  return { knownWolfSeat, knownGoodSeats, teammateSeats };
+  return { knownWolfSeat, knownGoodSeats, teammateSeats, selfNewCardName, centerWolvesSeen };
+}
+
+/**
+ * 輕量模式自己「現在大概是哪一邊」：強盜換過牌以新牌為準，
+ * 其餘以初始牌為準（被換走自己不知道，照初始牌演才是真人行為）。
+ */
+function smallEffectiveCamp(state: RoomState, meId: string): 'wolf' | 'good' {
+  const info = parseSmallInfo(state, meId);
+  if (info.selfNewCardName) return info.selfNewCardName === '狼人' ? 'wolf' : 'good';
+  return roleCampOf(smallInitialRole(state, meId)) === 'wolf' ? 'wolf' : 'good';
 }
 
 const NEG_WORDS = ['狼', '可疑', '奇怪', '心虛', '矛盾', '說謊', '不信', '有問題', '不太對', '不單純',
@@ -977,7 +1010,12 @@ function suspectOf(state: RoomState, meId: string, role: RoleId | null): Seat | 
 /** AI 的投票目標：依公開訊息累積的懷疑分數，加上角色私有資訊與少量隨機。 */
 export function aiVoteTarget(state: RoomState, aiPlayerId: string): string | null {
   const seat = state.seats.find((s) => s.playerId === aiPlayerId);
-  const role = seat?.role ?? null;
+  const small = state.config?.mode === 'small';
+  // EW：輕量模式不可讀最終牌判陣營（被換牌自己不知道）；
+  // 用初始牌，強盜換過牌再以新牌為準（smallEffectiveCamp）。
+  const role = small
+    ? (smallInitialRole(state, aiPlayerId) as RoleId | null)
+    : (seat?.role ?? null);
   updateSuspicion(state, aiPlayerId);
   const m = memOf(aiPlayerId);
 
@@ -989,11 +1027,53 @@ export function aiVoteTarget(state: RoomState, aiPlayerId: string): string | nul
   if (!role || others.length === 0) return null;
 
   const camp = campOf(role);
-  const small = state.config?.mode === 'small';
   let candidates = others;
   if (camp === 'wolf' && !small) {
     const nonWolves = others.filter((s) => campOf(s.role as RoleId) !== 'wolf');
     if (nonWolves.length > 0) candidates = nonWolves;
+  }
+
+  if (small) {
+    const info = parseSmallInfo(state, aiPlayerId);
+    const effCamp = smallEffectiveCamp(state, aiPlayerId);
+    // 查到的狼優先於討論時的暫定表態（表態可能是在查驗資訊公開前定的）。
+    if (effCamp === 'good' && info.knownWolfSeat !== null) {
+      const wolfSeat = candidates.find((x) => x.index === info.knownWolfSeat);
+      if (wolfSeat?.playerId) {
+        m.lastVote = wolfSeat.playerId;
+        m.intendedVote = null;
+        return wolfSeat.playerId;
+      }
+    }
+    // 親眼看到兩張狼都在中央：場上無狼，投任何人都是和平村破裂，棄票。
+    if (effCamp === 'good' && info.centerWolvesSeen >= 2) {
+      m.lastVote = null;
+      m.intendedVote = null;
+      return null;
+    }
+    // 暫定表態對象是已知好人／狼隊友：不兌現，往下重新挑。
+    if (m.intendedVote) {
+      const intendedSeat = candidates.find((x) => x.playerId === m.intendedVote);
+      if (intendedSeat && (info.knownGoodSeats.includes(intendedSeat.index)
+        || info.teammateSeats.includes(intendedSeat.index))) {
+        m.intendedVote = null;
+      }
+    }
+    // 好人且手上沒硬證據、討論也沒表態：一部分人棄票，
+    // 不要全場備援都亂投把和平村投破（舊版備援永遠不棄票）。
+    if (effCamp === 'good' && !m.intendedVote && info.knownWolfSeat === null) {
+      const beliefs0 = buildCognition(state, aiPlayerId);
+      const hard = candidates.some((s) => {
+        const b = beliefs0.get(s.playerId!);
+        return !!b && (!!b.contradiction || b.score >= 3.5 || b.accusedBy.length >= 2);
+      });
+      let h = 0;
+      for (const ch of aiPlayerId) h = (h * 31 + ch.charCodeAt(0)) % 997;
+      if (!hard && h % 2 === 0) {
+        m.lastVote = null;
+        return null;
+      }
+    }
   }
 
   // 發言時已公開表態要投誰，就兌現；除非對象已死／不在 PK 名單／是狼隊友。
@@ -1643,7 +1723,9 @@ function fallbackLastWords(state: RoomState, meId: string, role: RoleId | null):
 function fallbackSmallDiscuss(state: RoomState, meId: string): AiDecision {
   const m = memOf(meId);
   const initialRole = smallInitialRole(state, meId);
-  const camp = roleCampOf(initialRole);
+  // EW：強盜換到狼牌就是狼，要照狼演（假跳村民／預言家），
+  // 不能再用初始牌陣營公開跳強盜。被換走而不知情者仍照初始牌演。
+  const camp = smallEffectiveCamp(state, meId) === 'wolf' ? 'wolf' : roleCampOf(initialRole);
   const spoken = publicAggregate(state).raw.get(meId)?.spoke ?? 0;
   const pending = unansweredQuestion(state, meId);
   if (spoken >= 3 && !pending) return { source: 'fallback', speech: null };
@@ -2651,14 +2733,31 @@ function fallbackDecision(state: RoomState, meId: string, type: AiDecisionType):
     }
     return { source: 'fallback', action: 'skip', targetSeat: null };
   }
-  // small_night：預言家必須查看（隨機合法），其餘 skip 合法。
+  // small_night：預言家必須查看（隨機合法）。
+  // EW：獨狼／強盜／搗蛋鬼舊版備援一律 skip，等於夜間沒人動牌，
+  // 討論與結算全是假的；改成隨機合法行動（看中央／換牌都是核心玩法）。
   const spec = smallNightSpec(state, meId);
+  const pickOther = (): Seat | null => (spec.others.length > 0
+    ? spec.others[Math.floor(Math.random() * spec.others.length)]! : null);
   if (spec.actions.includes('seer_peek_player') && spec.others.length > 0) {
-    const t = spec.others[Math.floor(Math.random() * spec.others.length)]!;
+    const t = pickOther()!;
     return { source: 'fallback', action: 'seer_peek_player', targetSeat: t.index };
   }
   if (spec.actions.includes('seer_peek_center')) {
     return { source: 'fallback', action: 'seer_peek_center', centerIndexes: [0, 1] };
+  }
+  if (spec.actions.includes('wolf_peek_center')) {
+    return { source: 'fallback', action: 'wolf_peek_center', centerIndex: Math.floor(Math.random() * 3) };
+  }
+  if (spec.actions.includes('robber_swap')) {
+    const t = pickOther();
+    if (t) return { source: 'fallback', action: 'robber_swap', targetSeat: t.index };
+  }
+  if (spec.actions.includes('troublemaker_swap') && spec.others.length >= 2) {
+    const pool = [...spec.others];
+    const a = pool.splice(Math.floor(Math.random() * pool.length), 1)[0]!;
+    const b = pool[Math.floor(Math.random() * pool.length)]!;
+    return { source: 'fallback', action: 'troublemaker_swap', targetSeats: [a.index, b.index] };
   }
   return { source: 'fallback', action: 'skip', targetSeat: null };
 }

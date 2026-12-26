@@ -436,6 +436,11 @@ export default function App() {
       setState(p);
       // 正在誰是臥底/大富翁畫面時，狼人殺狀態不把人拉走。
       if (viewRef.current === 'undercover' || viewRef.current === 'monopoly') return;
+      // EV：結算時主動回遊戲室後，任一 state patch 不得把人拉回結算頁。
+      if (viewRef.current === 'hub' && p.phase === 'GAME_OVER'
+        && p.seats.some((s) => s.playerId === p.self.playerId)) {
+        setErrorMsg(null); setAuth('idle'); return;
+      }
       setErrorMsg(null); // Bug 17：清掉舊錯誤橫幅
       if (joinedRef.current || p.phase !== 'WAITING') {
         const seated = p.seats.some((s) => s.playerId === p.self.playerId);
@@ -546,7 +551,7 @@ export default function App() {
       let messages = cur.messages;
       if (patch.messagesDrop) messages = messages.slice(patch.messagesDrop);
       if (patch.messagesAppend) {
-        for (const m of patch.messagesAppend) messages = mergeMessage(messages, m, 120) ?? messages;
+        for (const m of patch.messagesAppend) messages = mergeMessage(messages, m, 300) ?? messages;
       }
       ucSeqRef.current = patch.seq;
       const next = { ...cur, ...patch.fields, messages, stateSeq: patch.seq };
@@ -560,7 +565,7 @@ export default function App() {
       let messages = cur.messages;
       if (patch.messagesDrop) messages = messages.slice(patch.messagesDrop);
       if (patch.messagesAppend) {
-        for (const m of patch.messagesAppend) messages = mergeMessage(messages, m, 160) ?? messages;
+        for (const m of patch.messagesAppend) messages = mergeMessage(messages, m, 300) ?? messages;
       }
       mpSeqRef.current = patch.seq;
       const next = { ...cur, ...patch.fields, messages, stateSeq: patch.seq };
@@ -600,7 +605,7 @@ export default function App() {
     const onUcMessage = (m: MiniMessage) => {
       const cur = ucRef.current;
       if (!cur) return;
-      const messages = mergeMessage(cur.messages, m, 120);
+      const messages = mergeMessage(cur.messages, m, 300);
       if (!messages) return;
       const next = { ...cur, messages };
       ucRef.current = next;
@@ -610,7 +615,7 @@ export default function App() {
     const onMpMessage = (m: MiniMessage) => {
       const cur = mpRef.current;
       if (!cur) return;
-      const messages = mergeMessage(cur.messages, m, 160);
+      const messages = mergeMessage(cur.messages, m, 300);
       if (!messages) return;
       const next = { ...cur, messages };
       mpRef.current = next;
@@ -850,7 +855,7 @@ export default function App() {
   // 保留 30 秒（舊文案還寫立即釋放，已與程式不符）；hub 未入座只講自動接回。
   const inMiniGame = (view === 'undercover' && ucState !== null && ucState.phase !== 'WAITING' && ucState.phase !== 'GAME_OVER')
     || (view === 'monopoly' && mpState !== null && mpState.phase !== 'WAITING' && mpState.phase !== 'GAME_OVER');
-  const seatNote = (view === 'game' || inMiniGame)
+  const seatNote = ((view === 'game' && state.phase !== 'GAME_OVER') || inMiniGame)
     ? '座位保留，AI 接管中'
     : view === 'hub'
       ? '重連後自動接回'

@@ -55,6 +55,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   // 發言輸入等本地狀態都在 Game 內、不因開說明書遺失）。
   const [showManual, setShowManual] = useState(false);
   const [resetSent, setResetSent] = useState(false); // CO 再來一局連點鎖
+  useEffect(() => { if (phase !== 'GAME_OVER') setResetSent(false); }, [phase]);
   // 換 phaseToken 時清空輸入與各種「已送出」鎖（發言可多則，故不在此鎖發言）。
   useEffect(() => {
     setSpeechText('');
@@ -111,9 +112,18 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   const forceAdvance = () => typedSocket.emit('force_advance');
 
   // V20 輕量模式：夜間行動與主持人提前結束自由討論。
-  const smallNightAction = (payload: SmallNightActionPayload) =>
-    typedSocket.emit('small_night_action', payload);
-  const smallEndDiscussion = () => typedSocket.emit('small_end_discussion');
+  // EW：走 emitWithAck，斷線不 buffer 過期操作；被拒／逾時回呼 onError 解鎖面板。
+  const smallNightAction = (payload: SmallNightActionPayload, onError: (msg: string) => void) => {
+    emitWithAck(typedSocket, 'small_night_action', payload, (ack: SkillAck | undefined) => {
+      if (ack && !ack.ok) onError(ack.error?.message ?? '行動無法送出，請重新選擇');
+    }, onError);
+  };
+  const smallEndDiscussion = () => {
+    setSkillError(null);
+    emitWithAck(typedSocket, 'small_end_discussion', (ack: SkillAck | undefined) => {
+      if (ack && !ack.ok) setSkillError(ack.error?.message ?? '無法結束討論，請稍後再試');
+    }, setSkillError);
+  };
 
   const endSpeech = () => {
     if (endSentToken === state.phaseToken) return;
@@ -148,7 +158,14 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
     setShotToken(state.phaseToken);
   };
 
-  const backToLobby = () => { if (resetSent) return; setResetSent(true); typedSocket.emit('reset_game'); };
+  const backToLobby = () => {
+    if (resetSent) return;
+    // EV：斷線不送（避免 buffer 過期 reset）、失敗/無回應 8 秒解鎖可重按。
+    if (!typedSocket.connected) { setSkillError('目前斷線，恢復連線後再操作'); return; }
+    setResetSent(true);
+    typedSocket.emit('reset_game');
+    window.setTimeout(() => setResetSent(false), 8000);
+  };
   const hostSeat = state.seats.find((s) => s.isHost && s.playerId !== null);
   // CO 結算聊天：沿用 lobby_chat 頻道（伺服端 GAME_OVER 開放），回大廳時清空。
   const sendSettleChat = (e: FormEvent) => {
@@ -424,6 +441,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
             <button type="button" className="btn btn-small btn-ghost" onClick={smallEndDiscussion}>
               主持人：結束討論進投票
             </button>
+            {skillError && <p className="hint-bad">{skillError}</p>}
           </div>
         )}
 
@@ -550,6 +568,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
                 </div>
               </>
             )}
+            {skillError && <p className="hint-bad">{skillError}</p>}
             <div className="action-row over-actions">
               {self.isHost ? (
                 <button type="button" className="btn btn-primary" disabled={resetSent} onClick={backToLobby}>{resetSent ? '回大廳中…' : '再來一局（回大廳）'}</button>

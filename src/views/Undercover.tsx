@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { UcPublicState } from '../../shared/types.js';
 import { typedSocket } from '../socket.js';
 import { emitWithAck } from '../ackUx.js';
@@ -19,6 +19,8 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
   const [chat, setChat] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [resetSent, setResetSent] = useState(false); // CO 連點鎖
+  // EV：回大廳/下一局後解鎖，否則第二局結算按鈕永久 disabled（元件不卸載）。
+  useEffect(() => { if (state.phase !== 'GAME_OVER') setResetSent(false); }, [state.phase]);
   const hostSeat = state.seats.find((s) => s.isHost);
   const me = state.seats.find((s) => s.playerId === state.selfId);
   const isHost = me?.isHost === true;
@@ -30,8 +32,11 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
   const speaker = state.seats.find((s) => s.playerId === state.currentSpeakerId);
 
   const ack = (r: { ok: boolean; error?: { message: string } } | undefined) => {
+    // EV：操作失敗解開再來一局連點鎖，否則按鈕永久停在「回大廳中…」。
+    if (r && !r.ok) setResetSent(false);
     setError(r && !r.ok ? r.error?.message ?? '操作失敗' : null);
   };
+  const ackErr = (m: string) => { setResetSent(false); setError(m); };
   const ime = useImeGuard();
   const queueSend = useQueuedSend(1050); // 小遊戲聊天節流 1 秒
   const describe = (e: FormEvent) => {
@@ -142,12 +147,12 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
           <div className="dock-actions dock-main-actions">
             <p className="dock-prompt">
               {state.winner === 'civilian' ? '平民獲勝！' : '臥底獲勝！'}
-              {state.finalReveal && ` 臥底是 ${state.finalReveal.undercoverIds.map((id) => state.seats.find((x) => x.playerId === id)?.nickname ?? '玩家').join('、')}。`}
+              {state.finalReveal && ` 臥底是 ${state.finalReveal.undercoverIds.map((id) => state.nicknameByPlayerId[id] ?? '玩家').join('、')}。`}
               {state.finalReveal && ` 平民詞「${state.finalReveal.civilianWord}」、臥底詞「${state.finalReveal.undercoverWord}」。`}
             </p>
             {isHost ? (
               <button type="button" className="btn btn-primary" disabled={resetSent}
-                onClick={() => { if (resetSent) return; setResetSent(true); emitWithAck(typedSocket, 'uc_reset', ack, setError); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
+                onClick={() => { if (resetSent) return; setResetSent(true); emitWithAck(typedSocket, 'uc_reset', ack, ackErr); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
             ) : (
               <span className="dock-hint">等主持人「{hostSeat?.nickname ?? '主持人'}」回大廳再開一局</span>
             )}

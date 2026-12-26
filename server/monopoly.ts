@@ -34,6 +34,8 @@ export interface MpRoom {
   /** DN：各副出獄卡目前被持有的張數（用掉/破產時回對應棄牌堆）。 */
   jailCardsHeld: Record<'chance' | 'fate', number>;
   notes: Record<string, string>;
+  /** EV：開局暱稱快照，結算後離座名字不變「玩家」。 */
+  nameSnapshot: Record<string, string>;
 }
 
 export function createMpRoom(): MpRoom {
@@ -42,7 +44,7 @@ export function createMpRoom(): MpRoom {
     houses: {}, order: [], turnIdx: 0, pending: null, pendingTile: null,
     lastDice: null, doublesCount: 0, turnCount: 0, winnerId: null,
     messages: [], chanceDeck: [], fateDeck: [], chanceDiscard: [], fateDiscard: [],
-    jailCardsHeld: { chance: 0, fate: 0 }, notes: {},
+    jailCardsHeld: { chance: 0, fate: 0 }, notes: {}, nameSnapshot: {},
   };
 }
 
@@ -92,6 +94,7 @@ export function mpStart(room: MpRoom, rng: () => number = Math.random): void {
   room.fateDiscard = [];
   room.jailCardsHeld = { chance: 0, fate: 0 };
   room.notes = {};
+  room.nameSnapshot = Object.fromEntries(room.seats.map((s) => [s.playerId, s.nickname]));
   room.pending = 'roll';
   room.pendingTile = null;
 }
@@ -344,13 +347,19 @@ export function mpApplyCard(
       p.jailFreeCards += 1;
       room.pending = 'build';
       break;
-    case 'pay_each':
-      for (const id of mpAliveIds(room)) {
-        if (id !== playerId) events.push(...mpPay(room, playerId, e.amount, id, names));
+    case 'pay_each': {
+      const targets = mpAliveIds(room).filter((id) => id !== playerId);
+      let paidCount = 0;
+      for (const id of targets) {
+        events.push(...mpPay(room, playerId, e.amount, id, names));
+        paidCount++;
         if (p.bankrupt) break;
       }
+      // EV：破產後沒拿到錢的人也要公告，否則金流對不上卡片文字。
+      for (const id of targets.slice(paidCount)) events.push(`${names[id]} 沒有收到付款。`);
       room.pending = 'build';
       break;
+    }
     case 'collect_each':
       for (const id of mpAliveIds(room)) {
         if (id !== playerId) events.push(...mpPay(room, id, e.amount, playerId, names));
@@ -497,8 +506,8 @@ export function mpJailChoice(
   if (choice === 'card' && p.jailFreeCards <= 0) return events;
   if (choice !== 'pay' && choice !== 'card' && choice !== 'roll') return events;
   if (choice === 'pay') {
-    events.push(`${names[playerId]} 付 ${MP_JAIL_FINE} 元保釋出獄。`);
     events.push(...mpPay(room, playerId, MP_JAIL_FINE, null, names));
+    if (!p.bankrupt) events.push(`${names[playerId]} 付 ${MP_JAIL_FINE} 元保釋出獄。`);
     p.inJail = false;
     p.jailTurns = 0;
     room.pending = p.bankrupt ? 'build' : 'roll';
@@ -527,7 +536,7 @@ export function mpJailChoice(
   }
   p.jailTurns += 1;
   if (p.jailTurns >= 3) {
-    events.push(`蹲滿三回合，${names[playerId]} 付 ${MP_JAIL_FINE} 元出獄並前進。`);
+    events.push(`蹲滿三回合，${names[playerId]} 須付 ${MP_JAIL_FINE} 元出獄。`);
     events.push(...mpPay(room, playerId, MP_JAIL_FINE, null, names));
     p.inJail = false;
     p.jailTurns = 0;
@@ -558,7 +567,8 @@ export function mpProject(room: MpRoom, selfId: string): MpPublicState {
     turnCount: room.turnCount,
     turnLimit: MP_TURN_LIMIT[room.speed],
     winnerId: room.winnerId,
-    messages: room.messages.slice(-160),
+    nicknameByPlayerId: { ...room.nameSnapshot, ...Object.fromEntries(room.seats.map((s) => [s.playerId, s.nickname])) },
+    messages: room.messages.slice(-300),
     canStart: can.ok,
     startBlockReason: can.reason,
   };

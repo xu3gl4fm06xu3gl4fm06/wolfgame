@@ -151,8 +151,8 @@ test('前端合併去重與重連校準接線（靜態檢查）', () => {
   assert.match(app, /function mergeMessage/);
   assert.match(app, /typedSocket\.on\('uc_message', onUcMessage\)/);
   assert.match(app, /typedSocket\.on\('mp_message', onMpMessage\)/);
-  assert.match(app, /mergeMessage\(cur\.messages, m, 120\)/);
-  assert.match(app, /mergeMessage\(cur\.messages, m, 160\)/);
+  assert.match(app, /mergeMessage\(cur\.messages, m, 300\)/);
+  assert.match(app, /mergeMessage\(cur\.messages, m, 300\)/);
   const index = fs.readFileSync(path.join(ROOT, 'server', 'index.ts'), 'utf8');
   assert.doesNotMatch(index, /pushMessage\(state, msg\);\s*\n\s*broadcaster\.broadcast\(\);/,
     '純聊天路徑不可再全量 broadcast');

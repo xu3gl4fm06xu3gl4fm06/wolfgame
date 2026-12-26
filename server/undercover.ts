@@ -27,6 +27,8 @@ export interface UcRoom {
   notes: Record<string, string>;
   /** 本輪每位存活玩家的描述（公開資訊，供 AI 備援投票盤描述用）。 */
   descriptions: Record<string, string>;
+  /** EV：開局暱稱快照，結算後離座名字不變「玩家」。 */
+  nameSnapshot: Record<string, string>;
 }
 
 export function createUcRoom(): UcRoom {
@@ -34,7 +36,7 @@ export function createUcRoom(): UcRoom {
     phase: 'WAITING', seats: [], words: {}, undercoverIds: new Set(),
     civilianWord: '', undercoverWord: '', round: 0, describeQueue: [],
     describedIds: [], aliveIds: new Set(), revealed: {}, votes: {}, lastVotes: {},
-    pkCandidates: [], pkDone: false, winner: null, messages: [], notes: {}, descriptions: {},
+    pkCandidates: [], pkDone: false, winner: null, messages: [], notes: {}, descriptions: {}, nameSnapshot: {},
   };
 }
 
@@ -72,6 +74,7 @@ export function ucStart(room: UcRoom, rng: () => number = Math.random): void {
   room.round = 1;
   room.winner = null;
   room.notes = {};
+  room.nameSnapshot = Object.fromEntries(room.seats.map((s) => [s.playerId, s.nickname]));
   ucBeginDescribe(room);
 }
 
@@ -231,7 +234,9 @@ export function ucProject(room: UcRoom, selfId: string): UcPublicState {
           undercoverWord: room.undercoverWord,
         }
       : null,
-    messages: room.messages.slice(-120),
+    // EV：結算名字快照（含已離座者）；歷史投影上限對齊房間 300。
+    nicknameByPlayerId: { ...room.nameSnapshot, ...Object.fromEntries(room.seats.map((s) => [s.playerId, s.nickname])) },
+    messages: room.messages.slice(-300),
     canStart: can.ok,
     startBlockReason: can.reason,
   };

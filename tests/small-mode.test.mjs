@@ -410,8 +410,8 @@ test('SM-14 靜態檢查：UI 有輕量夜間/討論/秒數選擇，派對角色
   assert.ok(panel.includes('small-discuss-seconds'), '應有討論秒數選擇');
   assert.ok(panel.includes('SMALL_ONLY_ROLE_IDS'), '派對角色庫應過濾強盜/搗蛋鬼');
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes("emit('small_night_action'"), '對局頁應送夜間行動');
-  assert.ok(game.includes("emit('small_end_discussion'"), '主持人應可結束討論');
+  assert.ok(game.includes("emitWithAck(typedSocket, 'small_night_action'"), '對局頁應送夜間行動（EW：帶 ack）');
+  assert.ok(game.includes("emitWithAck(typedSocket, 'small_end_discussion'"), '主持人應可結束討論（EW：帶 ack）');
   assert.ok(game.includes('SMALL_DISCUSS') && game.includes('自由討論'));
   assert.ok(game.includes('smallFinalCenter'), '結算應顯示中央牌');
   const night = read('src/components/SmallNightPanel.tsx');

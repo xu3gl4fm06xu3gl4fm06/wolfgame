@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { MpPublicState } from '../../shared/types.js';
 import { MP_BOARD, MP_GROUP_NAMES, mpCanBuild } from '../../shared/monopolyBoard.js';
 import { typedSocket } from '../socket.js';
@@ -46,13 +46,15 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
   const [chat, setChat] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [resetSent, setResetSent] = useState(false); // CO 連點鎖
+  // EV：回大廳/下一局後解鎖，否則第二局結算按鈕永久 disabled（元件不卸載）。
+  useEffect(() => { if (state.phase !== 'GAME_OVER') setResetSent(false); }, [state.phase]);
   const hostSeat = state.seats.find((s) => s.isHost);
   const me = state.seats.find((s) => s.playerId === state.selfId);
   const isHost = me?.isHost === true;
   const myPlayer = state.players.find((p) => p.playerId === state.selfId);
   const current = state.seats.find((s) => s.playerId === state.currentPlayerId);
   const myTurn = state.phase === 'PLAYING' && state.currentPlayerId === state.selfId;
-  const names = new Map(state.seats.map((s) => [s.playerId, s.nickname]));
+  const names = new Map([...Object.entries(state.nicknameByPlayerId), ...state.seats.map((s) => [s.playerId, s.nickname] as const)]);
   const seatIdx = new Map(state.seats.map((s) => [s.playerId, s.index]));
   const bankrupt = new Set(state.players.filter((p) => p.bankrupt).map((p) => p.playerId));
   const pendingTile = state.pendingTile !== null ? MP_BOARD[state.pendingTile] : null;
@@ -63,8 +65,11 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
     : [];
 
   const ack = (r: { ok: boolean; error?: { message: string } } | undefined) => {
+    // EV：操作失敗解開再來一局連點鎖，否則按鈕永久停在「回大廳中…」。
+    if (r && !r.ok) setResetSent(false);
     setError(r && !r.ok ? r.error?.message ?? '操作失敗' : null);
   };
+  const ackErr = (m: string) => { setResetSent(false); setError(m); };
   const ime = useImeGuard();
   const queueSend = useQueuedSend(1050); // 小遊戲聊天節流 1 秒
   const sendChat = (e: FormEvent) => {
@@ -205,7 +210,7 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
             </p>
             {isHost ? (
               <button type="button" className="btn btn-primary" disabled={resetSent}
-                onClick={() => { if (resetSent) return; setResetSent(true); emitWithAck(typedSocket, 'mp_reset', ack, setError); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
+                onClick={() => { if (resetSent) return; setResetSent(true); emitWithAck(typedSocket, 'mp_reset', ack, ackErr); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
             ) : (
               <span className="dock-hint">等主持人「{hostSeat?.nickname ?? '主持人'}」回大廳再開一局</span>
             )}
