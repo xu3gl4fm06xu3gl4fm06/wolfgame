@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { socket, typedSocket } from './socket.js';
+import { socket, typedSocket, forceReconnect } from './socket.js';
+import { ackOnce } from './ackUx.js';
 import { playSfx } from './audio.js';
 import { setBgmScene, stopBgm } from './bgm.js';
 import type {
@@ -35,6 +36,7 @@ import ThemePicker from './components/ThemePicker.js';
 import BgmControl from './components/BgmControl.js';
 import ConnectionBanner from './components/ConnectionBanner.js';
 import { Snowfall } from './components/Christmas.js';
+import { IconClose } from './components/Icons.js';
 import Lobby from './views/Lobby.js';
 import Game from './views/Game.js';
 import GameHub from './views/GameHub.js';
@@ -131,6 +133,33 @@ export default function App() {
     window.setTimeout(() => setToast((cur) => (cur === m ? null : cur)), 4000);
   }, []);
 
+  // EJ：操作錯誤橫幅原本永遠不清（小遊戲畫面連 state 校準都不清）、也關不掉，
+  // 舊錯誤一直掛著像還在發生。showError 6 秒自動消失＋可手動關；
+  // 登入/session 類持久錯誤仍用 setErrorMsg 直接設定（不自動消失）。
+  const errorTimerRef = useRef<number | null>(null);
+  const showError = useCallback((msg: string) => {
+    setErrorMsg(msg);
+    if (errorTimerRef.current !== null) window.clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = window.setTimeout(() => {
+      errorTimerRef.current = null;
+      setErrorMsg((cur) => (cur === msg ? null : cur));
+    }, 6000);
+  }, []);
+  const clearError = useCallback(() => {
+    if (errorTimerRef.current !== null) window.clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = null;
+    setErrorMsg(null);
+  }, []);
+  // EJ：ack 操作共用守衛——未連線不送（socket.io 會 buffer 到重連後才執行過期操作），
+  // 已送出但 8 秒沒 ack 提示逾時，不再無聲卡住。
+  const ackGuard = useCallback(<T,>(cb: (ack: T | undefined) => void, label: string) => {
+    if (!socket.connected) {
+      showError('目前斷線，恢復連線後再操作');
+      return null;
+    }
+    return ackOnce<T>(cb, () => showError(`${label}沒有回應，請確認連線後再試一次`));
+  }, [showError]);
+
   // 主動離房／被踢／關房的共同收尾：清本地狀態、回登入頁、清 cookie、主動斷線。
   // intentionalDisconnect 讓 onDisconnect 不會誤顯示「連線已中斷」。
   const resetToEntry = useCallback(
@@ -184,12 +213,16 @@ export default function App() {
     async (nickname: string, password: string): Promise<LoginResult> => {
       setAuth('loggingIn');
       setErrorMsg(null);
+      // EJ：登入 fetch 原本無逾時，伺服器冷啟動/網路卡住時「登入中…」永遠轉。
+      const ctrl = new AbortController();
+      const loginTimer = window.setTimeout(() => ctrl.abort(), 30000);
       try {
         const res = await fetch('/api/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ password, nickname }),
           credentials: 'same-origin',
+          signal: ctrl.signal,
         });
         if (!res.ok) {
           let body: { message?: string } | null = null;
@@ -213,57 +246,69 @@ export default function App() {
           socket.connect();
         }
         return { ok: true };
-      } catch {
+      } catch (e) {
         setAuth('idle');
-        return { ok: false, message: '無法連線至伺服器，請稍後再試' };
+        return {
+          ok: false,
+          message: e instanceof DOMException && e.name === 'AbortError'
+            ? '伺服器回應太慢（可能正在喚醒），請再試一次'
+            : '無法連線至伺服器，請稍後再試',
+        };
+      } finally {
+        window.clearTimeout(loginTimer);
       }
     },
     [setAuth],
   );
 
   const handleCloseRoom = useCallback(() => {
-    typedSocket.emit('close_room', (ack) => {
+    const cb = ackGuard<{ ok: boolean; error?: { message: string } }>((ack) => {
       // 成功時伺服端會廣播 room_closed，由 onRoomClosed 統一收尾。
-      if (!ack?.ok) setErrorMsg(ack?.error?.message ?? '無法關閉房間，請稍後再試');
-    });
-  }, []);
+      if (!ack?.ok) showError(ack?.error?.message ?? '無法關閉房間，請稍後再試');
+    }, '關閉房間');
+    if (cb) typedSocket.emit('close_room', cb);
+  }, [ackGuard, showError]);
 
   // 遊戲室層登出：唯一會回登入頁的離開。
   const handleLeaveRoom = useCallback(() => {
-    typedSocket.emit('leave_room', (ack) => {
+    const cb = ackGuard<{ ok: boolean; error?: { message: string } }>((ack) => {
       if (ack?.ok) {
         resetToEntry('你已登出遊戲室');
       } else {
-        setErrorMsg(ack?.error?.message ?? '無法登出，請稍後再試');
+        showError(ack?.error?.message ?? '無法登出，請稍後再試');
       }
-    });
-  }, [resetToEntry]);
+    }, '登出');
+    if (cb) typedSocket.emit('leave_room', cb);
+  }, [resetToEntry, ackGuard, showError]);
 
   // 狼人殺層離開：釋放座位、保留登入，回遊戲選擇頁。
   const handleLeaveWolf = useCallback(() => {
-    typedSocket.emit('leave_wolf', (ack) => {
+    const cb = ackGuard<{ ok: boolean; error?: { message: string } }>((ack) => {
       if (ack?.ok) {
         enteredWolfRef.current = false; setEnteredWolf(false);
         autoSeatedRef.current = false; autoReadyRef.current = false;
         setView('hub');
       } else {
-        setErrorMsg(ack?.error?.message ?? '無法離開狼人殺，請稍後再試');
+        showError(ack?.error?.message ?? '無法離開狼人殺，請稍後再試');
       }
-    });
-  }, []);
+    }, '離開狼人殺');
+    if (cb) typedSocket.emit('leave_wolf', cb);
+  }, [ackGuard, showError]);
 
   const handleLeaveMini = useCallback((game: 'undercover' | 'monopoly') => {
-    typedSocket.emit(game === 'undercover' ? 'uc_leave' : 'mp_leave', (ack) => {
+    const cb = ackGuard<{ ok: boolean; error?: { message: string } }>((ack) => {
       if (ack?.ok) { clearMiniState(game); setView('hub'); }
-      else setErrorMsg(ack?.error?.message ?? '無法離開，請稍後再試');
-    });
-  }, [clearMiniState]);
+      else showError(ack?.error?.message ?? '無法離開，請稍後再試');
+    }, '離開');
+    if (cb) typedSocket.emit(game === 'undercover' ? 'uc_leave' : 'mp_leave', cb);
+  }, [clearMiniState, ackGuard, showError]);
 
   const handleKickPlayer = useCallback((playerId: string) => {
-    typedSocket.emit('kick_player', { playerId }, (ack) => {
-      if (!ack?.ok) setErrorMsg(ack?.error?.message ?? '無法踢出成員，請稍後再試');
-    });
-  }, []);
+    const cb = ackGuard<{ ok: boolean; error?: { message: string } }>((ack) => {
+      if (!ack?.ok) showError(ack?.error?.message ?? '無法踢出成員，請稍後再試');
+    }, '踢出成員');
+    if (cb) typedSocket.emit('kick_player', { playerId }, cb);
+  }, [ackGuard, showError]);
 
   useEffect(() => {
     const onConnect = () => {
@@ -274,8 +319,16 @@ export default function App() {
       typedSocket.emit('join', {});
     };
 
-    const onDisconnect = () => {
+    const onDisconnect = (reason?: string) => {
       setConnected(false);
+      // EJ：伺服器主動切斷（io server disconnect）時 socket.io 不會自動重連，
+      // 舊版橫幅寫「重新連線中」其實永遠不會連。非主動離開就主動重連一次，
+      // session 已失效時 join_failed 會把人送回登入頁講清楚，不卡在假重連。
+      if (reason === 'io server disconnect' && !intentionalDisconnectRef.current
+        && !pendingReconnectRef.current && joinedRef.current) {
+        wasDisconnectedRef.current = true;
+        window.setTimeout(() => forceReconnect(), 1000);
+      }
       // 登入成功後「等 disconnect 再 connect」：此處才真正重新連線，不連續呼叫。
       if (pendingReconnectRef.current) {
         pendingReconnectRef.current = false;
@@ -474,12 +527,14 @@ export default function App() {
     };
 
     const onUcState = (p: UcPublicState) => {
+      clearError(); // EJ：小遊戲全量校準也要清舊錯誤（舊版只有狼人殺 applyState 清）
       if (typeof p.stateSeq === 'number') ucSeqRef.current = p.stateSeq;
       ucRef.current = p;
       setUcState(p);
       checkHostTransfer('undercover', p.seats, p.selfId, p.seats.some((x) => x.playerId === p.selfId));
     };
     const onMpState = (p: MpPublicState) => {
+      clearError();
       if (typeof p.stateSeq === 'number') mpSeqRef.current = p.stateSeq;
       mpRef.current = p;
       setMpState(p);
@@ -525,7 +580,7 @@ export default function App() {
     };
 
     const onError = (p: ErrorPayload) => {
-      setErrorMsg(p.message || '發生錯誤');
+      showError(p.message || '發生錯誤');
     };
 
     const onMessage = (m: ChatMessage) => {
@@ -538,7 +593,8 @@ export default function App() {
       const next = { ...cur, messages };
       stateRef.current = next;
       setState(next);
-      playSfx('message');
+      // EK：自己送的訊息與系統公告不叮（公告另有階段音效），只提醒別人講話。
+      if (m.senderId !== null && m.senderId !== cur.self.playerId) playSfx('message');
     };
 
     const onUcMessage = (m: MiniMessage) => {
@@ -549,7 +605,7 @@ export default function App() {
       const next = { ...cur, messages };
       ucRef.current = next;
       setUcState(next);
-      playSfx('message');
+      if (m.senderId !== null && m.senderId !== cur.selfId && !m.system) playSfx('message');
     };
     const onMpMessage = (m: MiniMessage) => {
       const cur = mpRef.current;
@@ -559,7 +615,7 @@ export default function App() {
       const next = { ...cur, messages };
       mpRef.current = next;
       setMpState(next);
-      playSfx('message');
+      if (m.senderId !== null && m.senderId !== cur.selfId && !m.system) playSfx('message');
     };
 
     const onPhaseChanged = () => {
@@ -637,7 +693,7 @@ export default function App() {
       typedSocket.off('mini_closed', onMiniClosed);
       typedSocket.off('mini_kicked', onMiniKicked);
     };
-  }, [showToast, setAuth, resetToEntry, clearMiniState]);
+  }, [showToast, setAuth, resetToEntry, clearMiniState, showError, clearError]);
 
   // CJ：重連次數（Socket.IO manager 事件）與瀏覽器離線/恢復。
   // 網路恢復時主動 connect，不等退避計時慢慢爬。
@@ -646,15 +702,31 @@ export default function App() {
     socket.io.on('reconnect_attempt', onAttempt);
     const onOnline = () => {
       setBrowserOnline(true);
-      if (!socket.connected) socket.connect();
+      if (!socket.connected) forceReconnect();
     };
     const onOffline = () => setBrowserOnline(false);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    // EJ：手機切背景/鎖屏回來，socket 可能已是殭屍連線（connected=true 但收不到東西）
+    // 或已斷線但退避計時被凍結。回前景：未連線立刻重連；已連線要求全量校準，
+    // 漏掉的 patch/階段變化一次補齊。5 秒節流避免 focus+visibility 連發。
+    let lastForegroundAt = 0;
+    const onForeground = () => {
+      if (document.visibilityState !== 'visible' || !joinedRef.current) return;
+      const now = Date.now();
+      if (now - lastForegroundAt < 5000) return;
+      lastForegroundAt = now;
+      if (!socket.connected) forceReconnect();
+      else typedSocket.emit('request_state');
+    };
+    document.addEventListener('visibilitychange', onForeground);
+    window.addEventListener('pageshow', onForeground);
     return () => {
       socket.io.off('reconnect_attempt', onAttempt);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onForeground);
+      window.removeEventListener('pageshow', onForeground);
     };
   }, []);
 
@@ -666,6 +738,17 @@ export default function App() {
     }, HEARTBEAT_MS);
     return () => window.clearInterval(id);
   }, [connected, state?.phase]);
+
+  // EJ：joining watchdog——連線成功但 joined/join_failed 都沒來（伺服器忙/封包遺失）
+  // 時舊版「登入中…」永遠轉。20 秒後先解除 busy 並提示；之後真的 joined 仍會正常進房。
+  useEffect(() => {
+    if (authPhase !== 'joining') return;
+    const id = window.setTimeout(() => {
+      setAuth('idle');
+      setErrorMsg('加入房間逾時，請確認連線後再試一次');
+    }, 20000);
+    return () => window.clearTimeout(id);
+  }, [authPhase, setAuth]);
 
   const [showCopyright, setShowCopyright] = useState(false);
 
@@ -763,12 +846,15 @@ export default function App() {
     );
   }
 
-  // CJ：座位保留說明照實際規則講：對局中保留＋AI 接管；等待大廳斷線座位會釋放（V17 補號）。
+  // CJ/EJ：座位保留說明照實際規則講：對局中保留＋AI 接管；等待/結算 CV 起
+  // 保留 30 秒（舊文案還寫立即釋放，已與程式不符）；hub 未入座只講自動接回。
   const inMiniGame = (view === 'undercover' && ucState !== null && ucState.phase !== 'WAITING' && ucState.phase !== 'GAME_OVER')
     || (view === 'monopoly' && mpState !== null && mpState.phase !== 'WAITING' && mpState.phase !== 'GAME_OVER');
   const seatNote = (view === 'game' || inMiniGame)
     ? '座位保留，AI 接管中'
-    : '大廳座位可能已釋放，重連後重新入座';
+    : view === 'hub'
+      ? '重連後自動接回'
+      : '等待座位保留 30 秒，逾時釋放';
 
   return (
     <div className="app-root">
@@ -778,17 +864,22 @@ export default function App() {
           status={browserOnline ? 'reconnecting' : 'offline'}
           attempt={connAttempt}
           seatNote={seatNote}
-          onRetry={() => { if (!socket.connected) socket.connect(); }}
+          onRetry={() => forceReconnect()}
         />
       )}
-      {errorMsg && <div className="error-banner">{errorMsg}</div>}
+      {errorMsg && (
+        <div className="error-banner" role="alert">
+          <span>{errorMsg}</span>
+          <button type="button" className="error-banner-close" aria-label="關閉錯誤提示" onClick={clearError}><IconClose /></button>
+        </div>
+      )}
       {renderToast}
       <div className="view-slot">
         {view === 'hub' ? (
           <GameHub
             state={state}
             onEnterWolf={() => {
-              typedSocket.emit('enter_wolf', (ack) => {
+              const enterCb = ackGuard<{ ok: boolean; error?: { message: string } }>((ack) => {
                 if (ack?.ok) {
                   // DT：進狼人殺已釋放小遊戲等待座位，清殘留；對局中的不動。
                   if (!ucState || ucState.phase === 'WAITING' || ucState.phase === 'GAME_OVER') clearMiniState('undercover');
@@ -798,25 +889,28 @@ export default function App() {
                 } else {
                   showToast({ channel: 'system_log', senderId: null, nickname: '狼人殺', text: ack?.error?.message ?? '遊戲進行中', ts: Date.now() });
                 }
-              });
+              }, '進入狼人殺');
+              if (enterCb) typedSocket.emit('enter_wolf', enterCb);
             }}
             onEnterUndercover={() => {
-              typedSocket.emit('uc_enter', (ack) => {
+              const ucCb = ackGuard<{ ok: boolean; error?: { message: string } }>((ack) => {
                 if (ack?.ok) {
                   if (!mpState || mpState.phase === 'WAITING' || mpState.phase === 'GAME_OVER') clearMiniState('monopoly');
                   setView('undercover');
                 }
                 else showToast({ channel: 'system_log', senderId: null, nickname: '誰是臥底', text: ack?.error?.message ?? '對局進行中', ts: Date.now() });
-              });
+              }, '進入誰是臥底');
+              if (ucCb) typedSocket.emit('uc_enter', ucCb);
             }}
             onEnterMonopoly={() => {
-              typedSocket.emit('mp_enter', (ack) => {
+              const mpCb = ackGuard<{ ok: boolean; error?: { message: string } }>((ack) => {
                 if (ack?.ok) {
                   if (!ucState || ucState.phase === 'WAITING' || ucState.phase === 'GAME_OVER') clearMiniState('undercover');
                   setView('monopoly');
                 }
                 else showToast({ channel: 'system_log', senderId: null, nickname: '大富翁', text: ack?.error?.message ?? '對局進行中', ts: Date.now() });
-              });
+              }, '進入大富翁');
+              if (mpCb) typedSocket.emit('mp_enter', mpCb);
             }}
             onLeaveRoom={handleLeaveRoom}
             onShowCopyright={() => setShowCopyright(true)}

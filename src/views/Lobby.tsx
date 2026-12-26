@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LightString } from '../components/Christmas.js';
 import { typedSocket } from '../socket.js';
+import { emitWithAck } from '../ackUx.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import type { GameConfig, PublicSeat, PublicState, SkillAck } from '../../shared/types.js';
 import ConfigPanel from '../components/ConfigPanel.js';
@@ -117,9 +118,9 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   const designateSubstitute = () => {
     if (!substitutePick) return;
     setSubstituteError(null);
-    typedSocket.emit('designate_substitute', { playerId: substitutePick }, (ack: SkillAck | undefined) => {
+    emitWithAck(typedSocket, 'designate_substitute', { playerId: substitutePick }, (ack: SkillAck | undefined) => {
       if (ack && !ack.ok) setSubstituteError(ack.error?.message ?? '無法指定替補，請稍後再試');
-    });
+    }, setSubstituteError);
   };
 
   const confirmClose = () => {

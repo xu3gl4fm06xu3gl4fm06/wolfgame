@@ -2,6 +2,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import type { MpPublicState } from '../../shared/types.js';
 import { MP_BOARD, MP_GROUP_NAMES, mpCanBuild } from '../../shared/monopolyBoard.js';
 import { typedSocket } from '../socket.js';
+import { emitWithAck } from '../ackUx.js';
 import MiniShell from '../components/MiniShell.js';
 import LazyDocOverlay from '../components/LazyDocOverlay.js';
 import { cls } from '../helpers.js';
@@ -100,10 +101,10 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
         activeIds={state.phase === 'PLAYING' && state.currentPlayerId ? new Set([state.currentPlayerId]) : undefined}
         isHost={isHost}
         canKick={state.phase === 'WAITING'}
-        onKick={(s) => typedSocket.emit('mp_kick', { playerId: s.playerId }, ack)}
+        onKick={(s) => emitWithAck(typedSocket, 'mp_kick', { playerId: s.playerId }, ack, setError)}
         onBackToHub={onBackToHub}
         onLeave={onLeave}
-        onCloseRoom={() => typedSocket.emit('mp_close', ack)}
+        onCloseRoom={() => emitWithAck(typedSocket, 'mp_close', ack, setError)}
         onShowManual={() => setShowManual(true)}
         muteButton={muteButton}
       >
@@ -137,10 +138,10 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
               </button>
               {isHost && (
                 <>
-                  <button type="button" className="btn" onClick={() => typedSocket.emit('mp_fill_ai', ack)}>AI 補位</button>
-                  <button type="button" className="btn btn-ghost" onClick={() => typedSocket.emit('mp_clear_ai', ack)}>移除 AI</button>
+                  <button type="button" className="btn" onClick={() => emitWithAck(typedSocket, 'mp_fill_ai', ack, setError)}>AI 補位</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => emitWithAck(typedSocket, 'mp_clear_ai', ack, setError)}>移除 AI</button>
                   <button type="button" className="btn btn-primary" disabled={!state.canStart}
-                    onClick={() => typedSocket.emit('mp_start', ack)}>開局</button>
+                    onClick={() => emitWithAck(typedSocket, 'mp_start', ack, setError)}>開局</button>
                 </>
               )}
             </div>
@@ -152,19 +153,19 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
             <div className="dock-actions dock-main-actions">
               {state.pending === 'roll' && (
                 <button type="button" className="btn btn-primary mp-roll-btn"
-                  onClick={() => typedSocket.emit('mp_roll', ack)}>擲骰子</button>
+                  onClick={() => emitWithAck(typedSocket, 'mp_roll', ack, setError)}>擲骰子</button>
               )}
               {state.pending === 'jail' && (
                 <>
                   <p className="dock-prompt">你在監獄（已蹲 {myPlayer?.jailTurns ?? 0} 回合，蹲滿三回合強制付費出獄），選一個出獄方式：{(myPlayer?.money ?? 0) < 500 ? '現金不足 500 元，付保釋會自動變賣房子／地產。' : ''}</p>
                   <button type="button" className="btn btn-primary"
-                    onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'pay' }, ack)}>付 500 元保釋</button>
+                    onClick={() => emitWithAck(typedSocket, 'mp_jail_choice', { choice: 'pay' }, ack, setError)}>付 500 元保釋</button>
                   {(myPlayer?.jailFreeCards ?? 0) > 0 && (
                     <button type="button" className="btn"
-                      onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'card' }, ack)}>用出獄卡（{myPlayer!.jailFreeCards} 張）</button>
+                      onClick={() => emitWithAck(typedSocket, 'mp_jail_choice', { choice: 'card' }, ack, setError)}>用出獄卡（{myPlayer!.jailFreeCards} 張）</button>
                   )}
                   <button type="button" className="btn btn-ghost"
-                    onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'roll' }, ack)}>擲雙骰碰運氣</button>
+                    onClick={() => emitWithAck(typedSocket, 'mp_jail_choice', { choice: 'roll' }, ack, setError)}>擲雙骰碰運氣</button>
                 </>
               )}
               {state.pending === 'buy' && pendingTile && (
@@ -173,9 +174,9 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
                     「{pendingTile.name}」{pendingTile.group ? `（${MP_GROUP_NAMES[pendingTile.group]}色組）` : ''}售價 {pendingTile.price} 元（你現金 {myPlayer?.money ?? 0} 元），買嗎？
                   </p>
                   <button type="button" className="btn btn-primary"
-                    onClick={() => typedSocket.emit('mp_buy', { buy: true }, ack)}>買下</button>
+                    onClick={() => emitWithAck(typedSocket, 'mp_buy', { buy: true }, ack, setError)}>買下</button>
                   <button type="button" className="btn btn-ghost"
-                    onClick={() => typedSocket.emit('mp_buy', { buy: false }, ack)}>不買</button>
+                    onClick={() => emitWithAck(typedSocket, 'mp_buy', { buy: false }, ack, setError)}>不買</button>
                 </>
               )}
               {state.pending === 'build' && (
@@ -183,12 +184,12 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
                   <p className="dock-prompt">{buildable.length > 0 ? '可以蓋房（可連蓋多棟），好了就結束回合。' : '這一回合到這裡，結束回合吧。'}</p>
                   {buildable.map((t) => (
                     <button key={t.index} type="button" className="btn mp-build-btn"
-                      onClick={() => typedSocket.emit('mp_build', { tileIndex: t.index }, ack)}>
+                      onClick={() => emitWithAck(typedSocket, 'mp_build', { tileIndex: t.index }, ack, setError)}>
                       在「{t.name}」蓋房（{t.houseCost} 元）
                     </button>
                   ))}
                   <button type="button" className="btn btn-primary"
-                    onClick={() => typedSocket.emit('mp_end_turn', ack)}>結束回合</button>
+                    onClick={() => emitWithAck(typedSocket, 'mp_end_turn', ack, setError)}>結束回合</button>
                 </>
               )}
             </div>
@@ -204,7 +205,7 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
             </p>
             {isHost ? (
               <button type="button" className="btn btn-primary" disabled={resetSent}
-                onClick={() => { if (resetSent) return; setResetSent(true); typedSocket.emit('mp_reset', ack); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
+                onClick={() => { if (resetSent) return; setResetSent(true); emitWithAck(typedSocket, 'mp_reset', ack, setError); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
             ) : (
               <span className="dock-hint">等主持人「{hostSeat?.nickname ?? '主持人'}」回大廳再開一局</span>
             )}

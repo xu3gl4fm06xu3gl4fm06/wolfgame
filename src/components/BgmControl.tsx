@@ -109,6 +109,11 @@ export default function BgmControl({ label = 'BGM' }: { label?: string }) {
               step={1}
               value={percent}
               aria-label={`${label} 音量百分比`}
+              aria-valuetext={silent ? '靜音' : `${percent}%`}
+              style={{
+                // EK：已填比例上色，滑桿位置不用讀數字也看得懂；靜音時整條不填。
+                background: `linear-gradient(to right, var(--primary) 0 ${silent ? 0 : percent}%, var(--panel-2) ${silent ? 0 : percent}% 100%) center / 100% 12px no-repeat`,
+              }}
               onPointerDown={() => { slideStartRef.current = volume; }}
               onFocus={() => { slideStartRef.current = volume; }}
               onChange={(e) => onSlide(Number(e.target.value) / 100)}

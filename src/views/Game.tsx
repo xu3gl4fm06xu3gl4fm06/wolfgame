@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LightString } from '../components/Christmas.js';
 import { typedSocket } from '../socket.js';
+import { emitWithAck } from '../ackUx.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import { ROLE_BY_ID } from '../../shared/constants.js';
 import type { PublicState, Phase, SkillAck, SmallNightActionPayload } from '../../shared/types.js';
@@ -74,12 +75,19 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   useEffect(() => {
     const prev = sfxRef.current;
     if (phase !== prev.phase) {
-      if (NIGHT_PHASES.includes(phase)) playSfx('night');
+      // EK：夜晚子階段（獄卒→守衛→狼→女巫→預言家）只在入夜那一刻響一次，
+      // 舊版每進一個子階段就重播整段夜晚音效，連疊五次。
+      if (NIGHT_PHASES.includes(phase) && !NIGHT_PHASES.includes(prev.phase)) playSfx('night');
       else if (phase === 'DAWN') playSfx('dawn');
       else if (VOTE_PHASES.includes(phase)) playSfx('vote');
     }
     if (state.currentSpeakerId !== prev.speaker && state.currentSpeakerId === self.playerId) playSfx('yourTurn');
-    if (state.winner !== null && prev.winner === null) playSfx('win');
+    if (state.winner !== null && prev.winner === null) {
+      // EK：輸了不要播勝利音。狼陣營看 winner==='wolf'，其餘陣營看 'good'；平手不播。
+      const camp = self.role ? ROLE_BY_ID[self.role].camp : null;
+      const won = (camp === 'wolf' && state.winner === 'wolf') || (camp !== null && camp !== 'wolf' && state.winner === 'good');
+      if (state.winner !== 'draw') playSfx(won ? 'win' : 'lose');
+    }
     // 訊息音效由 App 的 message 事件統一播放，這裡不再重複播一次。
     sfxRef.current = { phase, speaker: state.currentSpeakerId, winner: state.winner, msgs: state.messages.length };
   }, [phase, state.currentSpeakerId, state.winner, state.messages.length, self.playerId]);
@@ -162,28 +170,28 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   };
 
   const cupidLink = (firstId: string, secondId: string) => {
-    typedSocket.emit('cupid_link', { firstId, secondId }, handleSkillAck);
+    emitWithAck(typedSocket, 'cupid_link', { firstId, secondId }, handleSkillAck, setSkillError);
   };
 
   const knightDuel = (targetId: string) => {
     if (skillSentToken === state.phaseToken) return;
     setSkillSentToken(state.phaseToken);
     setSkillError(null);
-    typedSocket.emit('knight_duel', { targetId }, handleSkillAck);
+    emitWithAck(typedSocket, 'knight_duel', { targetId }, handleSkillAck, (m) => { setSkillSentToken(null); setSkillError(m); });
   };
 
   const elderSilence = (targetId: string) => {
     if (skillSentToken === state.phaseToken) return;
     setSkillSentToken(state.phaseToken);
     setSkillError(null);
-    typedSocket.emit('elder_silence', { targetId }, handleSkillAck);
+    emitWithAck(typedSocket, 'elder_silence', { targetId }, handleSkillAck, (m) => { setSkillSentToken(null); setSkillError(m); });
   };
 
   const whiteWolfExplode = (targetId: string | null) => {
     if (skillSentToken === state.phaseToken) return;
     setSkillSentToken(state.phaseToken);
     setSkillError(null);
-    typedSocket.emit('white_wolf_explode', { targetId }, handleSkillAck);
+    emitWithAck(typedSocket, 'white_wolf_explode', { targetId }, handleSkillAck, (m) => { setSkillSentToken(null); setSkillError(m); });
   };
 
   // 幽靈私聊：發起（本局一次）與回話（僅伺服端裁剪給兩人的會話可見）。
@@ -193,9 +201,9 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   const startGhostTalk = () => {
     if (!ghostPick) return;
     setGhostError(null);
-    typedSocket.emit('ghost_talk', { targetId: ghostPick }, (ack: SkillAck | undefined) => {
+    emitWithAck(typedSocket, 'ghost_talk', { targetId: ghostPick }, (ack: SkillAck | undefined) => {
       if (ack && !ack.ok) setGhostError(ack.error?.message ?? '無法發起私聊，請稍後再試');
-    });
+    }, setGhostError);
   };
 
   const sendGhostReply = (e: FormEvent) => {

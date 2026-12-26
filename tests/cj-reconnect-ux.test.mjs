@@ -18,7 +18,7 @@ test('CJ-1 斷線走專用橫幅（非紅字錯誤），含次數/座位說明/�
   assert.ok(app.includes("socket.io.on('reconnect_attempt'"), '顯示重連次數');
   assert.ok(app.includes("window.addEventListener('online'"), '網路恢復主動重連');
   assert.ok(app.includes('座位保留，AI 接管中'), '對局座位保留說明');
-  assert.ok(app.includes('大廳座位可能已釋放，重連後重新入座'), '大廳座位說明照 V17 規則');
+  assert.ok(app.includes('等待座位保留 30 秒，逾時釋放'), '大廳座位說明照 CV 30 秒寬限規則');
   assert.ok(app.includes('已重新連線，座位已接回'), '重連成功提示');
   const banner = read('src/components/ConnectionBanner.tsx');
   assert.ok(banner.includes('role="status"') && banner.includes('aria-live="polite"'), '橫幅 aria-live');

@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import type { UcPublicState } from '../../shared/types.js';
 import { typedSocket } from '../socket.js';
+import { emitWithAck } from '../ackUx.js';
 import MiniShell from '../components/MiniShell.js';
 import LazyDocOverlay from '../components/LazyDocOverlay.js';
 import { chatInputProps, useImeGuard, useQueuedSend } from '../inputUx.js';
@@ -37,7 +38,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
     e.preventDefault();
     if (ime.shouldBlockSubmit()) return;
     if (!text.trim()) return;
-    typedSocket.emit('uc_describe', { text: text.trim() }, ack);
+    emitWithAck(typedSocket, 'uc_describe', { text: text.trim() }, ack, setError);
     setText('');
   };
   const sendChat = (e: FormEvent) => {
@@ -73,17 +74,17 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
           if (voting && state.votedIds.includes(s.playerId)) return '已投票';
           return alive.has(s.playerId) ? '存活' : null;
         }}
-        onPickSeat={(s) => typedSocket.emit('uc_vote', { targetId: s.playerId }, ack)}
+        onPickSeat={(s) => emitWithAck(typedSocket, 'uc_vote', { targetId: s.playerId }, ack, setError)}
         pickable={(s) => voting && !iVoted && alive.has(state.selfId) && alive.has(s.playerId)
           && s.playerId !== state.selfId
           && (state.phase !== 'PK_VOTE' || state.pkCandidates.includes(s.playerId))}
         activeIds={state.currentSpeakerId ? new Set([state.currentSpeakerId]) : undefined}
         isHost={isHost}
         canKick={state.phase === 'WAITING'}
-        onKick={(s) => typedSocket.emit('uc_kick', { playerId: s.playerId }, ack)}
+        onKick={(s) => emitWithAck(typedSocket, 'uc_kick', { playerId: s.playerId }, ack, setError)}
         onBackToHub={onBackToHub}
         onLeave={onLeave}
-        onCloseRoom={() => typedSocket.emit('uc_close', ack)}
+        onCloseRoom={() => emitWithAck(typedSocket, 'uc_close', ack, setError)}
         onShowManual={() => setShowManual(true)}
         muteButton={muteButton}
       >
@@ -101,10 +102,10 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
               </button>
               {isHost && (
                 <>
-                  <button type="button" className="btn" onClick={() => typedSocket.emit('uc_fill_ai', ack)}>AI 補位</button>
-                  <button type="button" className="btn btn-ghost" onClick={() => typedSocket.emit('uc_clear_ai', ack)}>移除 AI</button>
+                  <button type="button" className="btn" onClick={() => emitWithAck(typedSocket, 'uc_fill_ai', ack, setError)}>AI 補位</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => emitWithAck(typedSocket, 'uc_clear_ai', ack, setError)}>移除 AI</button>
                   <button type="button" className="btn btn-primary" disabled={!state.canStart}
-                    onClick={() => typedSocket.emit('uc_start', ack)}>開局</button>
+                    onClick={() => emitWithAck(typedSocket, 'uc_start', ack, setError)}>開局</button>
                 </>
               )}
             </div>
@@ -133,7 +134,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
             </p>
             {alive.has(state.selfId) && !iVoted && (
               <button type="button" className="btn btn-ghost"
-                onClick={() => typedSocket.emit('uc_vote', { targetId: null }, ack)}>棄票</button>
+                onClick={() => emitWithAck(typedSocket, 'uc_vote', { targetId: null }, ack, setError)}>棄票</button>
             )}
           </div>
         )}
@@ -146,7 +147,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
             </p>
             {isHost ? (
               <button type="button" className="btn btn-primary" disabled={resetSent}
-                onClick={() => { if (resetSent) return; setResetSent(true); typedSocket.emit('uc_reset', ack); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
+                onClick={() => { if (resetSent) return; setResetSent(true); emitWithAck(typedSocket, 'uc_reset', ack, setError); }}>{resetSent ? '回大廳中…' : '回大廳再開一局'}</button>
             ) : (
               <span className="dock-hint">等主持人「{hostSeat?.nickname ?? '主持人'}」回大廳再開一局</span>
             )}

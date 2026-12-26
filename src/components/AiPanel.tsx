@@ -2,6 +2,7 @@
 // 只列出角色顯示名（不含任何 prompt）；實際行動全部由伺服端代為執行。
 import { useEffect, useRef, useState } from 'react';
 import { typedSocket } from '../socket.js';
+import { emitWithAck } from '../ackUx.js';
 import type { PublicState } from '../../shared/types.js';
 import { MAX_PLAYERS, SMALL_MAX_PLAYERS } from '../../shared/constants.js';
 
@@ -55,7 +56,7 @@ export default function AiPanel({ state, readOnly }: Props) {
 
   const fill = (ids: string[] | undefined) => {
     startBusy();
-    typedSocket.emit('fill_ai', ids ? { personaIds: ids } : {}, (ack) => {
+    emitWithAck(typedSocket, 'fill_ai', ids ? { personaIds: ids } : {}, (ack: { ok: boolean; error?: { message: string } } | undefined) => {
       stopBusy();
       if (ack?.ok) {
         setMsg({ ok: true, text: '已加入 AI 陪玩' });
@@ -63,18 +64,18 @@ export default function AiPanel({ state, readOnly }: Props) {
       } else {
         setMsg({ ok: false, text: ack?.error?.message ?? '加入失敗' });
       }
-    });
+    }, (m: string) => { stopBusy(); setMsg({ ok: false, text: m }); });
   };
 
   const clear = () => {
     if (!window.confirm(`確定移除全部 ${aiSeats} 位 AI？真人座位不受影響。`)) return;
     startBusy();
-    typedSocket.emit('clear_ai', (ack) => {
+    emitWithAck(typedSocket, 'clear_ai', (ack: { ok: boolean; error?: { message: string } } | undefined) => {
       stopBusy();
       setMsg(ack?.ok
         ? { ok: true, text: '已移除全部 AI' }
         : { ok: false, text: ack?.error?.message ?? '移除失敗' });
-    });
+    }, (m: string) => { stopBusy(); setMsg({ ok: false, text: m }); });
   };
 
   return (

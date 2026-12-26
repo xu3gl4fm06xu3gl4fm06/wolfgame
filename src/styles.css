@@ -3139,3 +3139,10 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 }
 .feed-earlier-btn:active { transform: scale(.96); }
 .ghost-feed .feed-earlier-btn { display: block; margin: 0 auto 6px; }
+
+/* EJ：錯誤橫幅可關閉（舊版關不掉、一直掛著） */
+.error-banner { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.error-banner-close {
+  flex: none; width: 28px; height: 28px; border: none; border-radius: 8px;
+  background: rgba(255,255,255,.22); color: inherit; font-weight: 800; cursor: pointer;
+}

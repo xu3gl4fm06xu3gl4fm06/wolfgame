@@ -4,7 +4,7 @@
 //   - wolfGame  ：狼人殺對局原本第 1 首（bgm-main.mp3），音量基準照舊。
 // 曲名／作者／來源／授權見 src/content/copyright.md。
 // 登入頁不播；回到輸入密碼畫面立即停止；音量滑桿與靜音共用同一設定。
-import { subscribeMuted, getMuted } from './audio.js';
+import { subscribeMuted, getMuted, setMuted } from './audio.js';
 import { isChristmasSeason } from './theme.js';
 
 export type BgmScene = 'none' | 'hub' | 'wolfLobby' | 'wolfGame';
@@ -47,6 +47,16 @@ let fadeTimer: ReturnType<typeof setInterval> | null = null;
 let unsub: (() => void) | null = null;
 let autoplayBlocked = false;
 let transitionId = 0;
+// EK 跨分頁單一播放：同站開兩個分頁，兩首 BGM 會疊在一起響（還不同步）。
+// 用 Web Locks 選一個分頁播，其他分頁排隊等它關閉/靜音/切背景後接手；
+// 不支援 Web Locks 的瀏覽器維持舊行為（leaderHeld 預設 true）。
+let leaderHeld = typeof navigator === 'undefined' || !('locks' in navigator);
+let leaderRelease: (() => void) | null = null;
+let leaderAbort: AbortController | null = null;
+// EK 載入失敗重試：音檔 404/網路斷掉時 element 進 error 就永遠啞掉，舊版沒有任何恢復。
+let loadRetries = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+const MAX_LOAD_RETRIES = 3;
 
 // V10 BGM 音量：0~1，使用者滑桿調整，localStorage 記住；實際音量 = 曲目基準 × 使用者音量。
 const VOLUME_KEY = 'wolfgame.bgmVolume.v1';
@@ -80,7 +90,28 @@ export function setBgmVolume(next: number): void {
   apply();
 }
 
+let volumeStorageBound = false;
+function bindVolumeStorageSync(): void {
+  if (volumeStorageBound || typeof window === 'undefined') return;
+  volumeStorageBound = true;
+  window.addEventListener('storage', (e) => {
+    if (e.key !== VOLUME_KEY || e.newValue === null) return;
+    const n = Number(e.newValue);
+    if (!Number.isFinite(n)) return;
+    const next = Math.max(0, Math.min(1, n));
+    if (userVolume === next) return; // 同值不重套，避免分頁間互相觸發
+    userVolume = next;
+    for (const fn of volumeListeners) fn(next);
+    if (current && currentKey && !current.paused) {
+      clearFade();
+      current.volume = TRACKS[currentKey].volume * next;
+    }
+    apply();
+  });
+}
+
 export function subscribeBgmVolume(fn: (v: number) => void): () => void {
+  bindVolumeStorageSync();
   volumeListeners.add(fn);
   return () => { volumeListeners.delete(fn); };
 }
@@ -106,8 +137,24 @@ function ensureEl(key: TrackKey): HTMLAudioElement | null {
   try {
     const a = new Audio(TRACKS[key].url);
     a.loop = true;
-    a.preload = 'auto';
+    // EK：省流量模式/慢速網路不預載整首 2~4MB，play() 時串流即可。
+    const conn = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    a.preload = conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g' ? 'metadata' : 'auto';
     a.volume = 0;
+    loadRetries = 0;
+    a.addEventListener('playing', () => { loadRetries = 0; });
+    a.addEventListener('error', () => {
+      if (current !== a || loadRetries >= MAX_LOAD_RETRIES) return;
+      loadRetries += 1;
+      const wait = 1000 * 2 ** (loadRetries - 1); // 1s/2s/4s 退避，不打爆伺服器
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (current !== a) return;
+        try { a.load(); } catch { /* 下一輪 error 會再排 */ }
+        apply();
+      }, wait);
+    });
     current = a;
     currentKey = key;
   } catch {
@@ -133,16 +180,67 @@ function fade(from: number, to: number, ms: number, onDone?: () => void, el: HTM
   }, FADE_STEP_MS);
 }
 
+function wantPlay(): boolean {
+  return scene !== 'none' && !getMuted() && !pageHidden && getBgmVolume() > 0;
+}
+
+/** EK：釋放跨分頁播放權（靜音/切背景/離開場景時），讓其他分頁能接手播。 */
+function releaseLeader(): void {
+  leaderAbort?.abort();
+  leaderAbort = null;
+  if (leaderRelease) {
+    const release = leaderRelease;
+    leaderRelease = null;
+    leaderHeld = false;
+    release();
+  }
+}
+
+/** EK：申請跨分頁播放權；拿到之前先不播，拿到後 apply() 補播。 */
+function acquireLeader(): void {
+  if (leaderHeld || leaderAbort || typeof navigator === 'undefined' || !('locks' in navigator)) return;
+  const abort = new AbortController();
+  leaderAbort = abort;
+  void navigator.locks.request('wolfgame-bgm-playback', { signal: abort.signal }, async () => {
+    leaderAbort = null;
+    if (!wantPlay()) return; // 排隊期間已靜音/離開：立刻放掉，不佔著
+    leaderHeld = true;
+    apply(); // 拿到播放權才真的開始播（排隊期間 apply 都在這裡被擋下）
+    await new Promise<void>((resolve) => { leaderRelease = resolve; });
+  }).catch(() => {
+    // AbortError（主動放棄排隊）或不支援：清掉標記，下次 apply 再申請。
+    if (leaderAbort === abort) leaderAbort = null;
+  });
+}
+
+/** EK：鎖屏/通知欄顯示曲目歸屬，暫停鍵等同靜音、播放鍵取消靜音（與面板同一狀態）。 */
+function syncMediaSession(key: TrackKey): void {
+  try {
+    if (!('mediaSession' in navigator)) return;
+    const titles: Record<TrackKey, string> = {
+      hub: '遊戲室 BGM', wolfLobby: '狼人殺大廳 BGM', wolfGame: '狼人殺對局 BGM',
+    };
+    navigator.mediaSession.metadata = new MediaMetadata({ title: titles[key], artist: '遊戲室' });
+    navigator.mediaSession.setActionHandler('pause', () => { setMuted(true); });
+    navigator.mediaSession.setActionHandler('play', () => { setMuted(false); });
+  } catch { /* 不支援就略過，不影響播放 */ }
+}
+
 /** 靜音時停止播放；取消靜音且場景需要時恢復。 */
 function apply(): void {
   if (typeof window === 'undefined') return;
   const muted = getMuted();
   if (scene === 'none' || muted || pageHidden || getBgmVolume() <= 0) {
+    releaseLeader();
     const el = current;
     if (el && !el.paused) {
       fade(el.volume, 0, FADE_OUT_MS, () => { el.pause(); }, el);
     }
     return;
+  }
+  if (!leaderHeld) {
+    acquireLeader();
+    return; // 等其他分頁放掉播放權，拿到後 acquireLeader 會再呼叫 apply
   }
   const key = scene;
   const a = ensureEl(key);
@@ -159,6 +257,7 @@ function apply(): void {
         a.volume = 0;
         return;
       }
+      syncMediaSession(key);
       fade(a.volume, TRACKS[key].volume * getBgmVolume(), FADE_IN_MS);
     }).catch((err: unknown) => {
       if (current !== a) return; // 已被新場景取代／釋放，不是 autoplay 問題
@@ -201,6 +300,7 @@ function bindMute(): void {
 function bindVisibility(): void {
   if (typeof document === 'undefined' || visibilityBound) return;
   visibilityBound = true;
+  pageHidden = document.hidden; // EK：在背景分頁載入時不要先播出聲，等切到前景才播
   document.addEventListener('visibilitychange', () => {
     pageHidden = document.hidden;
     apply();
@@ -212,9 +312,11 @@ let visibilityBound = false;
 export function setBgmScene(next: BgmScene): void {
   bindMute();
   bindVisibility();
+  bindVolumeStorageSync(); // EK：不靠 BgmControl 有沒有掛載，場景一設定就同步跨分頁音量
   if (next === scene) {
-    // 同一場景：若曾因 autoplay 被擋，補一次播放嘗試（例如登入後第一次點擊）。
-    if (next !== 'none' && autoplayBlocked) apply();
+    // EK：同一場景不重試 play()。App 的 effect 每次 state 更新都會呼叫這裡，
+    // 舊版在 autoplay 被擋期間每則訊息都打一次 play() 吃 rejection；
+    // 第一次手勢的 unlock 監聽、音量滑桿、靜音切換都會走 apply() 補播。
     return;
   }
   // 換曲：先把舊曲淡出並暫停，再開始新曲（避免兩首同時響）。
