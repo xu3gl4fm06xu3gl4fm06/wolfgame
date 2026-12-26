@@ -1,6 +1,8 @@
 // 誰是臥底／大富翁無模型備援決策（純函式，可單元測試）。
 // 原則：只用該 AI 合法知道的資訊（自己的詞、公開描述／票型、公開棋盤狀態），
-// 不讀他人身分；臥底備援不知道同伴是誰（與真模型 prompt 給的資訊一致）。
+// 不讀他人身分。DM：連「自己是不是臥底」也不給——真人玩家本來就不知道，
+// 舊版 prompt/備援直接告知身分，臥底 AI 一開局就知道要裝、平民 AI 毫無不確定性，
+// 與說明書「AI 只知道自己的詞與公開資訊」矛盾。身分只能從描述對照推測。
 import { MP_BOARD, MP_GROUPS, MP_STATIONS, MP_UTILITIES, mpRent } from '../shared/monopolyBoard.js';
 import { personaFallbackVoice, personaRiskReserve, personaWeightsFor } from './aiPersonas.js';
 import type { MpRoom } from './monopoly.js';
@@ -130,7 +132,8 @@ function hashStr(s: string): number {
 
 export interface UcDescribeInput {
   word: string;
-  isUndercover: boolean;
+  /** @deprecated DM 起忽略：AI 不知道自己是不是臥底（保留欄位相容舊呼叫）。 */
+  isUndercover?: boolean;
   round: number;
   seatIndex: number;
   playerId: string;
@@ -141,8 +144,9 @@ export interface UcDescribeInput {
 }
 
 /**
- * 備援描述：依類別角度池輪替，避開本局已出現的句子；
- * 臥底講得更模糊（偏池中後段的泛角度），平民可講具體一點。
+ * 備援描述：依類別角度池輪替，避開本局已出現的句子。
+ * DM：不依身分調整模糊度（AI 不知道自己是不是臥底），角度池本身
+ * 對同組兩詞都成立，本來就夠模糊。
  * 絕不包含自己的詞（呼叫端仍會用 ucDescribeValid 把關）。
  */
 export function ucFallbackDescribe(input: UcDescribeInput): string {
@@ -151,8 +155,7 @@ export function ucFallbackDescribe(input: UcDescribeInput): string {
   const used = new Map<string, number>();
   for (const t of input.priorDescriptions) used.set(t, (used.get(t) ?? 0) + 1);
   const offset = (hashStr(input.playerId) + input.seatIndex * 3 + input.round * 5 + input.ownCount * 7) % pool.length;
-  // 臥底從較泛的角度開始掃，平民從較具體的角度開始掃
-  const start = input.isUndercover ? (offset + Math.floor(pool.length / 2)) % pool.length : offset;
+  const start = offset;
   const openers = ['', '嗯，', '我覺得', '這樣講好了，', '老實說，', '唔，', '我先說，', '大概是這樣，'];
   // BX：備援描述帶 persona 語氣開頭（與狼人殺共用同一表），約 2/3 次使用、
   // 其餘用泛用開頭淡帶不演；舊版全員同一套泛用開頭，換到備援就像換一個人。
@@ -183,7 +186,8 @@ export interface UcVoteInput {
   voterId: string;
   /** 自己的詞（判斷對方描述類別是否對不上）。 */
   ownWord?: string;
-  isUndercover: boolean;
+  /** @deprecated DM 起忽略：AI 不知道自己是不是臥底（保留欄位相容舊呼叫）。 */
+  isUndercover?: boolean;
   round: number;
   /** 可投對象 id。 */
   targets: string[];
@@ -263,13 +267,9 @@ export function ucFallbackVote(input: UcVoteInput): { targetId: string | null; r
     }
     // 立場延續：沒有新證據不亂換懷疑對象
     if (priorTarget === target) { score += 1.0; reasons.push('延續上一輪懷疑'); }
-    // 臥底視角：偏好投描述最像平民多數的人（混淆視聽），但不投描述跟自己一模一樣的人
-    if (input.isUndercover) {
-      score = avgSim * 2.5 + (priorTarget === target ? 0.6 : 0);
-      if (text && text === (input.descriptions[input.voterId] ?? '')) score -= 2;
-      reasons.length = 0;
-      reasons.push(`描述最像多數人（相似度 ${Math.round(avgSim * 100)}%）`);
-    }
+    // DM：不再有「臥底視角」——不知道自己身分時，投票邏輯與真人一樣：
+    // 投描述跟多數人／自己的詞最對不上的人（若自己其實是臥底，這正是
+    // 真人臥底在還沒察覺時會做的事；察覺後靠真模型 notes 調整）。
     // 每位投票者固定小抖動：避免全場同分時雪球投同一人
     score += (hashStr(`${input.voterId}:${target}:${input.round}`) % 40) / 100;
     if (score > bestScore) { bestScore = score; best = target; bestReason = reasons.join('、'); }

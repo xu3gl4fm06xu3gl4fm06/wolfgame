@@ -49,13 +49,20 @@ export function ucCanStart(room: UcRoom): { ok: boolean; reason: string | null }
 }
 
 export function ucStart(room: UcRoom, rng: () => number = Math.random): void {
-  const pair = UC_WORD_PAIRS[Math.floor(rng() * UC_WORD_PAIRS.length)]!;
+  const pairIdx = Math.min(UC_WORD_PAIRS.length - 1, Math.max(0, Math.floor(rng() * UC_WORD_PAIRS.length)));
+  const pair = UC_WORD_PAIRS[pairIdx]!;
   // 平民/臥底詞隨機對調，避免查表知道哪邊是平民詞。
   const swap = rng() < 0.5;
   room.civilianWord = swap ? pair[1] : pair[0];
   room.undercoverWord = swap ? pair[0] : pair[1];
   const ids = room.seats.map((s) => s.playerId);
-  const shuffled = [...ids].sort(() => rng() - 0.5);
+  // DM：Fisher-Yates。舊版 sort(() => rng()-0.5) 不是均勻洗牌，
+  // 臥底落在各座位的機率不等（排序演算法相依），可被統計猜座位。
+  const shuffled = [...ids];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = Math.min(i, Math.max(0, Math.floor(rng() * (i + 1))));
+    [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
+  }
   room.undercoverIds = new Set(shuffled.slice(0, ucUndercoverCount(ids.length)));
   room.words = {};
   for (const id of ids) room.words[id] = room.undercoverIds.has(id) ? room.undercoverWord : room.civilianWord;
@@ -82,18 +89,38 @@ export function ucCurrentSpeaker(room: UcRoom): string | null {
   return room.phase === 'DESCRIBE' ? room.describeQueue[0] ?? null : null;
 }
 
+/** 簡體→繁體對照（只涵蓋詞庫用字＋常見異體）：描述打簡體字
+ *  （「猫」「鸡排」「柠檬爱玉」）一樣算說出詞，舊版只比繁體原字可繞過。 */
+const UC_SIMP_TO_TRAD: Record<string, string> = Object.fromEntries(
+  [...'柠檸鸡雞猪豬馄餛饨飩卤滷饭飯烧燒卖賣饺餃锅鍋贴貼浆漿饼餅葱蔥寿壽铁鐵面麵乌烏龙龍绿綠苹蘋凤鳳樱櫻马馬铃鈴盐鹽咸鹹润潤阳陽猫貓仓倉龟龜鳖鱉黄黃鹅鵝无無鲸鯨鱼魚头頭鹰鷹机機笔筆电電视視冻凍柜櫃风風气氣脚腳车車游遊览覽运運飞飛伞傘镜鏡表錶闹鬧钟鐘线線发髮后後学學补補习習师師长長试試业業报報图圖书書馆館场場篮籃垒壘潜潛竞競说說画畫丽麗钢鋼围圍扑撲将將郁鬱爱愛笼籠摄攝'].reduce<string[][]>((acc, ch, i, arr) => {
+    if (i % 2 === 0) acc.push([ch, arr[i + 1]!]);
+    return acc;
+  }, []),
+);
+
 /** 描述含自己的詞視為違規（直接說出詞）。先去掉空白與標點再比對，
- *  避免「珍 珠 奶 茶」「珍、珠、奶、茶」拆字繞過。 */
+ *  避免「珍 珠 奶 茶」「珍、珠、奶、茶」拆字繞過；
+ *  DM 再補：NFKC 正規化、簡體字對照、整詞倒著寫（「茶奶珠珍」）也算。 */
 export function ucDescribeValid(room: UcRoom, playerId: string, text: string): boolean {
   const t = text.trim();
   if (!t || t.length > 80) return false;
+  // 換行/控制字元/bidi 覆寫可偽造系統訊息行或反轉顯示，一律不收。
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/.test(t)) return false;
   // 只有零寬字元/標點的描述畫面上是空白，視同無效（模型與真人都擋）。
   if (!/[\p{L}\p{N}]/u.test(t)) return false;
   const word = room.words[playerId];
   if (word) {
     // 只留文字/數字再比對：拆字加標點、表情、零寬字元都算說出詞。
-    const strip = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, '');
-    if (strip(t).includes(strip(word))) return false;
+    const strip = (x: string) => [...x.normalize('NFKC')]
+      .map((ch) => UC_SIMP_TO_TRAD[ch] ?? ch)
+      .join('')
+      .replace(/[^\p{L}\p{N}]/gu, '');
+    const stripped = strip(t);
+    const w = strip(word);
+    if (stripped.includes(w)) return false;
+    // 整詞倒寫也是明示（單字詞倒寫即原字，已在上面擋）。
+    if (w.length > 1 && stripped.includes([...w].reverse().join(''))) return false;
   }
   return true;
 }

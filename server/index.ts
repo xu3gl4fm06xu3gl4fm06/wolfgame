@@ -1853,9 +1853,12 @@ io.on('connection', (socket) => {
   on('uc_fill_ai', mini((pid) => games.ucFillAi(pid)));
   on('uc_clear_ai', mini((pid) => games.ucClearAi(pid)));
   on('uc_start', mini((pid) => games.ucStartGame(pid)));
-  on('uc_describe', mini((pid, _n, p) => games.ucDescribe(pid, String(p.text ?? ''))));
-  on('uc_vote', mini((pid, _n, p) => games.ucVote(pid, typeof p.targetId === 'string' ? p.targetId : null)));
-  on('uc_chat', mini((pid, _n, p) => games.ucChat(pid, String(p.text ?? ''))));
+  // DM：型別不對不可默默轉換——舊版 uc_vote 缺 targetId/型別錯會變成
+  // 棄票並鎖定（送出不可改票），uc_describe 物件會變 "[object Object]" 當描述送出。
+  on('uc_describe', mini((pid, _n, p) => games.ucDescribe(pid, typeof p.text === 'string' ? p.text : '')));
+  on('uc_vote', mini((pid, _n, p) => games.ucVote(pid,
+    typeof p.targetId === 'string' || p.targetId === null ? p.targetId : '__invalid_target__')));
+  on('uc_chat', mini((pid, _n, p) => games.ucChat(pid, typeof p.text === 'string' ? p.text : '')));
   on('uc_kick', mini((pid, _n, p) => games.ucKick(pid, String(p.playerId ?? ''))));
   on('uc_close', mini((pid) => games.ucClose(pid)));
   on('uc_reset', mini((pid) => games.ucReset(pid)));

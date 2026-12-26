@@ -142,10 +142,12 @@ export function mpRent(
   }
   if (tile.kind === 'utility') {
     const n = MP_UTILITIES.filter((i) => owners[i] === ownerId).length;
-    return diceTotal * (n >= 2 ? 100 : 40);
+    // DN：骰點守衛——負數/NaN 不可變負租金或 NaN（正常流程 2～12，AI 估租傳 7）。
+    const dice = Number.isFinite(diceTotal) ? Math.min(12, Math.max(2, Math.round(diceTotal))) : 7;
+    return dice * (n >= 2 ? 100 : 40);
   }
   if (tile.kind !== 'property') return 0;
-  const h = houses[tile.index] ?? 0;
+  const h = Math.min(MP_MAX_HOUSES, Math.max(0, houses[tile.index] ?? 0));
   if (h > 0) {
     const mult = [0, 5, 15, 40, 70, 110][Math.min(h, 5)]!;
     return base * mult;

@@ -28,6 +28,11 @@ export interface MpRoom {
   messages: MiniMessage[];
   chanceDeck: MpCard[];
   fateDeck: MpCard[];
+  /** DN：棄牌堆。抽完重洗棄牌堆，不再重洗整副——否則持有中的出獄卡會被複製。 */
+  chanceDiscard: MpCard[];
+  fateDiscard: MpCard[];
+  /** DN：各副出獄卡目前被持有的張數（用掉/破產時回對應棄牌堆）。 */
+  jailCardsHeld: Record<'chance' | 'fate', number>;
   notes: Record<string, string>;
 }
 
@@ -36,12 +41,19 @@ export function createMpRoom(): MpRoom {
     phase: 'WAITING', seats: [], speed: 'standard', players: {}, owners: {},
     houses: {}, order: [], turnIdx: 0, pending: null, pendingTile: null,
     lastDice: null, doublesCount: 0, turnCount: 0, winnerId: null,
-    messages: [], chanceDeck: [], fateDeck: [], notes: {},
+    messages: [], chanceDeck: [], fateDeck: [], chanceDiscard: [], fateDiscard: [],
+    jailCardsHeld: { chance: 0, fate: 0 }, notes: {},
   };
 }
 
 export function mpCanStart(room: MpRoom): { ok: boolean; reason: string | null } {
   if (room.phase !== 'WAITING') return { ok: false, reason: '對局進行中' };
+  // DN：重複 playerId 會讓 order/players 對不起來（同 id 兩座位共用一份狀態）；
+  // speed 不合法起始金/回合上限會是 undefined。入口層都擋，純函式補第二道。
+  if (new Set(room.seats.map((s) => s.playerId)).size !== room.seats.length) {
+    return { ok: false, reason: '座位資料重複' };
+  }
+  if (room.speed !== 'quick' && room.speed !== 'standard') return { ok: false, reason: '模式不合法' };
   if (room.seats.length < MP_MIN) return { ok: false, reason: `至少 ${MP_MIN} 人才能開局（目前 ${room.seats.length} 人）` };
   if (room.seats.length > MP_MAX) return { ok: false, reason: `最多 ${MP_MAX} 人（目前 ${room.seats.length} 人）` };
   if (room.seats.some((s) => !s.isAi && !s.ready)) return { ok: false, reason: '還有真人沒準備' };
@@ -76,6 +88,9 @@ export function mpStart(room: MpRoom, rng: () => number = Math.random): void {
   room.doublesCount = 0;
   room.chanceDeck = shuffled(MP_CHANCE_CARDS, rng);
   room.fateDeck = shuffled(MP_FATE_CARDS, rng);
+  room.chanceDiscard = [];
+  room.fateDiscard = [];
+  room.jailCardsHeld = { chance: 0, fate: 0 };
   room.notes = {};
   room.pending = 'roll';
   room.pendingTile = null;
@@ -106,11 +121,28 @@ export function mpNetWorth(room: MpRoom, playerId: string): number {
 
 export interface MpEvent { text: string }
 
+/** DN：出獄卡用掉/持有者破產時回對應副的棄牌堆（機會副優先歸還）。 */
+function mpReturnJailCards(room: MpRoom, count: number): void {
+  let n = count;
+  for (const kind of ['chance', 'fate'] as const) {
+    while (n > 0 && room.jailCardsHeld[kind] > 0) {
+      room.jailCardsHeld[kind] -= 1;
+      const source = kind === 'chance' ? MP_CHANCE_CARDS : MP_FATE_CARDS;
+      const card = source.find((c) => c.effect.type === 'jail_free');
+      if (card) (kind === 'chance' ? room.chanceDiscard : room.fateDiscard).push(card);
+      n -= 1;
+    }
+  }
+}
+
 /** 付錢給銀行或玩家；不夠付時先賣房/地產抵債，仍不夠則破產。回傳事件文字。 */
 export function mpPay(room: MpRoom, fromId: string, amount: number, toId: string | null, names: Record<string, string>): string[] {
   const events: string[] = [];
   const from = room.players[fromId];
-  if (!from || from.bankrupt || amount <= 0) return events;
+  // DN：金額一律正整數（NaN 會污染雙方現金、Infinity/小數同理）；
+  // 債權人已破產比照落點分支免收、付給自己不成立——都不動錢。
+  if (!from || from.bankrupt || !Number.isInteger(amount) || amount <= 0) return events;
+  if (toId !== null && (toId === fromId || !room.players[toId] || room.players[toId]!.bankrupt)) return events;
   // 自動變賣：先賣房子（半價），再賣地產（半價），直到夠付或賣光。
   while (from.money < amount) {
     const houseTile = Object.keys(room.houses).map(Number)
@@ -139,8 +171,16 @@ export function mpPay(room: MpRoom, fromId: string, amount: number, toId: string
   from.money -= paid;
   if (toId && room.players[toId]) room.players[toId]!.money += paid;
   if (paid < amount) {
+    // DN：先前公告的是應付全額（租金/卡片），實付較少要明說，
+    // 否則債權人現金對不上公告（說明書：債權人只拿到實際付出的金額）。
+    events.push(toId
+      ? `${names[fromId]} 實際只付了 ${paid} 元給 ${names[toId] ?? '對方'}。`
+      : `${names[fromId]} 實際只付了 ${paid} 元。`);
     from.bankrupt = true;
     from.money = 0;
+    // DN：破產出局，出獄卡回棄牌堆（張數歸零，之後重洗可再抽到）。
+    if (from.jailFreeCards > 0) mpReturnJailCards(room, from.jailFreeCards);
+    from.jailFreeCards = 0;
     events.push(`${names[fromId]} 付不出 ${amount} 元，破產出局。`);
   }
   return events;
@@ -181,7 +221,9 @@ export function mpMoveAndResolve(
   names: Record<string, string>, rng: () => number = Math.random,
 ): string[] {
   const events: string[] = [];
-  const p = room.players[playerId]!;
+  const p = room.players[playerId];
+  // DN：步數不合法（NaN/小數/Infinity）原本會讓 position 變非整數後讀棋盤崩潰。
+  if (!p || !Number.isInteger(steps)) return events;
   const before = p.position;
   p.position = ((p.position + steps) % MP_BOARD_SIZE + MP_BOARD_SIZE) % MP_BOARD_SIZE;
   if (steps > 0 && before + steps >= MP_BOARD_SIZE) {
@@ -225,11 +267,22 @@ export function mpMoveAndResolve(
       break;
     case 'chance':
     case 'fate': {
-      const deck = tile.kind === 'chance' ? room.chanceDeck : room.fateDeck;
-      const source = tile.kind === 'chance' ? MP_CHANCE_CARDS : MP_FATE_CARDS;
-      if (deck.length === 0) deck.push(...shuffled(source, rng));
+      const kind = tile.kind;
+      const deck = kind === 'chance' ? room.chanceDeck : room.fateDeck;
+      const discard = kind === 'chance' ? room.chanceDiscard : room.fateDiscard;
+      if (deck.length === 0) {
+        // DN：重洗棄牌堆（持有中的出獄卡不在棄牌堆，不會複製）。
+        // 棄牌堆也空（手工組的房間）才退回整副，但仍排除持有中的出獄卡。
+        const pool = discard.length > 0
+          ? discard.splice(0, discard.length)
+          : (kind === 'chance' ? MP_CHANCE_CARDS : MP_FATE_CARDS)
+            .filter((c) => c.effect.type !== 'jail_free' || room.jailCardsHeld[kind] === 0);
+        deck.push(...shuffled(pool, rng));
+      }
       const card = deck.pop()!;
-      events.push(`${tile.kind === 'chance' ? '機會' : '命運'}卡：${card.text}`);
+      if (card.effect.type === 'jail_free') room.jailCardsHeld[kind] += 1;
+      else discard.push(card);
+      events.push(`${kind === 'chance' ? '機會' : '命運'}卡：${card.text}`);
       events.push(...mpApplyCard(room, playerId, card, diceTotal, names, rng));
       break;
     }
@@ -257,21 +310,29 @@ export function mpApplyCard(
   names: Record<string, string>, rng: () => number = Math.random,
 ): string[] {
   const events: string[] = [];
-  const p = room.players[playerId]!;
+  const p = room.players[playerId];
+  if (!p) return events;
   const e = card.effect;
   switch (e.type) {
     case 'money':
-      if (e.amount >= 0) p.money += e.amount;
-      else events.push(...mpPay(room, playerId, -e.amount, null, names));
+      // DN：金額不合法（NaN/Infinity/小數）不動錢，但仍進 build 不卡死回合。
+      if (Number.isInteger(e.amount) && e.amount >= 0) p.money += e.amount;
+      else if (Number.isInteger(e.amount)) events.push(...mpPay(room, playerId, -e.amount, null, names));
       room.pending = 'build';
       break;
     case 'move_to': {
+      if (!Number.isInteger(e.index) || e.index < 0 || e.index >= MP_BOARD_SIZE) {
+        room.pending = 'build';
+        break;
+      }
       const steps = (e.index - p.position + MP_BOARD_SIZE) % MP_BOARD_SIZE;
       events.push(...mpMoveAndResolve(room, playerId, steps === 0 ? MP_BOARD_SIZE : steps, diceTotal, names, rng));
       break;
     }
     case 'move_by':
-      events.push(...mpMoveAndResolve(room, playerId, e.steps, diceTotal, names, rng));
+      if (Number.isInteger(e.steps)) {
+        events.push(...mpMoveAndResolve(room, playerId, e.steps, diceTotal, names, rng));
+      } else room.pending = 'build';
       break;
     case 'go_jail':
       p.position = MP_JAIL_INDEX;
@@ -350,6 +411,11 @@ export function mpBuy(room: MpRoom, playerId: string, buy: boolean, names: Recor
     p.money -= tile.price ?? 0;
     room.owners[tileIdx] = playerId;
     events.push(`${names[playerId]} 買下「${tile.name}」，花 ${tile.price} 元。`);
+  } else if (buy && room.owners[tileIdx]) {
+    // DN：想買但買不到不可公告成「不買」（正常流程不可達，公告要誠實）。
+    events.push(`「${tile.name}」已被買下，${names[playerId]} 買不到。`);
+  } else if (buy) {
+    events.push(`${names[playerId]} 現金不足，買不起「${tile.name}」。`);
   } else {
     events.push(`${names[playerId]} 不買「${tile.name}」。`);
   }
@@ -360,7 +426,7 @@ export function mpBuy(room: MpRoom, playerId: string, buy: boolean, names: Recor
 
 export function mpBuildableTiles(room: MpRoom, playerId: string): number[] {
   const p = room.players[playerId];
-  if (!p) return [];
+  if (!p || p.bankrupt) return [];
   return MP_BOARD
     .filter((t) => mpCanBuild(t, playerId, room.owners)
       && (room.houses[t.index] ?? 0) < MP_MAX_HOUSES
@@ -441,13 +507,15 @@ export function mpJailChoice(
   }
   if (choice === 'card' && p.jailFreeCards > 0) {
     p.jailFreeCards -= 1;
+    mpReturnJailCards(room, 1); // DN：用掉的出獄卡回棄牌堆
     p.inJail = false;
     p.jailTurns = 0;
     room.pending = 'roll';
     events.push(`${names[playerId]} 用出獄卡出獄。`);
     return events;
   }
-  // 擲雙骰
+  // 擲雙骰（DN：骰面比照 mpRoll 驗 1～6 整數，舊版 0/7/小數/負數照走可出獄）
+  if (!dice.every((d) => Number.isInteger(d) && d >= 1 && d <= 6)) return events;
   room.lastDice = dice;
   events.push(`${names[playerId]} 在監獄擲出 ${dice[0]}＋${dice[1]}。`);
   if (dice[0] === dice[1]) {
