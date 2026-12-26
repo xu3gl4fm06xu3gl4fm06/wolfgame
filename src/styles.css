@@ -2985,3 +2985,18 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
   .game-scene-soon .game-scene-svg { height: 90px; }
   .mp-board { width: min(94vw, 58dvh); }
 }
+
+/* ---- BW 鍵盤／輸入體驗 ----
+   iOS Safari 鍵盤覆蓋 layout viewport 時，inputUx 把 visualViewport 高度
+   寫進 --app-h，app 跟著縮、dock 落在鍵盤上方；Chrome Android 靠
+   interactive-widget=resizes-content，--app-h 不設定、維持 100dvh。
+   char-count：長訊息接近上限（80%）才出現的字數提示，浮在輸入框右上，
+   不佔版面、不擠按鈕。 */
+.app-root { height: var(--app-h, 100dvh); }
+.composer { position: relative; }
+.char-count {
+  position: absolute; right: 10px; top: -9px; z-index: 4;
+  padding: 1px 8px; border-radius: 999px;
+  background: var(--primary); color: var(--on-primary);
+  font-size: 11px; font-weight: 800; line-height: 1.5; pointer-events: none;
+}

@@ -5,6 +5,7 @@ import { typedSocket } from '../socket.js';
 import MiniShell from '../components/MiniShell.js';
 import LazyDocOverlay from '../components/LazyDocOverlay.js';
 import { cls } from '../helpers.js';
+import { chatInputProps, useImeGuard, useQueuedSend } from '../inputUx.js';
 
 interface Props {
   state: MpPublicState;
@@ -61,10 +62,14 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
   const ack = (r: { ok: boolean; error?: { message: string } } | undefined) => {
     setError(r && !r.ok ? r.error?.message ?? '操作失敗' : null);
   };
+  const ime = useImeGuard();
+  const queueSend = useQueuedSend(1050); // 小遊戲聊天節流 1 秒
   const sendChat = (e: FormEvent) => {
     e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
     if (!chat.trim()) return;
-    typedSocket.emit('mp_chat', { text: chat.trim() });
+    const text = chat.trim();
+    queueSend(() => typedSocket.emit('mp_chat', { text }));
     setChat('');
   };
 
@@ -238,8 +243,10 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
         )}
 
         <form className="chat-form composer" onSubmit={sendChat}>
-          <input className="text-input" value={chat} onChange={(e) => setChat(e.target.value)}
+          <input className="text-input" value={chat} onChange={(e) => setChat(e.target.value)} {...chatInputProps}
+            onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
             placeholder="聊天…" aria-label="聊天訊息" maxLength={200} />
+          {chat.length >= 160 && <span className="char-count" aria-live="polite">{chat.length}/200</span>}
           <button type="submit" className="btn" disabled={!chat.trim()}>送出</button>
         </form>
       </MiniShell>

@@ -1,7 +1,7 @@
 // 誰是臥底/大富翁 AI 決策共用層：判斷交真模型，程式只給合法選項、驗證、備援。
 // 備援觸發一律 log（只寫遊戲與原因，不寫私有資訊）。
 import { extractJsonObject, generateAiText} from './gemini.js';
-import { personaById} from './aiPersonas.js';
+import { personaToneText} from './aiPersonas.js';
 import { safeLogToken } from './logging.js';
 
 export type GameAiModelFn = (system: string, user: string) => Promise<string | null>;
@@ -17,9 +17,8 @@ return playerId.startsWith('ai:')? playerId.slice(3): '';
 export function isMiniAi(playerId: string): boolean { return playerId.startsWith('ai:');}
 
 function personaTone(playerId: string): string {
-const p = personaById(personaIdOf(playerId));
-if (!p) return '語氣自然，像一般玩家。';
-return `個性傾向：${p.traits.join('；')}。語氣：${p.speechStyle}`;
+// BX：與狼人殺共用 aiPersonas.personaToneText；sampleLines 是狼人殺情境句不帶入。
+return personaToneText(personaIdOf(playerId), false) ?? '語氣自然，像一般玩家。';
 }
 
 /**
@@ -48,6 +47,7 @@ situation: string,
 const system = [
 `你正在一場繁體中文線上遊戲「${game === 'undercover'? '誰是臥底': '大富翁'}」裡扮演其中一位玩家，要做一個決策。`,
 '不要提自己是 AI、語言模型或程式；不要暴露人格設定或作品名；全程繁體中文。',
+'個性只影響語氣與取捨傾向，不要每句都在演個性，也不要因為個性做明顯不利於獲勝的決策（例如衝動買到沒現金付租金、膽小到該投的不敢投）；判斷仍以證據與勝負為準。',
 `說話基調（內化即可）：${personaTone(playerId)}`,
 '只輸出一個 JSON 物件，不要加任何說明文字。',
 '',

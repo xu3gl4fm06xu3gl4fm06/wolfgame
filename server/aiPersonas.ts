@@ -224,6 +224,91 @@ export const AI_PERSONAS: AiPersona[] = [
   },
 ];
 
+// ---------------------------------------------------------------------------
+// BX 人設一致性：真模型 prompt、備援語氣、備援判斷權重共用同一份資料。
+// 先前三處各自寫死（ai.ts FALLBACK_VOICE、hash 隨機權重、mini 泛用開頭），
+// 同一 persona 換遊戲／換備援就變一個人：殺老師備援攻擊性比爆豪高、
+// 艾連最低、臥底描述全員同一套開頭。集中在此，改人設只改一處。
+// ---------------------------------------------------------------------------
+
+/** 備援語氣開頭（淡帶即可）：三款遊戲共用，讓不同 AI 講話不像同一台機器。 */
+export const PERSONA_FALLBACK_VOICE: Record<string, string[]> = {
+  midoriya_izuku: ['等一下，我整理一下，', '那個…我先說我的想法，', '那個…等一下，'],
+  bakugo_katsuki: ['嘖，講重點，', '少囉嗦，', '直接講，'],
+  koro_sensei: ['來，先整理一下呢，', '別急，一個一個來，', '老師先說一句，'],
+  akabane_karma: ['是嗎？那我也說一句，', '呵，我補一刀，', '認真說，'],
+  shiota_nagisa: ['不好意思，我補充一點，', '我這邊小聲說，', '嗯，我觀察到的是，'],
+  kamado_tanjiro: ['不好意思，我覺得，', '那個…感覺有點不太對，', '我誠懇地說，'],
+  agatsuma_zenitsu: ['嗚、等一下啦，', '我、我先講喔，', '啊…我覺得怪怪的，'],
+  eren_yeager: ['直接說，', '不能就這樣算了，', '我先表態，'],
+  sung_jin_woo: ['嗯。', '先這樣，', '我記著，'],
+};
+
+/**
+ * 備援判斷權重（依 traits 定，不用 hash 亂數）：同樣證據，不同 AI 判斷不同，
+ * 且方向要跟人設一致（爆豪／艾連攻擊性高、渚／業多疑、炭治郎較信人）。
+ * 真人接管座位（非 ai: 前綴）與未知 id 一律中性 1，與真模型中性語氣對齊。
+ */
+export interface PersonaWeights { skepticism: number; aggression: number; trustClaim: number }
+export const PERSONA_WEIGHTS: Record<string, PersonaWeights> = {
+  midoriya_izuku: { skepticism: 1.1, aggression: 0.85, trustClaim: 1.1 },
+  bakugo_katsuki: { skepticism: 1.05, aggression: 1.3, trustClaim: 0.65 },
+  koro_sensei: { skepticism: 1.15, aggression: 0.75, trustClaim: 0.95 },
+  akabane_karma: { skepticism: 1.25, aggression: 0.95, trustClaim: 0.7 },
+  shiota_nagisa: { skepticism: 1.2, aggression: 0.7, trustClaim: 0.9 },
+  kamado_tanjiro: { skepticism: 0.95, aggression: 0.85, trustClaim: 1.15 },
+  agatsuma_zenitsu: { skepticism: 0.85, aggression: 0.65, trustClaim: 1.0 },
+  eren_yeager: { skepticism: 1.0, aggression: 1.3, trustClaim: 0.65 },
+  sung_jin_woo: { skepticism: 1.15, aggression: 0.9, trustClaim: 0.75 },
+};
+
+/**
+ * 大富翁備援流動性保留倍率：衝的人留少一點、膽小的人留多一點，
+ * 與真模型 prompt 的個性傾向同方向；未知／真人接管 = 1（中性）。
+ */
+export const PERSONA_RISK_RESERVE: Record<string, number> = {
+  midoriya_izuku: 1.0, bakugo_katsuki: 0.8, koro_sensei: 0.95,
+  akabane_karma: 0.9, shiota_nagisa: 1.05, kamado_tanjiro: 1.0,
+  agatsuma_zenitsu: 1.2, eren_yeager: 0.8, sung_jin_woo: 0.9,
+};
+
+function personaIdFromPlayerId(playerId: string): string {
+  return playerId.startsWith('ai:') ? playerId.slice(3) : '';
+}
+
+/** 依 playerId 取備援語氣開頭；真人接管／未知回 ''（中性，不演別人的人設）。 */
+export function personaFallbackVoice(playerId: string, salt: number): string {
+  const pool = PERSONA_FALLBACK_VOICE[personaIdFromPlayerId(playerId)];
+  if (!pool) return '';
+  return pool[Math.abs(Math.trunc(salt)) % pool.length]!;
+}
+
+export function personaWeightsFor(playerId: string): PersonaWeights {
+  return PERSONA_WEIGHTS[personaIdFromPlayerId(playerId)]
+    ?? { skepticism: 1, aggression: 1, trustClaim: 1 };
+}
+
+export function personaRiskReserve(playerId: string): number {
+  return PERSONA_RISK_RESERVE[personaIdFromPlayerId(playerId)] ?? 1;
+}
+
+/**
+ * 真模型 system prompt 的人設段落（三款遊戲共用同一寫法，避免各自漂移）。
+ * includeSamples 只給狼人殺：sampleLines 是狼人殺情境句（票型／投幾號），
+ * 帶進臥底／大富翁會污染決策；小遊戲只帶 traits＋speechStyle。
+ * 找不到 persona 回 null，呼叫端用中性語氣。
+ */
+export function personaToneText(personaId: string, includeSamples: boolean): string | null {
+  const persona = personaById(personaId);
+  if (!persona) return null;
+  if (!includeSamples) return `個性傾向：${persona.traits.join('；')}。語氣：${persona.speechStyle}`;
+  return [
+    `- 個性：${persona.traits.join('；')}。`,
+    `- 語氣：${persona.speechStyle}`,
+    `- 參考語感（只供抓感覺，嚴禁逐句照抄）：${persona.sampleLines.join('／')}`,
+  ].join('\n');
+}
+
 /** 依 id 取 persona；找不到回 undefined，由呼叫端決定降級，不丟錯。 */
 export function personaById(id: string): AiPersona | undefined {
   return AI_PERSONAS.find((p) => p.id === id);
@@ -270,10 +355,8 @@ export function buildPersonaSystemPrompt(
     lines.push(
       '',
       '【說話基調｜內化即可，不要照抄、不要對外提起】',
-      `- 個性傾向：${persona.traits.join('；')}。`,
-      `- 語氣：${persona.speechStyle}`,
-      `- 參考語感（只供抓感覺，嚴禁逐句照抄）：${persona.sampleLines.join('／')}`,
-      '- 上面三項是要你抓講話的節奏，不是要你複述或一直展示；不要讓其他人察覺你在模仿某個作品角色。',
+      personaToneText(id, true)!,
+      '- 上面是要你抓講話的節奏，不是要你複述或一直展示；不要讓其他人察覺你在模仿某個作品角色。',
     );
   } else {
     lines.push(

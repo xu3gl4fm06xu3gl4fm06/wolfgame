@@ -3,6 +3,7 @@ import { MAX_PASSWORD_INPUT, MAX_NICKNAME } from '../../shared/constants.js';
 import RoomLogo from '../components/RoomLogo.js';
 import { LightString } from '../components/Christmas.js';
 import { isChristmasSeason } from '../theme.js';
+import { useImeGuard } from '../inputUx.js';
 
 interface LoginResult {
   ok: boolean;
@@ -23,8 +24,10 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
   const [nickname, setNickname] = useState('');
   const [err, setErr] = useState<string | null>(null);
 
+  const ime = useImeGuard();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
     if (busy) return;
     if (nickname.trim().length === 0) {
       setErr('請輸入暱稱');
@@ -62,7 +65,19 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
           value={nickname}
           maxLength={MAX_NICKNAME}
           autoComplete="nickname"
+          enterKeyHint="next"
+          spellCheck={false}
           placeholder="你的暱稱"
+          onCompositionStart={ime.onCompositionStart}
+          onCompositionEnd={ime.onCompositionEnd}
+          onKeyDown={(e) => {
+            ime.onKeyDown(e);
+            // 暱稱欄按 Enter 是「下一步」不是登入：跳到密碼欄，不要拿空密碼送出
+            if (e.key === 'Enter' && !e.defaultPrevented) {
+              e.preventDefault();
+              document.getElementById('entry-password')?.focus();
+            }
+          }}
           onChange={(e) => setNickname(e.target.value)}
           disabled={busy}
         />
@@ -75,6 +90,10 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
           value={password}
           maxLength={MAX_PASSWORD_INPUT}
           autoComplete="current-password"
+          enterKeyHint="go"
+          onCompositionStart={ime.onCompositionStart}
+          onCompositionEnd={ime.onCompositionEnd}
+          onKeyDown={ime.onKeyDown}
           onChange={(e) => setPassword(e.target.value)}
           disabled={busy}
         />

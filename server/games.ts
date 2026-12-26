@@ -303,7 +303,11 @@ export class GamesManager {
     if (!me?.isHost) return err('僅主持人可加 AI');
     if (room.phase !== 'WAITING') return err('對局進行中不能加 AI');
     const used = new Set(room.seats.filter((s) => s.isAi).map((s) => s.playerId));
-    for (const persona of AI_PERSONAS) {
+    // BX：補位起點隨機輪替。舊版永遠從名單頭補，大富翁上限 6 人時
+    // 永遠是前 6 位 persona，我妻善逸／艾連·葉卡／成振宇永遠進不了大富翁。
+    const startAt = Math.floor(Math.random() * AI_PERSONAS.length);
+    const rotated = [...AI_PERSONAS.slice(startAt), ...AI_PERSONAS.slice(0, startAt)];
+    for (const persona of rotated) {
       if (room.seats.length >= max) break;
       const id = `ai:${persona.id}`;
       if (used.has(id)) continue;

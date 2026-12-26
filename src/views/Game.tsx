@@ -14,6 +14,7 @@ import NightPanel from '../components/NightPanel.js';
 import SmallNightPanel from '../components/SmallNightPanel.js';
 import { IconWarning, PlayerAvatar } from '../components/Icons.js';
 import { useFeedScroll } from '../useFeedScroll.js';
+import { chatInputProps, useImeGuard, useQueuedSend } from '../inputUx.js';
 
 interface Props {
   state: PublicState;
@@ -81,11 +82,15 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
     pid === null ? '（無）' : state.nicknameByPlayerId[pid] ?? '未知玩家';
 
   // 發言可連續多則（伺服端僅以 2 秒節流防洗版），不再有一則限制。
+  const ime = useImeGuard();
+  const queueSpeak = useQueuedSend(2050); // 伺服器發言節流 2 秒
+  const queueChat = useQueuedSend(1050); // 出局／幽靈頻道節流 1 秒（共用同一佇列）
   const speak = (e: FormEvent) => {
     e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
     const text = speechText.trim();
     if (!text) return;
-    typedSocket.emit('speak', { text, ...meta });
+    queueSpeak(() => typedSocket.emit('speak', { text, ...meta }));
     setSpeechText('');
   };
 
@@ -104,9 +109,10 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
 
   const sendDeadChat = (e: FormEvent) => {
     e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
     const text = deadText.trim();
     if (!text) return;
-    typedSocket.emit('chat_dead', { text });
+    queueChat(() => typedSocket.emit('chat_dead', { text }));
     setDeadText('');
   };
 
@@ -178,9 +184,10 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
 
   const sendGhostReply = (e: FormEvent) => {
     e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
     const text = ghostText.trim();
     if (!text) return;
-    typedSocket.emit('ghost_reply', { text });
+    queueChat(() => typedSocket.emit('ghost_reply', { text }));
     setGhostText('');
   };
 
@@ -414,7 +421,9 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
                 </div>
                 <form className="chat-form" onSubmit={sendGhostReply}>
                   <input className="text-input" type="text" value={ghostText} maxLength={MAX_MESSAGE}
-                    placeholder="輸入私聊訊息" aria-label="幽靈私聊訊息" onChange={(e) => setGhostText(e.target.value)} />
+                    placeholder="輸入私聊訊息" aria-label="幽靈私聊訊息" {...chatInputProps}
+                    onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
+                    onChange={(e) => setGhostText(e.target.value)} />
                   <button type="submit" className="btn btn-small" disabled={ghostText.trim().length === 0}>送出</button>
                 </form>
               </>
@@ -494,20 +503,29 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
         {speechActive ? (
           <form className="chat-form composer" onSubmit={speak}>
             <input className="text-input" type="text" value={speechText} maxLength={MAX_MESSAGE}
-              placeholder="輸入發言，可連續多則…" aria-label="你的發言" onChange={(e) => setSpeechText(e.target.value)} autoFocus />
+              placeholder="輸入發言，可連續多則…" aria-label="你的發言" {...chatInputProps}
+              onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
+              onChange={(e) => setSpeechText(e.target.value)} autoFocus />
+            {speechText.length >= MAX_MESSAGE * 0.8 && (
+              <span className="char-count" aria-live="polite">{speechText.length}/{MAX_MESSAGE}</span>
+            )}
             <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
             <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>結束發言</button>
           </form>
         ) : discussActive ? (
           <form className="chat-form composer" onSubmit={speak}>
             <input className="text-input" type="text" value={speechText} maxLength={MAX_MESSAGE}
-              placeholder="自由討論，輸入訊息…" aria-label="自由討論訊息" onChange={(e) => setSpeechText(e.target.value)} autoFocus />
+              placeholder="自由討論，輸入訊息…" aria-label="自由討論訊息" {...chatInputProps}
+              onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
+              onChange={(e) => setSpeechText(e.target.value)} autoFocus />
             <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
           </form>
         ) : isDead && !isGameOver ? (
           <form className="chat-form composer" onSubmit={sendDeadChat}>
             <input className="text-input" type="text" value={deadText} maxLength={MAX_MESSAGE}
-              placeholder="對其他出局玩家發言…" aria-label="出局玩家頻道訊息" onChange={(e) => setDeadText(e.target.value)} />
+              placeholder="對其他出局玩家發言…" aria-label="出局玩家頻道訊息" {...chatInputProps}
+              onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
+              onChange={(e) => setDeadText(e.target.value)} />
             <button type="submit" className="btn btn-primary" disabled={deadText.trim().length === 0}>送出</button>
           </form>
         ) : !isGameOver ? (

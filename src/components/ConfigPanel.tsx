@@ -163,6 +163,9 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
             maxLength={MAX_SMALL_TOPIC}
             value={configDraft.smallTopic}
             placeholder="例：今天最想吐槽的一件事"
+            enterKeyHint="done"
+            autoComplete="off"
+            spellCheck={false}
             onChange={(e) => onChange({ ...configDraft, smallTopic: e.target.value.slice(0, MAX_SMALL_TOPIC) })}
             disabled={disabled}
           />
@@ -192,6 +195,8 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           id="speech-seconds"
           className="text-input speech-seconds-input"
           type="number"
+          inputMode="numeric"
+          enterKeyHint="done"
           min={0}
           max={3600}
           value={configDraft.speechSeconds}

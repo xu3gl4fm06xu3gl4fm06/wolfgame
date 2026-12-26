@@ -11,6 +11,7 @@ import { formatClock } from '../labels.js';
 import { IconBook, IconClose, PlayerAvatar } from '../components/Icons.js';
 import { useFeedScroll } from '../useFeedScroll.js';
 import { useDialogFocus } from '../useDialogFocus.js';
+import { chatInputProps, useImeGuard, useQueuedSend } from '../inputUx.js';
 
 interface Props {
   state: PublicState;
@@ -70,11 +71,14 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   const { ref: chatRef, onScroll: onFeedScroll, hasNew, scrollToBottom } = useFeedScroll(lobbyMessages, self.playerId);
 
 
+  const ime = useImeGuard();
+  const queueSend = useQueuedSend(2050); // 伺服器大廳聊天節流 2 秒，排隊送不掉訊息
   const sendLobbyChat = (e: FormEvent) => {
     e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
     const text = lobbyText.trim();
     if (!text || frozen) return;
-    typedSocket.emit('chat_lobby', { text });
+    queueSend(() => typedSocket.emit('chat_lobby', { text }));
     setLobbyText('');
   };
 
@@ -253,8 +257,12 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
 
         <form className="chat-form composer" onSubmit={sendLobbyChat}>
           <input className="text-input" type="text" value={lobbyText} maxLength={MAX_MESSAGE} aria-label="大廳聊天訊息"
-            placeholder={frozen ? '遊戲已開始，大廳聊天已關閉' : '輸入訊息…'}
+            placeholder={frozen ? '遊戲已開始，大廳聊天已關閉' : '輸入訊息…'} {...chatInputProps}
+            onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
             onChange={(e) => setLobbyText(e.target.value)} disabled={frozen} />
+          {lobbyText.length >= MAX_MESSAGE * 0.8 && (
+            <span className="char-count" aria-live="polite">{lobbyText.length}/{MAX_MESSAGE}</span>
+          )}
           <button type="submit" className="btn btn-primary" disabled={frozen || lobbyText.trim().length === 0}>送出</button>
         </form>
       </div>

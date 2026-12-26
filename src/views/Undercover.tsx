@@ -3,6 +3,7 @@ import type { UcPublicState } from '../../shared/types.js';
 import { typedSocket } from '../socket.js';
 import MiniShell from '../components/MiniShell.js';
 import LazyDocOverlay from '../components/LazyDocOverlay.js';
+import { chatInputProps, useImeGuard, useQueuedSend } from '../inputUx.js';
 
 interface Props {
   state: UcPublicState;
@@ -28,16 +29,21 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
   const ack = (r: { ok: boolean; error?: { message: string } } | undefined) => {
     setError(r && !r.ok ? r.error?.message ?? '操作失敗' : null);
   };
+  const ime = useImeGuard();
+  const queueSend = useQueuedSend(1050); // 小遊戲聊天節流 1 秒
   const describe = (e: FormEvent) => {
     e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
     if (!text.trim()) return;
     typedSocket.emit('uc_describe', { text: text.trim() }, ack);
     setText('');
   };
   const sendChat = (e: FormEvent) => {
     e.preventDefault();
+    if (ime.shouldBlockSubmit()) return;
     if (!chat.trim()) return;
-    typedSocket.emit('uc_chat', { text: chat.trim() });
+    const text = chat.trim();
+    queueSend(() => typedSocket.emit('uc_chat', { text }));
     setChat('');
   };
 
@@ -102,8 +108,10 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
         {state.phase === 'DESCRIBE' && (
           myTurn ? (
             <form className="chat-form composer" onSubmit={describe}>
-              <input className="text-input" value={text} onChange={(e) => setText(e.target.value)}
+              <input className="text-input" value={text} onChange={(e) => setText(e.target.value)} {...chatInputProps}
+                onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
                 placeholder="一句話描述你的詞（不可說出詞）" aria-label="描述你的詞" maxLength={80} autoFocus />
+              {text.length >= 64 && <span className="char-count" aria-live="polite">{text.length}/80</span>}
               <button type="submit" className="btn btn-primary" disabled={!text.trim()}>送出描述</button>
             </form>
           ) : (
@@ -136,8 +144,10 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
         )}
         {!myTurn && (
           <form className="chat-form composer" onSubmit={sendChat}>
-            <input className="text-input" value={chat} onChange={(e) => setChat(e.target.value)}
+            <input className="text-input" value={chat} onChange={(e) => setChat(e.target.value)} {...chatInputProps}
+              onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
               placeholder="聊天…" aria-label="聊天訊息" maxLength={200} />
+            {chat.length >= 160 && <span className="char-count" aria-live="polite">{chat.length}/200</span>}
             <button type="submit" className="btn" disabled={!chat.trim()}>送出</button>
           </form>
         )}

@@ -2,6 +2,7 @@
 // 原則：只用該 AI 合法知道的資訊（自己的詞、公開描述／票型、公開棋盤狀態），
 // 不讀他人身分；臥底備援不知道同伴是誰（與真模型 prompt 給的資訊一致）。
 import { MP_BOARD, MP_GROUPS, MP_STATIONS, MP_UTILITIES, mpRent } from '../shared/monopolyBoard.js';
+import { personaFallbackVoice, personaRiskReserve, personaWeightsFor } from './aiPersonas.js';
 import type { MpRoom } from './monopoly.js';
 
 // ---------------------------------------------------------------------------
@@ -153,7 +154,11 @@ export function ucFallbackDescribe(input: UcDescribeInput): string {
   // 臥底從較泛的角度開始掃，平民從較具體的角度開始掃
   const start = input.isUndercover ? (offset + Math.floor(pool.length / 2)) % pool.length : offset;
   const openers = ['', '嗯，', '我覺得', '這樣講好了，', '老實說，', '唔，', '我先說，', '大概是這樣，'];
-  const opener = openers[(hashStr(input.playerId) + input.round + input.ownCount * 3) % openers.length]!;
+  // BX：備援描述帶 persona 語氣開頭（與狼人殺共用同一表），約 2/3 次使用、
+  // 其餘用泛用開頭淡帶不演；舊版全員同一套泛用開頭，換到備援就像換一個人。
+  const salt = hashStr(input.playerId) + input.round + input.ownCount * 3;
+  const voice = personaFallbackVoice(input.playerId, salt);
+  const opener = voice && salt % 3 !== 2 ? voice : openers[salt % openers.length]!;
   let best: string | null = null;
   let bestUsed = Infinity;
   for (let k = 0; k < pool.length; k += 1) {
@@ -231,10 +236,12 @@ export function ucFallbackVote(input: UcVoteInput): { targetId: string | null; r
       .filter((id) => id !== target && id !== input.voterId)
       .map((id) => overlap(grams, descGrams.get(id) ?? new Set()));
     const avgSim = sims.length ? sims.reduce((a, x) => a + x, 0) / sims.length : 0;
-    let score = (1 - avgSim) * 3;
+    // BX：多疑程度依 persona（渚／業更抓模糊、善逸較不抓），與真模型人設同方向。
+    const skep = personaWeightsFor(input.voterId).skepticism;
+    let score = (1 - avgSim) * 3 * skep;
     const reasons: string[] = [`描述與多數人相似度 ${Math.round(avgSim * 100)}%`];
-    if (text.length > 0 && text.length <= 8) { score += 0.8; reasons.push('描述太短'); }
-    if (VAGUE_RE.test(text)) { score += 0.7; reasons.push('講得很模糊'); }
+    if (text.length > 0 && text.length <= 8) { score += 0.8 * skep; reasons.push('描述太短'); }
+    if (VAGUE_RE.test(text)) { score += 0.7 * skep; reasons.push('講得很模糊'); }
     if (!text) { score += 0.5; reasons.push('沒給出描述'); }
     // 描述類別跟自己的詞對不上：可能拿到不同詞
     const ownCat = input.ownWord ? UC_WORD_CATEGORY[input.ownWord] : undefined;
@@ -289,10 +296,12 @@ function mpReserve(room: MpRoom, pid: string, urgency: 'high' | 'normal' | 'low'
     const tile = MP_BOARD[Number(idx)]!;
     maxRent = Math.max(maxRent, mpRent(tile, owner, room.owners, room.houses, 7));
   }
-  const base = 1200 + Math.min(2000, Math.round(maxRent * 0.7));
+  // BX：流動性保留依 persona 風險傾向（爆豪／艾連留少、善逸留多），
+  // 與真模型 prompt 個性同方向；舊版 9 人同狀態決策逐字相同。
+  const base = (1200 + Math.min(2000, Math.round(maxRent * 0.7))) * personaRiskReserve(pid);
   if (urgency === 'high') return Math.round(base * 0.55);
   if (urgency === 'low') return Math.round(base * 1.4);
-  return base;
+  return Math.round(base);
 }
 
 export function mpFallbackBuy(room: MpRoom, pid: string): boolean {

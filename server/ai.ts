@@ -14,7 +14,9 @@
 //   關鍵字懷疑分數或程式預定的發言計畫決定任何事。
 import type { RoomState, Seat, RoleId } from '../shared/types.js';
 import { ROLE_BY_ID, MAX_SEATS, campOf } from '../shared/constants.js';
-import { AI_PERSONAS, personaById } from './aiPersonas.js';
+import {
+  AI_PERSONAS, personaById, personaFallbackVoice, personaToneText, personaWeightsFor,
+} from './aiPersonas.js';
 import { extractJsonObject, generateAiText } from './gemini.js';
 import { seatedPlayers, livingPlayers, nicknameOf } from './state.js';
 import { roleCanAct } from './roleHandlers.js';
@@ -456,14 +458,6 @@ const STRATEGY_RULES = [
   '別人都在投同一人時不要無腦跟票：沒有自己的理由就說不確定、問別的問題或盤第二嫌疑人。',
 ].join('\n');
 
-function speechSystem(personaId: string | null): string {
-  const persona = personaId ? personaById(personaId) : undefined;
-  const tone = persona
-    ? `\n【語氣底色（淡，不要演）】${persona.traits[0] ?? ''}；${persona.speechStyle}`
-    : '';
-  return `你是繁體中文線上狼人殺的一位玩家，現在輪到你發言。\n\n【發言規則】\n${STRATEGY_RULES}${tone}`;
-}
-
 /** 去掉標點與空白，用來比對是否重複。 */
 function normalizeLine(text: string): string {
   return text.replace(/[\s，。！？、,.!?「」『』：:；;（）()～~]/g, '');
@@ -790,15 +784,13 @@ interface AiPlan {
   confidence: 'low' | 'medium' | 'high';
 }
 
-/** 依 persona 固定權重：同樣證據，不同 AI 判斷不同（獨立思考，不是全場複製貼上）。 */
+/**
+ * 依 persona 固定權重：同樣證據，不同 AI 判斷不同（獨立思考，不是全場複製貼上）。
+ * BX：改用 aiPersonas 依 traits 定的表（舊 hash 版殺老師攻擊性 > 爆豪、艾連最低，
+ * 與人設相反；真人接管也吃到亂數權重，與中性 prompt 不一致）。
+ */
 function personaWeights(meId: string): { skepticism: number; aggression: number; trustClaim: number } {
-  let h = 0;
-  for (const ch of meId) h = (h * 31 + ch.charCodeAt(0)) % 997;
-  return {
-    skepticism: 0.75 + (h % 50) / 100,          // 0.75–1.24
-    aggression: 0.7 + ((h >> 3) % 60) / 100,    // 0.70–1.29
-    trustClaim: 0.6 + ((h >> 5) % 80) / 100,    // 0.60–1.39
-  };
+  return personaWeightsFor(meId);
 }
 
 const CLAIM_RE = /我是(預言家|女巫|守衛|獵人|騎士|獄卒|長老|幽靈|白痴)|我查到|查驗|我昨晚(守|救|毒|關)了/;
@@ -1166,24 +1158,19 @@ export function aiCognitionSnapshot(state: RoomState, aiPlayerId: string): {
 }
 
 
-/** persona 語氣開頭（備援專用，淡帶即可）：讓不同 AI 講話不像同一台機器。 */
-const FALLBACK_VOICE: Record<string, string[]> = {
-  midoriya_izuku: ['等一下，我整理一下，', '那個…我先說我的想法，', '我記一下票型，'],
-  bakugo_katsuki: ['嘖，講重點，', '少囉嗦，', '直接講，'],
-  koro_sensei: ['來，先整理一下呢，', '別急，一個一個來，', '老師先說一句，'],
-  akabane_karma: ['是嗎？那我也說一句，', '呵，我補一刀，', '認真說，'],
-  shiota_nagisa: ['不好意思，我補充一點，', '我這邊小聲說，', '嗯，我觀察到的是，'],
-  kamado_tanjiro: ['不好意思，我覺得，', '那個…我聞起來不太對，', '我誠懇地說，'],
-  agatsuma_zenitsu: ['嗚、等一下啦，', '我、我先講喔，', '啊…我覺得怪怪的，'],
-  eren_yeager: ['直接說，', '不能就這樣算了，', '我先表態，'],
-  sung_jin_woo: ['嗯。', '先這樣，', '我記著，'],
-};
-
+/** persona 語氣開頭：共用 aiPersonas 的表，三款遊戲同一套（BX 前臥底是泛用開頭）。 */
 function fallbackVoice(meId: string, salt: number): string {
-  const pid = isAiPlayer(meId) ? aiPersonaId(meId) : '';
-  const pool = FALLBACK_VOICE[pid];
-  if (!pool) return '';
-  return pool[Math.abs(salt) % pool.length]!;
+  return personaFallbackVoice(meId, salt);
+}
+
+/**
+ * BX notes 連續性：備援發言的立場寫回私有 notes（保留模型原筆記、上限 400 字），
+ * 模型下一輪才知道備援剛講了什麼、投了誰，不會跟自己剛說的話打架。
+ * 先前備援只更新 lastStance，notes 停在模型上次的版本。
+ */
+function noteFallbackStance(m: AiMemory, text: string): void {
+  const merged = m.notes ? `${m.notes}｜${text}` : text;
+  m.notes = merged.length > 400 ? merged.slice(merged.length - 400) : merged;
 }
 
 /**
@@ -1308,12 +1295,15 @@ function fallbackLine(state: RoomState, meId: string, role: RoleId | null): stri
   }
   const voice = fallbackVoice(meId, ph + m.said.length);
   const prefix = changeNote || stanceNote;
+  const voiceFirst = (ph + m.said.length) % 2 === 0;
   const pool = (frames[plan.strategy] ?? frames.probe)
     .filter((x) => t && x.includes(t))
-    .flatMap((x) => {
+    .map((x) => {
       const base = prefix ? `${prefix}${x}` : x;
-      // 短句帶 persona 語氣開頭分岔骨架，長句不加免得更長
-      return voice && base.length < 55 ? [base, `${voice}${base}`] : [base];
+      // BX：語氣開頭隔次帶（淡帶、不每句演），直接加在候選句上不改變
+      // 句式池大小與輪替落點；舊版只給 <55 字短句且排在無語氣版之後，
+      // 模擬 9 人只有 1 人講得出自己的語氣、其餘全是同一台機器。
+      return voice && voiceFirst ? `${voice}${base}` : base;
     });
   // 選句：輪替起點掃描，優先不重複且骨架沒在全場最近出現過的
   const start = pool.length ? (ph + m.said.length * 3 + state.round) % pool.length : 0;
@@ -1351,6 +1341,8 @@ function fallbackLine(state: RoomState, meId: string, role: RoleId | null): stri
     m.intendedVote = plan.stanceTargetId;
     m.lastStance = { targetId: plan.stanceTargetId, round: state.round, reason: plan.stanceReason };
   }
+  noteFallbackStance(m,
+    `備援發言：第${state.round}輪${t ? `投${t}` : '未表態'}（${plan.stanceReason}；策略${plan.strategy}）`);
   m.strategiesUsed.push(plan.strategy);
   remember(m, line);
   return line;
@@ -1399,6 +1391,12 @@ function fallbackLastWords(state: RoomState, meId: string, role: RoleId | null):
     line = variants[(ph + m.said.length) % variants.length]!;
   }
   if (isRepeated(line, m)) line = `${line}記得看票型，不要分票。`;
+  // BX：遺言也帶 persona 語氣（舊版全員同一套句式，多人逐字相同）。
+  let vh = 0;
+  for (const ch of meId) vh = (vh * 31 + ch.charCodeAt(0)) % 997;
+  const voice = fallbackVoice(meId, vh + m.said.length);
+  if (voice && !line.startsWith(voice)) line = `${voice}${line}`;
+  noteFallbackStance(m, `備援遺言：第${state.round}輪${t ? `指認${t}` : '未指認'}（${plan.stanceReason}）`);
   remember(m, line);
   return line;
 }
@@ -1500,6 +1498,8 @@ function fallbackSmallDiscuss(state: RoomState, meId: string): AiDecision {
     m.intendedVote = plan.stanceTargetId;
     m.lastStance = { targetId: plan.stanceTargetId, round: state.round, reason: plan.stanceReason };
   }
+  noteFallbackStance(m,
+    `備援討論：${t ? `暫定投${t}` : '未表態'}（${plan.stanceReason}）`);
   remember(m, line);
   return {
     source: 'fallback',
@@ -1981,9 +1981,7 @@ function decisionSystem(state: RoomState, meId: string): string {
     lines.push(
       '',
       '【你的個性與說話方式｜內化即可，不要對外提起、不要照抄範例】',
-      `- 個性：${persona.traits.join('；')}。`,
-      `- 語氣：${persona.speechStyle}`,
-      `- 參考語感（只供抓感覺，嚴禁逐句照抄）：${persona.sampleLines.join('／')}`,
+      personaToneText(persona.id, true)!,
     );
   } else {
     lines.push('', '【你的個性與說話方式】語氣自然、就事論事，像一般玩家，不特別扮演任何風格。');
@@ -2347,10 +2345,11 @@ function fallbackDecision(state: RoomState, meId: string, type: AiDecisionType):
   return { source: 'fallback', action: 'skip', targetSeat: null };
 }
 
-function minimalDecision(type: AiDecisionType): AiDecision {
+function minimalDecision(type: AiDecisionType, meId = ''): AiDecision {
+  const voice = fallbackVoice(meId, meId.length);
   switch (type) {
-    case 'speech': return { source: 'fallback', speech: '我先聽大家怎麼說，暫定不下結論。', intendedVoteSeat: null, daySkill: null };
-    case 'last_words': return { source: 'fallback', speech: '我就說到這裡，大家保重，剩下的交給你們了。' };
+    case 'speech': return { source: 'fallback', speech: `${voice}我先聽大家怎麼說，暫定不下結論。`, intendedVoteSeat: null, daySkill: null };
+    case 'last_words': return { source: 'fallback', speech: `${voice}我就說到這裡，大家保重，剩下的交給你們了。` };
     case 'small_discuss': return { source: 'fallback', speech: null };
     case 'vote': return { source: 'fallback', voteSeat: null };
     case 'hunter': return { source: 'fallback', targetSeat: null };
@@ -2403,7 +2402,7 @@ export async function aiDecide(
     try {
       return fallbackDecision(state, playerId, type);
     } catch {
-      return minimalDecision(type);
+      return minimalDecision(type, playerId);
     }
   };
 
@@ -2458,7 +2457,7 @@ export async function aiDecide(
 */
 export async function aiSpeakText(state: RoomState, aiPlayerId: string): Promise<string> {
   const d = await aiDecide(state, aiPlayerId, 'speech');
-  return d.speech ?? minimalDecision('speech').speech!;
+  return d.speech ?? minimalDecision('speech', aiPlayerId).speech!;
 }
 
 /** 診斷／測試用：AI 人數。 */
