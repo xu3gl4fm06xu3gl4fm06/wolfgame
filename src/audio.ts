@@ -1,5 +1,5 @@
 // 全域音效：以 Web Audio API 程式碼合成，不引入音檔／新依賴。
-// 預設靜音，狀態存 localStorage；未互動前瀏覽器會擋 autoplay，靜默忽略即可。
+// 靜音狀態存 localStorage（預設開啟，見 readMuted）；未互動前瀏覽器會擋 autoplay，靜默忽略即可。
 import { useEffect, useState } from 'react';
 
 export type SfxKind = 'night' | 'dawn' | 'yourTurn' | 'vote' | 'win' | 'message';

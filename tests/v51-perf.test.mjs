@@ -89,6 +89,7 @@ test('join 只收到一份全量 state（不重複單點+broadcast）', async ()
   const sockets = [];
   try {
     let total = 0;
+    let patches = 0;
     for (let i = 0; i < 3; i += 1) {
       const ip = `198.51.102.${20 + i}`;
       const r = await fetch(`${base}/api/login`, {
@@ -105,14 +106,17 @@ test('join 只收到一份全量 state（不重複單點+broadcast）', async ()
       });
       sockets.push(s);
       s.on('state_update', () => { total += 1; });
+      s.on('state_patch', () => { patches += 1; });
       await new Promise((res, rej) => {
         const to = setTimeout(() => rej(new Error('join timeout')), 8000);
         s.on('connect', () => s.emit('join', {}));
         s.on('joined', () => setTimeout(() => { clearTimeout(to); res(); }, 250));
       });
     }
-    // 3 人依序加入：broadcast 分別送給 1/2/3 人 = 6 份；舊版每人多一份單點 = 9 份。
-    assert.equal(total, 6, `state_update 應為 6 份，實際 ${total}`);
+    // AY：3 人依序加入，新加入者各 1 份全量（3 份），既有者收欄位 patch（0+1+2=3 份）；
+    // 舊版全量共 6 份、更舊版每人多一份單點 = 9 份。
+    assert.equal(total, 3, `全量 state_update 應為 3 份，實際 ${total}`);
+    assert.equal(patches, 3, `state_patch 應為 3 份，實際 ${patches}`);
   } finally {
     for (const s of sockets) s.disconnect();
     proc.kill('SIGKILL');

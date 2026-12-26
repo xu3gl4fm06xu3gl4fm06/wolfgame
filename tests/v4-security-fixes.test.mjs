@@ -14,6 +14,7 @@ import { transition, allActionsSubmitted } from '../dist/server/server/game.js';
 import { clearNightForNewRound } from '../dist/server/server/state.js';
 import { validatePayload, resolveClientIp } from '../dist/server/server/security.js';
 import { DEFAULT_CONFIG } from '../dist/server/shared/constants.js';
+import { applyStatePatch } from './state-patch-helper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
@@ -159,6 +160,7 @@ function connect(baseUrl, cookie, ip) {
     const s = io(baseUrl, { transports: ['polling'], reconnection: false, forceNew: true, extraHeaders: cookie ? { Cookie: cookie, 'CF-Connecting-IP': ip } : { 'CF-Connecting-IP': ip } });
     const st = { s, state: null, phases: [], speakers: [], gameover: null, joined: null, joinFailed: null, errors: [], roomClosed: false };
     s.on('state_update', (p) => { st.state = p; });
+    s.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
     s.on('phase_changed', (p) => st.phases.push(p.phase));
     s.on('speaker_changed', (p) => st.speakers.push(p.nickname));
     s.on('game_over', (p) => { st.gameover = p; });

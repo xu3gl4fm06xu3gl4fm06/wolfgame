@@ -10,6 +10,7 @@ import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import { applyStatePatch } from './state-patch-helper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
@@ -72,6 +73,7 @@ function open(base, cookie, ip) {
   const socket = io(base, { transports: ['polling'], extraHeaders, reconnection: false, forceNew: true });
   const st = { socket, state: null, joined: null, joinFailed: null, disconnected: false };
   socket.on('state_update', (p) => { st.state = p; });
+  socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
   socket.on('joined', (p) => { st.joined = p; });
   socket.on('join_failed', (p) => { st.joinFailed = p; });
   socket.on('disconnect', () => { st.disconnected = true; });

@@ -202,6 +202,19 @@ function connectSocket({ cookie, ip = fakeIp(), nickname, password, autoJoin = t
   socket.on('state_update', (s) => {
     state.lastState = s;
   });
+  socket.on('state_patch', (patch) => {
+    // AY 欄位級 diff：鏡像前端合併，base 對不上就忽略（等全量校準）。
+    const cur = state.lastState;
+    if (!cur || patch.base !== cur.stateSeq) return;
+    let messages = cur.messages;
+    if (patch.messagesDrop) messages = messages.slice(patch.messagesDrop);
+    if (patch.messagesAppend) {
+      for (const m of patch.messagesAppend) {
+        if (!messages.some((x) => x.id === m.id)) messages = [...messages, m];
+      }
+    }
+    state.lastState = { ...cur, ...patch.fields, messages, stateSeq: patch.seq };
+  });
   socket.on('error', (p) => {
     state.errors.push(p);
   });

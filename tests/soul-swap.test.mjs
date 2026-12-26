@@ -17,6 +17,7 @@ import {
   transition, applySoulSwap, soulSwapRollSucceeds, setSoulSwapRngForTest,
 } from '../dist/server/server/game.js';
 import { DEFAULT_CONFIG, soulSwapChancePct, campOf } from '../dist/server/shared/constants.js';
+import { applyStatePatch } from './state-patch-helper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
@@ -395,6 +396,7 @@ function connect(base, cookie, ip) {
   });
   const st = { socket, state: null, errors: [] };
   socket.on('state_update', (p) => { st.state = p; });
+  socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
   socket.on('error', (p) => { st.errors.push(p); });
   return new Promise((res, rej) => {
     const t = setTimeout(() => rej(new Error('connect timeout')), 4000);

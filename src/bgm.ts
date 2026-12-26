@@ -23,10 +23,13 @@ const CLASSIC_TRACKS: Record<TrackKey, TrackDef> = {
 
 // V42 聖誕限定 BGM（Kevin MacLeod, CC BY 4.0；曲名/授權見 copyright.md）。
 // 舊曲目與音檔全部保留，季節結束改回 SEASONAL_THEME=null 即恢復原本三首。
+// V53 音量基準依 loudnorm 實測響度（LUFS）對齊原本三首的場景音量，季節切換不跳音量：
+//   hub 原 -20.65 LUFS×0.42、聖誕 -16.07 → 0.25；wolfLobby 原 -9.03×0.48、聖誕 -20.13 → 0.83；
+//   wolfGame 原 -14.44×0.52、聖誕 -14.94 → 0.29。曲目本身不換。
 const CHRISTMAS_TRACKS: Record<TrackKey, TrackDef> = {
-  hub: { url: '/audio/bgm-hub-xmas.mp3', volume: 0.42 },
-  wolfLobby: { url: '/audio/bgm-party-lobby-xmas.mp3', volume: 0.48 },
-  wolfGame: { url: '/audio/bgm-main-xmas.mp3', volume: 0.52 },
+  hub: { url: '/audio/bgm-hub-xmas.mp3', volume: 0.25 },
+  wolfLobby: { url: '/audio/bgm-party-lobby-xmas.mp3', volume: 0.83 },
+  wolfGame: { url: '/audio/bgm-main-xmas.mp3', volume: 0.29 },
 };
 
 const TRACKS: Record<TrackKey, TrackDef> = isChristmasSeason() ? CHRISTMAS_TRACKS : CLASSIC_TRACKS;
@@ -54,7 +57,7 @@ export function getBgmVolume(): number {
   if (userVolume !== null) return userVolume;
   try {
     const raw = window.localStorage.getItem(VOLUME_KEY);
-    const n = raw === null ? NaN : Number(raw);
+    const n = raw === null || raw.trim() === '' ? NaN : Number(raw);
     userVolume = Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 1;
   } catch {
     userVolume = 1;
@@ -63,6 +66,7 @@ export function getBgmVolume(): number {
 }
 
 export function setBgmVolume(next: number): void {
+  if (!Number.isFinite(next)) return; // NaN 寫進 element.volume 會丟 TypeError
   userVolume = Math.max(0, Math.min(1, next));
   try {
     window.localStorage.setItem(VOLUME_KEY, String(userVolume));
@@ -148,11 +152,23 @@ function apply(): void {
     a.volume = 0;
     void a.play().then(() => {
       autoplayBlocked = false;
-      fade(a.volume, target, FADE_IN_MS);
-    }).catch(() => {
-      // 瀏覽器 autoplay 限制：掛一次性使用者手勢監聽，第一次點擊／按鍵就自動重播。
-      autoplayBlocked = true;
-      bindUnlock();
+      // V53 競態防護：play() pending 期間 el.paused 仍為 true，靜音／登出／切背景的
+      // apply() 停不到它；resolve 後必須複查當下狀態，否則會在靜音或登入頁突然響起。
+      if (current !== a || scene !== key || getMuted() || pageHidden || getBgmVolume() <= 0) {
+        a.pause();
+        a.volume = 0;
+        return;
+      }
+      fade(a.volume, TRACKS[key].volume * getBgmVolume(), FADE_IN_MS);
+    }).catch((err: unknown) => {
+      if (current !== a) return; // 已被新場景取代／釋放，不是 autoplay 問題
+      // 只有 NotAllowedError 才是 autoplay 限制：掛一次性手勢監聽，第一次點擊／按鍵重播。
+      // AbortError（被 pause 打斷）／NotSupportedError（音檔載入失敗）不要誤標成 autoplay，
+      // 否則每次點擊都會重試一個壞掉的元素。
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        autoplayBlocked = true;
+        bindUnlock();
+      }
     });
   } else if (Math.abs(a.volume - target) > 0.01) {
     fade(a.volume, target, FADE_IN_MS);
@@ -167,10 +183,13 @@ function bindUnlock(): void {
   unlockBound = true;
   const retry = () => {
     unlockBound = false;
+    // 兩個監聽一起清，避免先觸發的那個留下另一個變成日後的幽靈重試。
+    window.removeEventListener('pointerdown', retry);
+    window.removeEventListener('keydown', retry);
     if (autoplayBlocked) apply();
   };
-  window.addEventListener('pointerdown', retry, { once: true, passive: true });
-  window.addEventListener('keydown', retry, { once: true });
+  window.addEventListener('pointerdown', retry, { passive: true });
+  window.addEventListener('keydown', retry);
 }
 
 function bindMute(): void {

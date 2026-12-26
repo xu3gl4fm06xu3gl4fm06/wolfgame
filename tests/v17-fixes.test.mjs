@@ -72,6 +72,7 @@ function open(base, cookie, ip) {
   const socket = io(base, { transports: ['polling'], extraHeaders, reconnection: false, forceNew: true });
   const st = { socket, state: null, joined: null, joinFailed: null, disconnected: false };
   socket.on('state_update', (p) => { st.state = p; });
+  socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
   socket.on('joined', (p) => { st.joined = p; });
   socket.on('join_failed', (p) => { st.joinFailed = p; });
   socket.on('disconnect', () => { st.disconnected = true; });
@@ -116,6 +117,7 @@ function emitWithAck(st, event, payload) {
 const hostOf = (conns) => conns.find((c) => c.state?.self?.isHost);
 
 import { readFileSync } from 'node:fs';
+import { applyStatePatch } from './state-patch-helper.mjs';
 
 test('V17-1 版權聲明只在遊戲選擇頁面最下面，遊戲裡不放，分遊戲歸屬', () => {
   const app = readFileSync(path.join(ROOT, 'src/App.tsx'), 'utf8');

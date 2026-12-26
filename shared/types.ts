@@ -432,6 +432,23 @@ export interface PublicState {
   ucInGame: boolean;
   mpLobbyWaitingCount: number;
   mpInGame: boolean;
+  /** AY 欄位級 diff：此全量在該連線上的序號；state_patch 以 base 對齊它。投影本身不填，廣播層填。 */
+  stateSeq?: number;
+}
+
+/**
+ * AY 欄位級 diff（狼人殺 state）：只送與該連線上一份投影不同的頂層欄位。
+ * messages 不整包送：messagesDrop＝從前端訊息頭部丟棄幾則（上限淘汰／大廳清空），
+ * messagesAppend＝尾部新增（前端以 id 去重合併，聊天增量已送過的不重複）。
+ * base 必須等於前端目前 stateSeq，否則前端忽略並 request_state 全量校準。
+ * 全量 state_update 仍是 join／重連／request_state／無法安全 diff 時的校準路徑。
+ */
+export interface StatePatch {
+  base: number;
+  seq: number;
+  fields: Partial<PublicState>;
+  messagesDrop?: number;
+  messagesAppend?: ChatMessage[];
 }
 
 // ---------- 誰是臥底 / 大富翁（V39）----------
@@ -588,6 +605,8 @@ export interface ServerToClientEvents {
   room_closed: (p: RoomClosedPayload) => void;
   kicked: (p: KickedPayload) => void;
   state_update: (p: PublicState) => void;
+  /** AY：欄位級增量；base 對不上時前端 request_state 全量校準。 */
+  state_patch: (p: StatePatch) => void;
   phase_changed: (p: PhaseChangedPayload) => void;
   speaker_changed: (p: SpeakerChangedPayload) => void;
   message: (p: ChatMessage) => void;

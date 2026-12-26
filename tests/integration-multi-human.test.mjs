@@ -12,6 +12,7 @@ import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import { applyStatePatch } from './state-patch-helper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
@@ -79,6 +80,7 @@ function connect(base, cookie, ip) {
   });
   const st = { socket, cookie, ip, state: null, uc: null, mp: null, joined: null, joinFailed: null, errors: [] };
   socket.on('state_update', (p) => { st.state = p; });
+  socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
   socket.on('uc_state', (p) => { st.uc = p; });
   socket.on('mp_state', (p) => { st.mp = p; });
   socket.on('joined', (p) => { st.joined = p; });

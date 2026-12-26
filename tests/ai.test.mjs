@@ -11,6 +11,7 @@ import { randomInt } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import { applyStatePatch } from './state-patch-helper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
@@ -91,6 +92,7 @@ function connect(base, cookie, ip) {
   });
   const st = { socket, state: null, phases: [], messages: [], ack: {} };
   socket.on('state_update', (p) => { st.state = p; });
+  socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
   socket.on('phase_changed', (p) => { st.phases.push(p); });
   socket.on('message', (m) => { st.messages.push(m); });
   return new Promise((res, rej) => {
@@ -155,7 +157,8 @@ function autoPlayHuman(st, getMyId) {
     void meta;
   };
   st.socket.on('state_update', tick);
-  return () => { st.socket.off('state_update', tick); };
+  st.socket.on('state_patch', tick);
+  return () => { st.socket.off('state_update', tick); st.socket.off('state_patch', tick); };
 }
 
 function emitAck(st, event, payload) {

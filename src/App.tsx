@@ -11,6 +11,7 @@ import type {
   UcPublicState,
   MpPublicState,
   MiniMessage,
+  StatePatch,
 } from '../shared/types.js';
 
 // AS 增量聊天合併：以伺服端 id 去重（缺 id 時退回 ts+sender+text 複合鍵），
@@ -88,8 +89,11 @@ export default function App() {
   const autoReadyRef = useRef(false);
 
   viewRef.current = view;
+  // AY：stateRef 由事件 handler 同步維護（全量/patch/聊天增量），不靠 render 回填，
+  // 避免 patch 在 React 批次更新未 flush 時套到舊 state 而漏訊息。
   const stateRef = useRef<PublicState | null>(null);
-  stateRef.current = state;
+  const stateSeqRef = useRef(0);
+  const patchRetryRef = useRef<number | null>(null);
   const joinedRef = useRef(false);
   // 是否曾經成功入房過：用來分辨「首次載入必回的 NO_SESSION」與「登入後 session 失效」。
   const everJoinedRef = useRef(false);
@@ -120,6 +124,8 @@ export default function App() {
       pendingReconnectRef.current = false;
       joinedRef.current = false;
       setJoined(false);
+      stateRef.current = null;
+      stateSeqRef.current = 0;
       setState(null);
       setUcState(null);
       setMpState(null);
@@ -267,6 +273,8 @@ export default function App() {
     const onJoinFailed = (p: ErrorPayload) => {
       setJoined(false);
       joinedRef.current = false;
+      stateRef.current = null;
+      stateSeqRef.current = 0;
       setState(null);
       setView('entry');
       stopBgm();
@@ -281,7 +289,8 @@ export default function App() {
       // 欄位保留：不遞增 entryKey，Entry 不清空輸入。
     };
 
-    const onState = (p: PublicState) => {
+    const applyState = (p: PublicState) => {
+      stateRef.current = p;
       setState(p);
       // 正在誰是臥底/大富翁畫面時，狼人殺狀態不把人拉走。
       if (viewRef.current === 'undercover' || viewRef.current === 'monopoly') return;
@@ -297,6 +306,41 @@ export default function App() {
         }
         setAuth('idle'); // 進房後結束登入／加入中的忙碌
       }
+    };
+
+    const onState = (p: PublicState) => {
+      // 全量校準（join／重連／request_state）：序號以全量為準，清掉待重試。
+      if (typeof p.stateSeq === 'number') stateSeqRef.current = p.stateSeq;
+      if (patchRetryRef.current !== null) {
+        window.clearTimeout(patchRetryRef.current);
+        patchRetryRef.current = null;
+      }
+      applyState(p);
+    };
+
+    const onStatePatch = (patch: StatePatch) => {
+      const cur = stateRef.current;
+      if (!cur || patch.base !== stateSeqRef.current) {
+        // base 對不上（漏接或本地已清空）：忽略 patch，要求全量校準。
+        // request_state 伺服端有 250ms 節流，補一次延遲重試避免被節流吞掉後卡住。
+        typedSocket.emit('request_state');
+        if (patchRetryRef.current === null) {
+          patchRetryRef.current = window.setTimeout(() => {
+            patchRetryRef.current = null;
+            typedSocket.emit('request_state');
+          }, 350);
+        }
+        return;
+      }
+      let messages = cur.messages;
+      if (patch.messagesDrop) messages = messages.slice(patch.messagesDrop);
+      if (patch.messagesAppend) {
+        for (const m of patch.messagesAppend) {
+          messages = mergeMessage(messages, m, 1000) ?? messages;
+        }
+      }
+      stateSeqRef.current = patch.seq;
+      applyState({ ...cur, ...patch.fields, messages, stateSeq: patch.seq });
     };
 
     const onRoomClosed = (p: RoomClosedPayload) => {
@@ -333,17 +377,15 @@ export default function App() {
 
     const onMessage = (m: ChatMessage) => {
       // AS 增量聊天：合併進 state.messages（去重）；全量 state_update（重連 join/
-      // 階段推進）到達時整份取代校準。V12：只進訊息流一次，不跳 toast。
+      // request_state）到達時整份取代校準。V12：只進訊息流一次，不跳 toast。
       const cur = stateRef.current;
-      const isDup = !!cur && (m.id !== undefined
-        ? cur.messages.some((x) => x.id === m.id)
-        : cur.messages.some((x) => x.ts === m.ts && x.senderId === m.senderId && x.text === m.text));
-      setState((s) => {
-        if (!s) return s;
-        const messages = mergeMessage(s.messages, m, 1000);
-        return messages ? { ...s, messages } : s;
-      });
-      if (!isDup) playSfx('message');
+      if (!cur) return;
+      const messages = mergeMessage(cur.messages, m, 1000);
+      if (!messages) return;
+      const next = { ...cur, messages };
+      stateRef.current = next;
+      setState(next);
+      playSfx('message');
     };
 
     const onUcMessage = (m: MiniMessage) => {
@@ -390,6 +432,7 @@ export default function App() {
     typedSocket.on('joined', onJoined);
     typedSocket.on('join_failed', onJoinFailed);
     typedSocket.on('state_update', onState);
+    typedSocket.on('state_patch', onStatePatch);
     typedSocket.on('room_closed', onRoomClosed);
     typedSocket.on('kicked', onKicked);
     typedSocket.on('phase_changed', onPhaseChanged);
@@ -416,6 +459,7 @@ export default function App() {
       typedSocket.off('joined', onJoined);
       typedSocket.off('join_failed', onJoinFailed);
       typedSocket.off('state_update', onState);
+      typedSocket.off('state_patch', onStatePatch);
       typedSocket.off('room_closed', onRoomClosed);
       typedSocket.off('kicked', onKicked);
       typedSocket.off('phase_changed', onPhaseChanged);

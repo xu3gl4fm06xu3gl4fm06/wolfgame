@@ -14,6 +14,7 @@ export default function BgmControl({ label = 'BGM' }: { label?: string }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const slideStartRef = useRef<number | null>(null);
 
   useEffect(() => subscribeBgmVolume(setVolume), []);
 
@@ -43,7 +44,9 @@ export default function BgmControl({ label = 'BGM' }: { label?: string }) {
   };
 
   const onSlide = (next: number) => {
-    rememberPrev(volume);
+    // V53：只在滑到 0 時記「開始滑之前」的音量。舊版每次 onChange 都記當下值，
+    // 從 80% 拖到 0 會被中途的 1% 覆寫，取消靜音只恢復 1%。
+    if (next <= 0 && slideStartRef.current !== null) rememberPrev(slideStartRef.current);
     setBgmVolume(next);
     if (next <= 0) setMuted(true);
     else if (muted) setMuted(false);
@@ -106,6 +109,8 @@ export default function BgmControl({ label = 'BGM' }: { label?: string }) {
               step={1}
               value={percent}
               aria-label={`${label} 音量百分比`}
+              onPointerDown={() => { slideStartRef.current = volume; }}
+              onFocus={() => { slideStartRef.current = volume; }}
               onChange={(e) => onSlide(Number(e.target.value) / 100)}
             />
           </div>

@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applyStatePatch } from './state-patch-helper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
@@ -53,11 +54,12 @@ async function joinPlayer(base, pw, nick, ip) {
     reconnection: false, forceNew: true,
   });
   const st = { s, cookie, ip, state: null, uc: null, mp: null, msgs: [], ucMsgs: [], mpMsgs: [], counts: {} };
-  for (const ev of ['state_update', 'uc_state', 'mp_state', 'message', 'uc_message', 'mp_message']) {
+  for (const ev of ['state_update', 'state_patch', 'uc_state', 'mp_state', 'message', 'uc_message', 'mp_message']) {
     st.counts[ev] = 0;
     s.on(ev, (p) => {
       st.counts[ev] += 1;
       if (ev === 'state_update') st.state = p;
+      if (ev === 'state_patch') st.state = applyStatePatch(st.state, p);
       if (ev === 'uc_state') st.uc = p;
       if (ev === 'mp_state') st.mp = p;
       if (ev === 'message') st.msgs.push(p);
@@ -94,6 +96,7 @@ test('狼人殺大廳聊天只送增量 message、無全量 state_update，id �
     assert.ok(got.every((m) => Number.isInteger(m.id)), '增量訊息須帶整數 id');
     assert.ok(got[1].id > got[0].id, 'id 須單調遞增');
     assert.equal(b.counts.state_update, before.state_update, '純聊天不可觸發全量 state_update');
+    assert.equal(b.counts.state_patch, before.state_patch, '純聊天不可觸發 state_patch');
     // 重連校準：新連線 join 後全量 state 應含兩則歷史（且 id 一致，前端去重依據）
     b.s.disconnect();
     await sleep(300);

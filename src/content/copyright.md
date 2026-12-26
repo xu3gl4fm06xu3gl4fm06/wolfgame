@@ -14,7 +14,7 @@
 > Licensed under Creative Commons: By Attribution 4.0
 > https://creativecommons.org/licenses/by/4.0/
 
-季節限定結束後，主畫面 BGM 恢復原本的《Carefree》／Kevin MacLeod (incompetech.com)，同依 CC BY 4.0 授權使用（https://creativecommons.org/licenses/by/4.0/）。
+季節限定結束後，主畫面 BGM 恢復原本的《Carefree》／Kevin MacLeod (incompetech.com)／https://incompetech.com/music/royalty-free/mp3-royaltyfree/Carefree.mp3 ，同依 CC BY 4.0 授權使用（https://creativecommons.org/licenses/by/4.0/）。
 
 本站已標註曲名、作者與授權連結；音檔僅經格式轉換（96 kbps MP3）與尾端漸弱處理以利循環播放，未為其他改作。音樂之著作權仍屬原作者所有，本站不主張任何權利。如需使用該音樂，請逕依 CC BY 4.0 授權自原作者網站取得並標註署名。
 
