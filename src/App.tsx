@@ -12,6 +12,8 @@ import type {
   MpPublicState,
   MiniMessage,
   StatePatch,
+  UcStatePatch,
+  MpStatePatch,
 } from '../shared/types.js';
 
 // AS 增量聊天合併：以伺服端 id 去重（缺 id 時退回 ts+sender+text 複合鍵），
@@ -93,6 +95,11 @@ export default function App() {
   // 避免 patch 在 React 批次更新未 flush 時套到舊 state 而漏訊息。
   const stateRef = useRef<PublicState | null>(null);
   const stateSeqRef = useRef(0);
+  // BE：uc/mp 比照狼人殺，ref 同步維護（全量/patch/聊天增量）＋各自序號。
+  const ucRef = useRef<UcPublicState | null>(null);
+  const mpRef = useRef<MpPublicState | null>(null);
+  const ucSeqRef = useRef(0);
+  const mpSeqRef = useRef(0);
   const patchRetryRef = useRef<number | null>(null);
   const joinedRef = useRef(false);
   // 是否曾經成功入房過：用來分辨「首次載入必回的 NO_SESSION」與「登入後 session 失效」。
@@ -126,6 +133,10 @@ export default function App() {
       setJoined(false);
       stateRef.current = null;
       stateSeqRef.current = 0;
+      ucRef.current = null;
+      mpRef.current = null;
+      ucSeqRef.current = 0;
+      mpSeqRef.current = 0;
       setState(null);
       setUcState(null);
       setMpState(null);
@@ -275,7 +286,13 @@ export default function App() {
       joinedRef.current = false;
       stateRef.current = null;
       stateSeqRef.current = 0;
+      ucRef.current = null;
+      mpRef.current = null;
+      ucSeqRef.current = 0;
+      mpSeqRef.current = 0;
       setState(null);
+      setUcState(null);
+      setMpState(null);
       setView('entry');
       stopBgm();
       setAuth('idle');
@@ -360,8 +377,55 @@ export default function App() {
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message || '你已被主持人移出狼人殺大廳', ts: Date.now() });
     };
 
-    const onUcState = (p: UcPublicState) => setUcState(p);
-    const onMpState = (p: MpPublicState) => setMpState(p);
+    // patch base 對不上（漏接或本地已清空）：忽略 patch，要求全量校準。
+    // request_state 伺服端有 250ms 節流，補一次延遲重試避免被節流吞掉後卡住；
+    // 校準同時回狼人殺＋uc＋mp 三份全量，三條 diff 共用同一個重試計時器即可。
+    const requestCalibration = () => {
+      typedSocket.emit('request_state');
+      if (patchRetryRef.current === null) {
+        patchRetryRef.current = window.setTimeout(() => {
+          patchRetryRef.current = null;
+          typedSocket.emit('request_state');
+        }, 350);
+      }
+    };
+
+    const onUcState = (p: UcPublicState) => {
+      if (typeof p.stateSeq === 'number') ucSeqRef.current = p.stateSeq;
+      ucRef.current = p;
+      setUcState(p);
+    };
+    const onMpState = (p: MpPublicState) => {
+      if (typeof p.stateSeq === 'number') mpSeqRef.current = p.stateSeq;
+      mpRef.current = p;
+      setMpState(p);
+    };
+    const onUcStatePatch = (patch: UcStatePatch) => {
+      const cur = ucRef.current;
+      if (!cur || patch.base !== ucSeqRef.current) { requestCalibration(); return; }
+      let messages = cur.messages;
+      if (patch.messagesDrop) messages = messages.slice(patch.messagesDrop);
+      if (patch.messagesAppend) {
+        for (const m of patch.messagesAppend) messages = mergeMessage(messages, m, 120) ?? messages;
+      }
+      ucSeqRef.current = patch.seq;
+      const next = { ...cur, ...patch.fields, messages, stateSeq: patch.seq };
+      ucRef.current = next;
+      setUcState(next);
+    };
+    const onMpStatePatch = (patch: MpStatePatch) => {
+      const cur = mpRef.current;
+      if (!cur || patch.base !== mpSeqRef.current) { requestCalibration(); return; }
+      let messages = cur.messages;
+      if (patch.messagesDrop) messages = messages.slice(patch.messagesDrop);
+      if (patch.messagesAppend) {
+        for (const m of patch.messagesAppend) messages = mergeMessage(messages, m, 160) ?? messages;
+      }
+      mpSeqRef.current = patch.seq;
+      const next = { ...cur, ...patch.fields, messages, stateSeq: patch.seq };
+      mpRef.current = next;
+      setMpState(next);
+    };
     const onMiniClosed = (p: { game: 'undercover' | 'monopoly'; message: string }) => {
       if (viewRef.current === p.game) setView('hub');
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message, ts: Date.now() });
@@ -389,19 +453,23 @@ export default function App() {
     };
 
     const onUcMessage = (m: MiniMessage) => {
-      setUcState((cur) => {
-        if (!cur) return cur;
-        const messages = mergeMessage(cur.messages, m, 120);
-        return messages ? { ...cur, messages } : cur;
-      });
+      const cur = ucRef.current;
+      if (!cur) return;
+      const messages = mergeMessage(cur.messages, m, 120);
+      if (!messages) return;
+      const next = { ...cur, messages };
+      ucRef.current = next;
+      setUcState(next);
       playSfx('message');
     };
     const onMpMessage = (m: MiniMessage) => {
-      setMpState((cur) => {
-        if (!cur) return cur;
-        const messages = mergeMessage(cur.messages, m, 160);
-        return messages ? { ...cur, messages } : cur;
-      });
+      const cur = mpRef.current;
+      if (!cur) return;
+      const messages = mergeMessage(cur.messages, m, 160);
+      if (!messages) return;
+      const next = { ...cur, messages };
+      mpRef.current = next;
+      setMpState(next);
       playSfx('message');
     };
 
@@ -444,6 +512,8 @@ export default function App() {
     typedSocket.on('heartbeat_ack', onHeartbeatAck);
     typedSocket.on('uc_state', onUcState);
     typedSocket.on('mp_state', onMpState);
+    typedSocket.on('uc_state_patch', onUcStatePatch);
+    typedSocket.on('mp_state_patch', onMpStatePatch);
     typedSocket.on('uc_message', onUcMessage);
     typedSocket.on('mp_message', onMpMessage);
     typedSocket.on('mini_closed', onMiniClosed);
@@ -471,6 +541,8 @@ export default function App() {
       typedSocket.off('heartbeat_ack', onHeartbeatAck);
       typedSocket.off('uc_state', onUcState);
       typedSocket.off('mp_state', onMpState);
+      typedSocket.off('uc_state_patch', onUcStatePatch);
+      typedSocket.off('mp_state_patch', onMpStatePatch);
       typedSocket.off('uc_message', onUcMessage);
       typedSocket.off('mp_message', onMpMessage);
       typedSocket.off('mini_closed', onMiniClosed);

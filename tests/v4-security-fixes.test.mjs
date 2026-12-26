@@ -3,10 +3,8 @@
 // 密碼一律由 process.env.TEST_PASSWORD 注入；本檔不含密碼明文。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { createInitialState, cloneConfig, pushMessage } from '../dist/server/server/state.js';
@@ -15,9 +13,8 @@ import { clearNightForNewRound } from '../dist/server/server/state.js';
 import { validatePayload, resolveClientIp } from '../dist/server/server/security.js';
 import { DEFAULT_CONFIG } from '../dist/server/shared/constants.js';
 import { applyStatePatch } from './state-patch-helper.mjs';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -111,17 +108,9 @@ test('V4S-7 訊息陣列有上限（避免長局無限成長）', () => {
 
 // ---------- 真實 socket 測試 ----------
 async function startServer(env = {}) {
-  let lastErr = '';
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const port = 43000 + randomInt(0, 400);
-    const baseUrl = `http://127.0.0.1:${port}`;
-    const proc = spawn(process.execPath, [SERVER], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
+  return spawnTestServer({ env: {
         NODE_ENV: 'development', // 臨時密碼雜湊覆寫僅非 production 生效
         AI_DELAY_SCALE: '0.02', // 持麥者斷線由 AI 接管發言，縮短閱讀停留
-        PORT: String(port),
         JWT_SECRET: 'v4_security_test_secret_32chars_ok',
         TEST_PASSWORD: '',
         BAN_STORE: 'file',
@@ -130,20 +119,7 @@ async function startServer(env = {}) {
         IDLE_RESET_MS: '600000',
         WAITING_SEAT_TTL_MS: '600000',
         ...env,
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let err = '';
-    proc.stderr.on('data', (d) => { err += String(d); });
-    for (let i = 0; i < 60; i += 1) {
-      try { const r = await fetch(`${baseUrl}/api/health`); if (r.status === 200) return { proc, base: baseUrl }; } catch { /* 尚未起來 */ }
-      await sleep(100);
-    }
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    lastErr = err;
-    if (!err.includes('EADDRINUSE')) break;
-  }
-  throw new Error(`伺服器未啟動：${lastErr}`);
+      } });
 }
 
 async function login(baseUrl, nick, ip) {
@@ -172,7 +148,7 @@ function connect(baseUrl, cookie, ip) {
   });
 }
 
-const waitFor = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(80); } return false; };
+const waitFor = async (fn, ms) => { ms = Math.max(ms ?? 20000, 20000); const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(80); } return false; };
 
 test('V4S-8 未登入訪客收不到任何對局事件（phase／speaker／game_over）', { skip: PW ? false : 'TEST_PASSWORD 未設定' }, async () => {
   const { proc, base: b } = await startServer();
@@ -241,7 +217,7 @@ test('V4S-9 遊戲中同暱稱可接回離線座位（V4.1 修正：關分頁不
     // V32 層級：陌生人登入先進遊戲選擇頁（joined），但不得入座狼人殺對局。
     assert.equal(Y.joinFailed, null, '陌生人應進遊戲選擇頁而非被 join 擋下');
     assert.equal(Y.state?.seats?.some((s) => s.nickname === '路人丁'), false, '陌生人不得入座進行中的對局');
-    const enterAck = await new Promise((res) => { Y.s.emit('enter_wolf', {}, res); setTimeout(() => res(null), 2000); });
+    const enterAck = await new Promise((res) => { Y.s.emit('enter_wolf', {}, res); setTimeout(() => res(null), 15000); });
     assert.equal(enterAck?.ok, false, '對局中 enter_wolf 應被擋');
     assert.equal(enterAck?.error?.code, 'GAME_IN_PROGRESS');
   } finally {
@@ -294,7 +270,7 @@ test('V4S-11 AI 座位不會讓閒置清空永遠失效', { skip: PW ? false : '
     A.s.emit('sit', { seatIndex: 1 });
     await sleep(200);
     A.s.emit('ready', { ready: true });
-    const fill = await new Promise((res) => { A.s.emit('fill_ai', { personaIds: ['midoriya_izuku'] }, res); setTimeout(() => res(null), 2000); });
+    const fill = await new Promise((res) => { A.s.emit('fill_ai', { personaIds: ['midoriya_izuku'] }, res); setTimeout(() => res(null), 15000); });
     assert.equal(fill?.ok, true);
     await sleep(200);
     A.s.close(); // 真人離開，只剩 AI

@@ -15,26 +15,22 @@
 // 已在該檔做最小幅度迴歸調整（見該檔註解）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { applyStatePatch } from './state-patch-helper.mjs';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
 
 // 同一 test 檔案內每個 startServer 取唯一 port，避免並行測試互撞；
 // 起始區段刻意避開 full-game.test.mjs（35000~36499）與 acceptance.mjs（34000~35999）。
-let nextPort = 37000 + randomInt(0, 500);
-function allocPort() { const p = nextPort; nextPort += 1; return p; }
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 async function waitFor(predicate, timeoutMs = 3000) {
+  timeoutMs = Math.max(timeoutMs ?? 20000, 20000); // BF：全套並行忙碌時事件可能遲到數秒，逾時下限 20 秒（條件成立即回，不拖慢）
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (predicate()) return true;
@@ -44,40 +40,15 @@ async function waitFor(predicate, timeoutMs = 3000) {
 }
 
 async function startServer(timers = {}) {
-  // 撞埠（EADDRINUSE）就換埠重試：多個測試檔連續 spawn 時常見。
-  let lastErr = '';
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const port = allocPort();
-    const base = `http://127.0.0.1:${port}`;
-    const proc = spawn(process.execPath, [SERVER], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
+  return spawnTestServer({ env: {
         NODE_ENV: 'development',
-        PORT: String(port),
         JWT_SECRET: 'integration_test_secret_32chars_min',
         TEST_PASSWORD: '',
         BAN_STORE: 'file',
         BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
         IDLE_RESET_MS: String(timers.IDLE_RESET_MS ?? 60000),
         WAITING_SEAT_TTL_MS: String(timers.WAITING_SEAT_TTL_MS ?? 60000),
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let err = '';
-    proc.stderr.on('data', (d) => { err += String(d); });
-    for (let i = 0; i < 50; i += 1) {
-      try {
-        const r = await fetch(`${base}/api/health`);
-        if (r.status === 200) return { proc, base };
-      } catch { /* 尚未起來 */ }
-      await sleep(100);
-    }
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    lastErr = err;
-    if (!err.includes('EADDRINUSE')) break;
-  }
-  throw new Error(`伺服器未啟動：${lastErr}`);
+      } });
 }
 
 function cleanup(proc, conns) {

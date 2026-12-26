@@ -5,10 +5,8 @@
 // 執行前需 npm run build:server。socket 部分需要 process.env.TEST_PASSWORD，未設定時整段 skip。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -18,9 +16,8 @@ import {
 } from '../dist/server/server/game.js';
 import { DEFAULT_CONFIG, soulSwapChancePct, campOf } from '../dist/server/shared/constants.js';
 import { applyStatePatch } from './state-patch-helper.mjs';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
@@ -331,18 +328,11 @@ test('SW-11b applySoulSwap 本身也拒絕第二次（防任何呼叫端繞過�
 // 6. 真實 socket 對局：主持人開啟後，第 2 夜前確實發動
 // ---------------------------------------------------------------------------
 
-let portSeq = 0;
-const PORT_BASE = 45000 + randomInt(0, 400);
 
-async function spawnOnPort(port) {
-  const base = `http://127.0.0.1:${port}`;
-  const proc = spawn(process.execPath, [SERVER], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
+async function startServer() {
+  return spawnTestServer({ env: {
       NODE_ENV: 'development',
       AI_DELAY_SCALE: '0.02',
-      PORT: String(port),
       JWT_SECRET: 'soulswap_test_secret_32chars_min',
       TEST_PASSWORD: '',
       BAN_STORE: 'file',
@@ -351,31 +341,7 @@ async function spawnOnPort(port) {
       WAITING_SEAT_TTL_MS: '600000',
       // 強制每次抽取都中，才能穩定驗證「第 2 夜前一定換」。
       SOUL_SWAP_ROLL: 'always',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let err = '';
-  let exited = false;
-  proc.stderr.on('data', (d) => { err += String(d); });
-  proc.on('exit', () => { exited = true; });
-  for (let i = 0; i < 60; i += 1) {
-    if (exited && /EADDRINUSE/.test(err)) { try { proc.kill('SIGKILL'); } catch { /* 已結束 */ } return { collision: true }; }
-    try {
-      const r = await fetch(`${base}/api/health`);
-      if (r.status === 200) return { proc, base };
-    } catch { /* 尚未起來 */ }
-    await sleep(100);
-  }
-  try { proc.kill('SIGKILL'); } catch { /* 已結束 */ }
-  throw new Error(`伺服器未啟動：${err}`);
-}
-
-async function startServer() {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const r = await spawnOnPort(PORT_BASE + (portSeq++ % 100));
-    if (!r.collision) return { proc: r.proc, base: r.base };
-  }
-  throw new Error('無法取得可用測試埠（連續 5 次 EADDRINUSE）');
+    } });
 }
 
 async function login(base, nick, ip) {
@@ -399,7 +365,7 @@ function connect(base, cookie, ip) {
   socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
   socket.on('error', (p) => { st.errors.push(p); });
   return new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error('connect timeout')), 4000);
+    const t = setTimeout(() => rej(new Error('connect timeout')), 20000);
     socket.on('connect', () => {
       socket.emit('join', {});
       setTimeout(() => { clearTimeout(t); res(st); }, 250);
@@ -409,6 +375,7 @@ function connect(base, cookie, ip) {
 }
 
 async function waitFor(fn, timeoutMs, stepMs = 80) {
+  timeoutMs = Math.max(timeoutMs ?? 20000, 20000); // BF：全套並行忙碌時事件可能遲到數秒，逾時下限 20 秒（條件成立即回，不拖慢）
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (fn()) return true;

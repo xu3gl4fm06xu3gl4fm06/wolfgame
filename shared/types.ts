@@ -492,6 +492,8 @@ export interface UcPublicState {
   messages: MiniMessage[];
   canStart: boolean;
   startBlockReason: string | null;
+  /** BE 欄位級 diff：此全量在該連線上的序號；uc_state_patch 以 base 對齊它。投影不填，廣播層填。 */
+  stateSeq?: number;
 }
 export type MpPhase = 'WAITING' | 'PLAYING' | 'GAME_OVER';
 export type MpSpeed = 'quick' | 'standard';
@@ -523,7 +525,25 @@ export interface MpPublicState {
   messages: MiniMessage[];
   canStart: boolean;
   startBlockReason: string | null;
+  /** BE 欄位級 diff：此全量在該連線上的序號；mp_state_patch 以 base 對齊它。投影不填，廣播層填。 */
+  stateSeq?: number;
 }
+/**
+ * BE 欄位級 diff（小遊戲 uc/mp state，比照 AY 狼人殺 StatePatch）：只送變動的頂層欄位；
+ * messages 走 messagesDrop（頭部丟棄：投影上限淘汰／關房清空）＋messagesAppend（尾部新增，
+ * 前端以 id 去重，聊天增量 uc_message/mp_message 已送過的不重複）。
+ * base 必須等於前端目前該遊戲 stateSeq，否則前端忽略並 request_state 全量校準
+ * （request_state 同時回狼人殺＋uc＋mp 三份全量）。uc/mp 序號各自獨立。
+ */
+export interface MiniStatePatch<S> {
+  base: number;
+  seq: number;
+  fields: Partial<S>;
+  messagesDrop?: number;
+  messagesAppend?: MiniMessage[];
+}
+export type UcStatePatch = MiniStatePatch<UcPublicState>;
+export type MpStatePatch = MiniStatePatch<MpPublicState>;
 export interface MiniAck { ok: boolean; error?: ErrorPayload }
 
 
@@ -616,6 +636,9 @@ export interface ServerToClientEvents {
   heartbeat_ack: (p: { ts: number }) => void;
   uc_state: (p: UcPublicState) => void;
   mp_state: (p: MpPublicState) => void;
+  /** BE：小遊戲欄位級增量；base 對不上時前端 request_state 全量校準。 */
+  uc_state_patch: (p: UcStatePatch) => void;
+  mp_state_patch: (p: MpStatePatch) => void;
   /** AS 增量聊天：純聊天只送這一則，不再全量 uc_state/mp_state（+狼人殺 state）。 */
   uc_message: (p: MiniMessage) => void;
   mp_message: (p: MiniMessage) => void;

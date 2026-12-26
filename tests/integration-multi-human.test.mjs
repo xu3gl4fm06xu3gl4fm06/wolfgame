@@ -6,31 +6,19 @@
 // AI 金鑰強制清空：AI 一律走備援，備援 log 必須看得見（不無聲）。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { applyStatePatch } from './state-patch-helper.mjs';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const PORT_BASE = 46000 + randomInt(0, 300);
-let portSeq = 0;
 
 async function startServer() {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const port = PORT_BASE + (portSeq++ % 90);
-    const base = `http://127.0.0.1:${port}`;
-    const proc = spawn(process.execPath, [SERVER], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
+  return spawnTestServer({ env: {
         NODE_ENV: 'development',
-        PORT: String(port),
         JWT_SECRET: 'integration_multi_human_secret_32',
         TEST_PASSWORD: '',
         AI_DELAY_SCALE: '0.02',
@@ -40,26 +28,7 @@ async function startServer() {
         BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${randomInt(1e9)}.json`),
         IDLE_RESET_MS: '600000',
         WAITING_SEAT_TTL_MS: '600000',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let log = '';
-    proc.stdout.on('data', (d) => { log += String(d); });
-    proc.stderr.on('data', (d) => { log += String(d); });
-    let exited = false;
-    proc.on('exit', () => { exited = true; });
-    for (let i = 0; i < 50; i += 1) {
-      if (exited && /EADDRINUSE/.test(log)) break;
-      try {
-        const r = await fetch(`${base}/api/health`);
-        if (r.status === 200) return { proc, base, log: () => log };
-      } catch { /* 尚未起來 */ }
-      await sleep(100);
-    }
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    if (!/EADDRINUSE/.test(log)) throw new Error(`伺服器未啟動：${log}`);
-  }
-  throw new Error('無法取得可用測試埠');
+      } });
 }
 
 async function login(base, nick, ip) {
@@ -83,11 +52,15 @@ function connect(base, cookie, ip) {
   socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
   socket.on('uc_state', (p) => { st.uc = p; });
   socket.on('mp_state', (p) => { st.mp = p; });
+  socket.on('uc_state_patch', (p) => { st.uc = applyStatePatch(st.uc, p, 120); });
+  socket.on('mp_state_patch', (p) => { st.mp = applyStatePatch(st.mp, p, 160); });
+  socket.on('uc_message', (m) => { if (st.uc && !st.uc.messages.some((x) => x.id === m.id)) st.uc = { ...st.uc, messages: [...st.uc.messages, m].slice(-120) }; });
+  socket.on('mp_message', (m) => { if (st.mp && !st.mp.messages.some((x) => x.id === m.id)) st.mp = { ...st.mp, messages: [...st.mp.messages, m].slice(-160) }; });
   socket.on('joined', (p) => { st.joined = p; });
   socket.on('join_failed', (p) => { st.joinFailed = p; });
   socket.on('error', (p) => st.errors.push(p));
   return new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error('connect timeout')), 5000);
+    const t = setTimeout(() => rej(new Error('connect timeout')), 20000);
     socket.on('connect', () => {
       socket.emit('join', {});
       setTimeout(() => { clearTimeout(t); res(st); }, 200);
@@ -109,11 +82,12 @@ async function makePlayers(base, nicks, ipPrefix) {
 function ack(st, event, payload = {}) {
   return new Promise((res) => {
     st.socket.emit(event, payload, res);
-    setTimeout(() => res(null), 3000);
+    setTimeout(() => res(null), 15000);
   });
 }
 
 async function waitFor(fn, timeoutMs, stepMs = 80) {
+  timeoutMs = Math.max(timeoutMs ?? 20000, 20000); // BF：全套並行忙碌時事件可能遲到數秒，逾時下限 20 秒（條件成立即回，不拖慢）
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (fn()) return true;

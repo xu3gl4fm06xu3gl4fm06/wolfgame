@@ -4,45 +4,26 @@
 // 密碼由 process.env.TEST_PASSWORD 注入，本檔不含密碼明文。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 async function waitFor(fn, ms = 5000) {
+  ms = Math.max(ms ?? 20000, 20000); // BF：逾時下限 20 秒（成立即回）
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { if (fn()) return true; await sleep(60); }
   return false;
 }
 
 async function startServer() {
-  const port = 40000 + randomInt(0, 400);
-  const base = `http://127.0.0.1:${port}`;
-  const proc = spawn(process.execPath, [SERVER], {
-    cwd: ROOT,
-    env: { ...process.env, NODE_ENV: 'development', PORT: String(port), JWT_SECRET: 'ack_regression_secret_32chars', TEST_PASSWORD: '',
+  return spawnTestServer({ env: { NODE_ENV: 'development', JWT_SECRET: 'ack_regression_secret_32chars', TEST_PASSWORD: '',
         BAN_STORE: 'file',
-        BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`), IDLE_RESET_MS: '60000', WAITING_SEAT_TTL_MS: '60000' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stderr = '';
-  let exited = false;
-  proc.stderr.on('data', (d) => { stderr += String(d); });
-  proc.stdout.on('data', (d) => { stderr += String(d); });
-  proc.on('exit', () => { exited = true; });
-  for (let i = 0; i < 50; i += 1) {
-    try { const r = await fetch(`${base}/api/health`); if (r.status === 200) return { proc, base, getStderr: () => stderr, isExited: () => exited }; } catch { /* 尚未起來 */ }
-    await sleep(100);
-  }
-  proc.kill('SIGKILL');
-  throw new Error(`伺服器未啟動：${stderr}`);
+        BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`), IDLE_RESET_MS: '60000', WAITING_SEAT_TTL_MS: '60000' } });
 }
 
 async function login(base, nick) {

@@ -6,25 +6,21 @@
 // 隨機唯一 port、JWT_SECRET、polling + extraHeaders(Cookie, CF-Connecting-IP)。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { applyStatePatch } from './state-patch-helper.mjs';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
 
 // 39000 起遞增，避開其它測試檔的 port 區段。
-let nextPort = 39000 + randomInt(0, 300);
-function allocPort() { const p = nextPort; nextPort += 1; return p; }
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 async function waitFor(predicate, timeoutMs = 5000) {
+  timeoutMs = Math.max(timeoutMs ?? 20000, 20000); // BF：全套並行忙碌時事件可能遲到數秒，逾時下限 20 秒（條件成立即回，不拖慢）
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (predicate()) return true;
@@ -34,40 +30,15 @@ async function waitFor(predicate, timeoutMs = 5000) {
 }
 
 async function startServer() {
-  // 埠可能被前一個測試的殘留程序暫佔（EADDRINUSE），撞到就換埠重試。
-  let lastErr = '';
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const port = allocPort();
-    const base = `http://127.0.0.1:${port}`;
-    const proc = spawn(process.execPath, [SERVER], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
+  return spawnTestServer({ env: {
         NODE_ENV: 'development',
-        PORT: String(port),
         JWT_SECRET: 'integration_test_secret_32chars_min',
         TEST_PASSWORD: '',
         BAN_STORE: 'file',
         BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
         IDLE_RESET_MS: '60000',
         WAITING_SEAT_TTL_MS: '60000',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let err = '';
-    proc.stderr.on('data', (d) => { err += String(d); });
-    for (let i = 0; i < 50; i += 1) {
-      try {
-        const r = await fetch(`${base}/api/health`);
-        if (r.status === 200) return { proc, base };
-      } catch { /* 尚未起來 */ }
-      await sleep(100);
-    }
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    lastErr = err;
-    if (!err.includes('EADDRINUSE')) break;
-  }
-  throw new Error(`伺服器未啟動：${lastErr}`);
+      } });
 }
 
 function cleanup(proc, sts) {
@@ -106,7 +77,7 @@ function connect(base, cookie, ip) {
   socket.on('room_closed', (p) => { st.roomClosed = p; });
   socket.on('kicked', (p) => { st.kicked = p; });
   return new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error('connect timeout')), 4000);
+    const t = setTimeout(() => rej(new Error('connect timeout')), 20000);
     socket.on('connect', () => {
       socket.emit('join', {});
       setTimeout(() => { clearTimeout(t); res(st); }, 250);
@@ -122,7 +93,7 @@ function meta(st) {
 function emitAck(st, event, payload) {
   return new Promise((resolve) => {
     let done = false;
-    const timer = setTimeout(() => { if (!done) { done = true; resolve(null); } }, 2500);
+    const timer = setTimeout(() => { if (!done) { done = true; resolve(null); } }, 15000);
     const cb = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
     if (payload === undefined) st.socket.emit(event, cb);
     else st.socket.emit(event, payload, cb);

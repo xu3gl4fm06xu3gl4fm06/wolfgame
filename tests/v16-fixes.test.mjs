@@ -4,52 +4,31 @@
 // 密碼由 TEST_PASSWORD 注入，未設定整組 SKIP。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { applyStatePatch } from './state-patch-helper.mjs';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
-let nextPort = 38500 + randomInt(0, 400);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(pred, timeoutMs = 3000) {
+  timeoutMs = Math.max(timeoutMs ?? 20000, 20000); // BF：全套並行忙碌時事件可能遲到數秒，逾時下限 20 秒（條件成立即回，不拖慢）
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) { if (pred()) return true; await sleep(40); }
   return false;
 }
 
 async function startServer(timers = {}) {
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const port = nextPort; nextPort += 1;
-    const base = `http://127.0.0.1:${port}`;
-    const proc = spawn(process.execPath, [SERVER], {
-      cwd: ROOT,
-      env: {
-        ...process.env, NODE_ENV: 'development', PORT: String(port),
-        JWT_SECRET: 'integration_test_secret_32chars_min', TEST_PASSWORD: '',
+  return spawnTestServer({ env: {
+        NODE_ENV: 'development', JWT_SECRET: 'integration_test_secret_32chars_min', TEST_PASSWORD: '',
         BAN_STORE: 'file',
         BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
         IDLE_RESET_MS: String(timers.IDLE_RESET_MS ?? 60000),
         WAITING_SEAT_TTL_MS: String(timers.WAITING_SEAT_TTL_MS ?? 60000),
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let err = '';
-    proc.stderr.on('data', (d) => { err += String(d); });
-    for (let i = 0; i < 50; i += 1) {
-      try { const r = await fetch(`${base}/api/health`); if (r.status === 200) return { proc, base }; } catch { /* wait */ }
-      await sleep(100);
-    }
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    if (!err.includes('EADDRINUSE')) throw new Error(`伺服器未啟動：${err}`);
-  }
-  throw new Error('伺服器未啟動（撞埠）');
+      } });
 }
 
 function cleanup(proc, conns) {
@@ -78,7 +57,7 @@ function open(base, cookie, ip) {
   socket.on('join_failed', (p) => { st.joinFailed = p; });
   socket.on('disconnect', () => { st.disconnected = true; });
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(st), 4000);
+    const timer = setTimeout(() => resolve(st), 20000);
     socket.on('connect', () => setTimeout(() => { clearTimeout(timer); resolve(st); }, 100));
     socket.on('connect_error', () => { clearTimeout(timer); resolve(st); });
   });
@@ -108,7 +87,7 @@ async function seatPlayers(base, nicks, ipPrefix, conns) {
 
 function emitWithAck(st, event, payload) {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), 2500);
+    const timer = setTimeout(() => resolve(null), 15000);
     const cb = (r) => { clearTimeout(timer); resolve(r); };
     if (payload === undefined) st.socket.emit(event, cb);
     else st.socket.emit(event, payload, cb);

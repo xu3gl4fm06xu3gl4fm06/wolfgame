@@ -2,30 +2,19 @@
 // 這是實際線上遇到的嚴重 bug：舊版在 GAME 中禁止同暱稱接管，導致玩家永遠回不了房間。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { applyStatePatch } from './state-patch-helper.mjs';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function startServer() {
-  let lastErr = '';
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const port = 46000 + randomInt(0, 400);
-    const base = `http://127.0.0.1:${port}`;
-    const proc = spawn(process.execPath, [SERVER], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
+  return spawnTestServer({ env: {
         NODE_ENV: 'development',
-        PORT: String(port),
         JWT_SECRET: 'reconnect_test_secret_32chars_ok',
         TEST_PASSWORD: '',
         BAN_STORE: 'file',
@@ -34,23 +23,7 @@ async function startServer() {
         WAITING_SEAT_TTL_MS: '600000',
         GEMINI_API_KEY_1: '',
         GEMINI_API_KEY_2: '',
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let err = '';
-    proc.stderr.on('data', (d) => { err += String(d); });
-    for (let i = 0; i < 60; i += 1) {
-      try {
-        const r = await fetch(`${base}/api/health`);
-        if (r.status === 200) return { proc, base };
-      } catch { /* 尚未起來 */ }
-      await sleep(100);
-    }
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    lastErr = err;
-    if (!err.includes('EADDRINUSE')) break;
-  }
-  throw new Error(`伺服器未啟動：${lastErr}`);
+      } });
 }
 
 async function login(base, nick, ip) {
@@ -71,7 +44,7 @@ function connect(base, cookie, ip) {
       reconnection: false,
     });
     const st = { socket, state: null, joined: false, joinFailed: null };
-    const t = setTimeout(() => rej(new Error('connect timeout')), 8000);
+    const t = setTimeout(() => rej(new Error('connect timeout')), 20000);
     socket.on('state_update', (p) => { st.state = p; });
   socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
     socket.on('joined', () => { st.joined = true; });
@@ -85,6 +58,7 @@ function connect(base, cookie, ip) {
 }
 
 async function waitFor(fn, timeoutMs, stepMs = 80) {
+  timeoutMs = Math.max(timeoutMs ?? 20000, 20000); // BF：全套並行忙碌時事件可能遲到數秒，逾時下限 20 秒（條件成立即回，不拖慢）
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (fn()) return true;
@@ -151,7 +125,7 @@ test('遊戲中關掉分頁後，同暱稱重新登入可接回原座位與角�
     // V32 層級：陌生人登入先進遊戲選擇頁，但不得入座；enter_wolf 被擋。
     assert.equal(stranger.joined, true, '陌生人應進遊戲選擇頁');
     assert.equal(stranger.state?.seats?.some((s) => s.nickname === '陌生人'), false, '陌生人不得入座');
-    const enterAck = await new Promise((res) => { stranger.socket.emit('enter_wolf', {}, res); setTimeout(() => res(null), 2000); });
+    const enterAck = await new Promise((res) => { stranger.socket.emit('enter_wolf', {}, res); setTimeout(() => res(null), 15000); });
     assert.equal(enterAck?.ok, false);
     assert.equal(enterAck?.error?.code, 'GAME_IN_PROGRESS');
   } finally {

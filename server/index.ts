@@ -57,7 +57,8 @@ interface AttachResult { ok: boolean; code?: string; message?: string; hubOnly?:
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIR = path.resolve(__dirname, '../../client'); // dist/server/server → dist/client
 const IS_PROD = process.env.NODE_ENV === 'production';
-const PORT = Number(process.env.PORT) || 3000;
+// PORT=0 表示由 OS 配隨機空閒埠（整合測試用，避免固定區段互撞）；未設定才用 3000。
+const PORT = process.env.PORT === undefined ? 3000 : Number(process.env.PORT);
 
 // production 缺 JWT_SECRET 必須啟動失敗（不硬編碼）
 if (IS_PROD && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 16)) {
@@ -1062,6 +1063,8 @@ io.on('connection', (socket) => {
     // V46：全量投影不便宜，per-player 節流防洗版（正常重連/刷新不受影響）。
     if (socket.data.playerId && !throttled(lastChatByPlayer, `state:${socket.data.playerId}`, 250)) {
       emitStateTo(socket.id, socket.data.playerId);
+      // BE：小遊戲 patch base 對不上也走這條，一併全量校準 uc/mp 並重置 diff 快取。
+      games.sendStatesTo(socket.id, socket.data.playerId);
     }
   });
 
@@ -1859,7 +1862,9 @@ process.on('unhandledRejection', (err) => {
 });
 
 httpServer.listen(PORT, '0.0.0.0', () => {
-  console.log(`[wolfgame] listening on 0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'}) ai_keys=${geminiKeyCount()}`);
+  const addr = httpServer.address();
+  const actualPort = addr && typeof addr === 'object' ? addr.port : PORT;
+  console.log(`[wolfgame] listening on 0.0.0.0:${actualPort} (${IS_PROD ? 'production' : 'development'}) ai_keys=${geminiKeyCount()}`);
   // 啟動自我檢測：打一次最小 Gemini 請求，只 log 成功/失敗原因（不 log 金鑰），
   // 避免 AI 全部走備援卻沒人發現。失敗原因由 gemini.ts 的 [ai] gemini fail 行顯示。
   if (geminiKeyCount() > 0) {

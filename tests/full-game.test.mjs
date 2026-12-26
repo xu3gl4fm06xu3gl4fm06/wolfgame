@@ -3,65 +3,29 @@
 // 執行前需 npm run build:server。密碼由 process.env.TEST_PASSWORD 注入，未設定時整組 SKIP。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import { applyStatePatch } from './state-patch-helper.mjs';
+import { spawnTestServer } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const PW = process.env.TEST_PASSWORD || '';
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 // 36500~36799：避開 acceptance.mjs(34000~35999) 與 room-lifecycle.test.mjs(37000+)，
 // 且連跑兩次 npm test 時前一次殘留的 listener 也不會撞到同一 port。
-const PORT_BASE = 36500 + randomInt(0, 200);
-let portSeq = 0;
 
-async function spawnOnPort(port) {
-  const base = `http://127.0.0.1:${port}`;
-  const proc = spawn(process.execPath, [SERVER], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
+async function startServer() {
+  return spawnTestServer({ env: {
       NODE_ENV: 'development',
-      PORT: String(port),
       JWT_SECRET: 'integration_test_secret_32chars_min',
       TEST_PASSWORD: '',
       // 每次執行用獨立黑名單檔，避免前一輪的永久封鎖影響本輪測試。
       BAN_STORE: 'file',
       BAN_FILE: path.join(os.tmpdir(), `wolf-ban-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let err = '';
-  let exited = false;
-  proc.stderr.on('data', (d) => { err += String(d); });
-  proc.on('exit', () => { exited = true; });
-  for (let i = 0; i < 40; i += 1) {
-    if (exited && /EADDRINUSE/.test(err)) { try { proc.kill('SIGKILL'); } catch {} return { collision: true }; }
-    try {
-      const r = await fetch(`${base}/api/health`);
-      if (r.status === 200) return { proc, base };
-    } catch { /* 尚未起來 */ }
-    await sleep(100);
-  }
-  try { proc.kill('SIGKILL'); } catch {}
-  throw new Error(`伺服器未啟動：${err}`);
-}
-
-async function startServer() {
-  // port 碰撞（EADDRINUSE）時換下一個 port 重試，最多 5 次。
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const port = PORT_BASE + (portSeq++ % 100);
-    const r = await spawnOnPort(port);
-    if (!r.collision) return { proc: r.proc, base: r.base };
-  }
-  throw new Error('無法取得可用測試埠（連續 5 次 EADDRINUSE）');
+    } });
 }
 
 async function login(base, nick, ip) {
@@ -89,7 +53,7 @@ function connect(base, cookie, ip) {
   socket.on('game_over', (p) => { st.gameOver = p; });
   socket.on('joined', (p) => { st.joined = p; });
   return new Promise((res, rej) => {
-    const t = setTimeout(() => rej(new Error('connect timeout')), 4000);
+    const t = setTimeout(() => rej(new Error('connect timeout')), 20000);
     socket.on('connect', () => {
       socket.emit('join', {});
       setTimeout(() => { clearTimeout(t); res(st); }, 250);
@@ -104,6 +68,7 @@ function meta(st) {
 
 /** 等待 phase 變成指定值（或 GAME_OVER），逾時回傳目前 phase。 */
 async function waitPhase(st, target, timeoutMs = 8000) {
+  timeoutMs = Math.max(timeoutMs ?? 20000, 20000); // BF：全套並行忙碌時事件可能遲到數秒，逾時下限 20 秒（條件成立即回，不拖慢）
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (st.state?.phase === target || st.state?.phase === 'GAME_OVER') return st.state.phase;

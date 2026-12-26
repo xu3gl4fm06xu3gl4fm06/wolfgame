@@ -3,53 +3,25 @@
 // 密碼一律由 process.env.TEST_PASSWORD 注入；本檔不含任何密碼明文。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import { randomInt } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
+import { spawnTestServer, waitFor } from './server-helper.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const WRONG = `wrong-${randomInt(1e9)}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function startServer() {
-  // 每次執行使用獨立的黑名單檔，避免前一輪測試留下的永久封鎖影響本輪。
   const banFile = path.join(os.tmpdir(), `wolf-ban-test-${randomInt(1e9)}.json`);
-  let lastErr = '';
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const port = 41000 + randomInt(0, 300);
-    const base = `http://127.0.0.1:${port}`;
-    const proc = spawn(process.execPath, [SERVER], {
-      cwd: ROOT,
-      env: {
-        ...process.env,
+  return { ...(await spawnTestServer({ env: {
         NODE_ENV: 'development',
-        PORT: String(port),
         JWT_SECRET: 'ip_ban_test_secret_32chars_minimum',
         TEST_PASSWORD: '',
         BAN_STORE: 'file',
         BAN_FILE: banFile,
-      },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let err = '';
-    proc.stderr.on('data', (d) => { err += String(d); });
-    for (let i = 0; i < 50; i += 1) {
-      try {
-        const r = await fetch(`${base}/api/health`);
-        if (r.status === 200) return { proc, base, banFile };
-      } catch { /* 尚未起來 */ }
-      await sleep(100);
-    }
-    try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-    lastErr = err;
-    if (!err.includes('EADDRINUSE')) break;
-  }
-  throw new Error(`伺服器未啟動：${lastErr}`);
+      } })), banFile };
 }
 
 function postLogin(base, ip, password, nickname) {
@@ -61,7 +33,7 @@ function postLogin(base, ip, password, nickname) {
       'X-Forwarded-For': ip,
     },
     body: JSON.stringify({ password, nickname }),
-    signal: AbortSignal.timeout(3000),
+    signal: AbortSignal.timeout(15000),
   }).then((r) => r.status).catch(() => 0);
 }
 
@@ -70,12 +42,12 @@ function trySocket(base, ip) {
     const s = io(base, {
       transports: ['polling'],
       extraHeaders: { 'CF-Connecting-IP': ip, 'X-Forwarded-For': ip },
-      reconnection: false, forceNew: true, timeout: 2500,
+      reconnection: false, forceNew: true, timeout: 10000,
     });
     let connected = false;
-    s.on('connect', () => { connected = true; });
+    s.on('connect', () => { connected = true; s.close(); resolve(true); }); // BF：連上即回，不睡滿窗口
     s.on('connect_error', () => { /* 伺服器不回訊息，這是用戶端自己的逾時描述 */ });
-    setTimeout(() => { s.close(); resolve(connected); }, 2600);
+    setTimeout(() => { s.close(); resolve(connected); }, 6000); // BF：被封 IP 無回應，窗口 6 秒容忍忙碌遲到
   });
 }
 
@@ -96,7 +68,7 @@ test('IP ban：密碼錯誤第 6 次即靜默永久封鎖 HTTP 與 Socket.IO，�
     assert.equal(healthBanned, 0, '封鎖後 /api/login 不再服務該 IP');
     const health = await fetch(`${base}/api/health`, {
       headers: { 'CF-Connecting-IP': bannedIp, 'X-Forwarded-For': bannedIp },
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(15000),
     }).then((r) => r.status).catch(() => 0);
     assert.equal(health, 0, '封鎖後連 /api/health 都不再服務該 IP');
 
@@ -117,43 +89,19 @@ test('IP ban 永久保存：重啟後同一 IP 仍被封鎖，開啟網頁直接
   const bannedIp = `198.51.100.${randomInt(2, 250)}`;
   const freshIp = `203.0.113.${randomInt(2, 250)}`;
 
-  const launch = async () => {
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const port = 41000 + randomInt(0, 300);
-      const base = `http://127.0.0.1:${port}`;
-      const proc = spawn(process.execPath, [SERVER], {
-        cwd: ROOT,
-        env: {
-          ...process.env,
+  const launch = () => spawnTestServer({ env: {
           NODE_ENV: 'development',
-          PORT: String(port),
           JWT_SECRET: 'ip_ban_persist_secret_32chars_min',
           TEST_PASSWORD: '',
           BAN_STORE: 'file',
           BAN_FILE: banFile,
-        },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let err = '';
-      proc.stderr.on('data', (d) => { err += String(d); });
-      for (let i = 0; i < 50; i += 1) {
-        try {
-          const r = await fetch(`${base}/api/health`);
-          if (r.status === 200) return { proc, base };
-        } catch { /* 尚未起來 */ }
-        await sleep(100);
-      }
-      try { proc.kill('SIGKILL'); } catch { /* ignore */ }
-      if (!err.includes('EADDRINUSE')) throw new Error(`伺服器未啟動：${err}`);
-    }
-    throw new Error('伺服器未啟動（埠衝突重試失敗）');
-  };
+        } });
 
   const login = (base, ip) => fetch(`${base}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': ip, 'X-Forwarded-For': ip },
     body: JSON.stringify({ password: WRONG, nickname: 'P' }),
-    signal: AbortSignal.timeout(3000),
+    signal: AbortSignal.timeout(15000),
   }).then((r) => r.status).catch(() => 0);
 
   let first = null;
@@ -162,7 +110,10 @@ test('IP ban 永久保存：重啟後同一 IP 仍被封鎖，開啟網頁直接
     // 第一次啟動：打錯到被封鎖，名單寫入檔案。
     first = await launch();
     for (let i = 0; i < 6; i += 1) await login(first.base, bannedIp);
-    await sleep(400); // 等非同步寫檔
+    // 事件驅動等非同步寫檔落盤（固定 sleep 在忙碌時會未寫完就被 kill，名單遺失）
+    await waitFor(() => {
+      try { return fs.readFileSync(banFile, 'utf8').includes(bannedIp); } catch { return false; }
+    }, { label: 'ban 名單寫入檔案' });
 
     // 關掉重開：模擬 Render 重啟／重新部署。
     try { first.proc.kill('SIGKILL'); } catch { /* ignore */ }
@@ -180,7 +131,7 @@ test('IP ban 永久保存：重啟後同一 IP 仍被封鎖，開啟網頁直接
         'CF-Connecting-IP': bannedIp,
         'X-Forwarded-For': bannedIp,
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(15000),
     });
     assert.equal(page.status, 403, '被封鎖的 IP 開網頁應回 403 Ban 頁');
     const html = await page.text();
@@ -192,13 +143,13 @@ test('IP ban 永久保存：重啟後同一 IP 仍被封鎖，開啟網頁直接
     // 其他 IP 完全正常（development 模式沒有靜態首頁，故用 /api/health 驗證）
     const okHealth = await fetch(`${second.base}/api/health`, {
       headers: { 'CF-Connecting-IP': freshIp, 'X-Forwarded-For': freshIp },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(15000),
     });
     assert.equal(okHealth.status, 200, '其他 IP 應正常回應');
     // 且其他 IP 的 HTML 請求不會被誤判成 Ban 頁
     const freshPage = await fetch(`${second.base}/`, {
       headers: { Accept: 'text/html', 'CF-Connecting-IP': freshIp, 'X-Forwarded-For': freshIp },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(15000),
     }).catch(() => null);
     if (freshPage) {
       const freshHtml = await freshPage.text().catch(() => '');

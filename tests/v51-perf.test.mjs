@@ -1,7 +1,6 @@
 // V51 效能：靜態資產 brotli/gzip、join 不重複送全量 state、計時器清理不漏。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { io } from 'socket.io-client';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -10,39 +9,24 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { spawnTestServer, waitFor, waitQuiet } from './server-helper.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SERVER = path.join(ROOT, 'dist', 'server', 'server', 'index.js');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let portSeq = 0;
 
 async function startServer(prod) {
-  const port = 48100 + (portSeq += 7) + Math.floor(Math.random() * 5);
-  const base = `http://127.0.0.1:${port}`;
   const pw = 'v51-perf-pw';
-  const proc = spawn(process.execPath, [SERVER], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
+  return { ...(await spawnTestServer({ env: {
       NODE_ENV: prod ? 'production' : 'development',
-      PORT: String(port),
       JWT_SECRET: 'v51_perf_secret_at_least_32_chars_ok',
       ROOM_PASSWORD_SHA256: crypto.createHash('sha256').update(pw).digest('hex'),
       BAN_STORE: 'file',
-      BAN_FILE: path.join(os.tmpdir(), `wolf-ban-v51-${process.pid}-${port}.json`),
+      BAN_FILE: path.join(os.tmpdir(), `wolf-ban-v51-${process.pid}-${Math.random().toString(36).slice(2)}.json`),
       IDLE_RESET_MS: '600000',
       WAITING_SEAT_TTL_MS: '600000',
       GEMINI_API_KEY_1: '',
       GEMINI_API_KEY_2: '',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  for (let i = 0; i < 80; i += 1) {
-    try { const r = await fetch(`${base}/api/health`); if (r.ok) return { proc, base, pw }; } catch { /* 未起來 */ }
-    await sleep(100);
-  }
-  proc.kill('SIGKILL');
-  throw new Error('伺服器未啟動');
+    } })), pw };
 }
 
 const rawGet = (url, headers = {}) => new Promise((res, rej) => {
@@ -108,11 +92,16 @@ test('join 只收到一份全量 state（不重複單點+broadcast）', async ()
       s.on('state_update', () => { total += 1; });
       s.on('state_patch', () => { patches += 1; });
       await new Promise((res, rej) => {
-        const to = setTimeout(() => rej(new Error('join timeout')), 8000);
+        const to = setTimeout(() => rej(new Error('join timeout')), 20000);
         s.on('connect', () => s.emit('join', {}));
-        s.on('joined', () => setTimeout(() => { clearTimeout(to); res(); }, 250));
+        s.on('joined', () => { clearTimeout(to); res(); });
+        s.on('connect_error', (e) => { clearTimeout(to); rej(e); });
       });
+      // 事件驅動：等第 i+1 人入座的廣播全到（全量 i+1 份、patch 0+1+..+i 份）
+      await waitFor(() => total >= i + 1 && patches >= (i * (i + 1)) / 2,
+        { label: `第 ${i + 1} 人入座廣播` });
     }
+    await waitQuiet(() => total + patches, { label: '入座廣播計數' });
     // AY：3 人依序加入，新加入者各 1 份全量（3 份），既有者收欄位 patch（0+1+2=3 份）；
     // 舊版全量共 6 份、更舊版每人多一份單點 = 9 份。
     assert.equal(total, 3, `全量 state_update 應為 3 份，實際 ${total}`);
