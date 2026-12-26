@@ -726,6 +726,11 @@ export function aiShouldActNow(state: RoomState, aiPlayerId: string): boolean {
   const seat = state.seats.find((s) => s.playerId === aiPlayerId);
   if (!seat?.role || seat.alive !== true) return false;
   if (state.nightSubmitted[aiPlayerId]) return false;
+  // DG：技能已用完就不要每夜再呼叫模型做 skip_only 決策（與 nightActors 同步）。
+  if (seat.role === 'detective_villager' && state.detectiveUsed[aiPlayerId]) return false;
+  if (seat.role === 'cupid' && state.lovers) return false;
+  if (seat.role === 'witch'
+    && state.nightActions.witchSaveUsed && state.nightActions.witchPoisonUsed) return false;
   return roleCanAct(state.phase, seat.role, state);
 }
 

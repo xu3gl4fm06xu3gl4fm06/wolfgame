@@ -17,7 +17,7 @@ import {
   findSeatByPlayerId, livingPlayers, seatedPlayers, nicknameOf,
   pushSystemLog, clearNightForNewRound, cloneConfig, rolesOfAll, emptyNightActions,
 } from './state.js';
-import { ROLE_HANDLERS, nightActors } from './roleHandlers.js';
+import { ROLE_HANDLERS, nightActors, roleCanAct } from './roleHandlers.js';
 
 // GameEvent union 定義於此並由 engine.ts / middleware.ts 引用。
 // GHOST_TALK / GHOST_REPLY 由 entry 層直接處理（見 docs/phase3-rules.md 第 6 節），
@@ -623,6 +623,9 @@ function tallyVotes(state: RoomState, candidates: string[] | null): { top: strin
     if (candidates && !candidates.includes(target)) continue;
     const seat = findSeatByPlayerId(state, voter);
     if (!seat || seat.alive !== true) continue;
+    // DH：目標已出局／不存在的票不計（投票後目標被技能帶走等殘留票防禦）。
+    const targetSeat = findSeatByPlayerId(state, target);
+    if (!targetSeat || targetSeat.alive !== true) continue;
     if (state.idiotRevealed[voter]) continue; // 白痴翻牌後失去投票權
     const weight = seat.role === 'vote_villager' ? 2 : 1;
     tally.set(target, (tally.get(target) ?? 0) + weight);
@@ -639,7 +642,9 @@ function tallyVotes(state: RoomState, candidates: string[] | null): { top: strin
 
 function beginLastWords(state: RoomState): void {
   if (!state.lastWordsQueue.length) {
-    // 無遺言：直接進開槍或勝負判定
+    // 無遺言：直接進開槍或勝負判定。DH：清持麥者，避免殘留 speaker
+    // 在開槍／勝負階段被 end_speech 誤用跳階段（前端也誤顯示發言中）。
+    state.currentSpeakerId = null;
     enter(state, state.hunterPending ? 'HUNTER_SHOOT' : 'CHECK_WIN');
     return;
   }
@@ -830,6 +835,10 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     case 'START_GAME': {
       if (state.phase !== 'WAITING') return state;
       state.config = cloneConfig(state.configDraft);
+      // DH 警長防禦：警長競選未開放，開局快照一律強制關閉並清 sheriffId，
+      // 不只靠 set_config／canStartGame（configDraft 被其他路徑改動也擋得住）。
+      if (state.config) state.config.sheriffEnabled = false;
+      state.sheriffId = null;
       state.started = true;
       state.dayPhaseDoneThisRound = false;
       state.soulSwapCount = 0; // V3 靈魂互換：新的一局重新計次
@@ -902,6 +911,11 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       const actorSeat = findSeatByPlayerId(state, event.actorId);
       if (!actorSeat || actorSeat.alive !== true) return state;
       if (actorSeat.role !== event.role) return state;
+      // DG：角色必須對應目前夜間步驟。入口層雖已驗，AI／內部呼叫直接走
+      // transition，若只驗「是夜晚」守衛可在狼人步守人、女巫可在刀口未定前
+      // 先下毒、狼可在獄卒步先刀，全部繞過夜晚順序。錯誤步驟不標記已提交，
+      // 輪到正確步驟仍可行動。
+      if (!roleCanAct(state.phase, event.role, state)) return state;
       // 同一夜只能提交一次（防止女巫同夜先解毒再下毒；跨夜兩瓶藥仍可各自使用）。
       if (state.nightSubmitted[event.actorId] === true) return state;
       const na = state.nightActions;
@@ -924,6 +938,8 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'NIGHT_TIMEOUT': {
+      // DG：逾時事件只屬於五個夜間步驟；白天／等待誤送不得跳階段或重結算天亮。
+      if (!['NIGHT_JAIL', 'NIGHT_GUARD', 'NIGHT_WOLF', 'NIGHT_WITCH', 'NIGHT_SEER'].includes(state.phase)) return state;
       const next = nextPhaseAfter(state, state.phase);
       enter(state, next);
       if (next === 'DAWN') resolveDawn(state);
@@ -932,29 +948,34 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'DAWN_DONE': {
+      if (state.phase !== 'DAWN') return state;
       // DAWN 為結算展示階段，天亮後若有死者進遺言，否則直接發言
       if (state.lastWordsQueue.length) {
         state.currentSpeakerId = state.lastWordsQueue[0] ?? null;
         enter(state, 'LAST_WORDS');
+      } else if (state.hunterPending) {
+        enter(state, 'HUNTER_SHOOT');
       } else {
-        enter(state, state.hunterPending ? 'HUNTER_SHOOT' : 'DAY_SPEECH');
-        if (state.phase === 'DAY_SPEECH') setupSpeech(state);
+        enter(state, 'DAY_SPEECH');
+        setupSpeech(state);
       }
       return state;
     }
 
     case 'SHERIFF_DONE': {
+      // DH：警長競選未開放，此事件僅在 SHERIFF_ELECTION（理論上進不去）有效；
+      // 舊版任何階段送來都會跳進 DAY_SPEECH 並重排發言。
+      if (state.phase !== 'SHERIFF_ELECTION') return state;
       enter(state, 'DAY_SPEECH');
       setupSpeech(state);
       return state;
     }
 
     case 'SPEECH_NEXT': {
-      if (state.phase === 'LAST_WORDS') {
-        state.lastWordsQueue.shift();
-        beginLastWords(state);
-        return state;
-      }
+      // DH：只在 DAY_SPEECH 有效。舊版在 CHECK_WIN／HUNTER_SHOOT 等階段
+      // 也會推進 speakerIndex，殘留持麥者送 end_speech 可跳過開槍／勝負判定
+      // 直接進 DAY_VOTE 多投一輪。遺言推進一律走 LAST_WORDS_NEXT。
+      if (state.phase !== 'DAY_SPEECH') return state;
       state.speakerIndex += 1;
       if (state.speakerIndex >= state.speechQueue.length) {
         state.currentSpeakerId = null;
@@ -977,6 +998,9 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       if (event.voterId in state.votes) return state;
       const seat = findSeatByPlayerId(state, event.voterId);
       if (!seat || seat.alive !== true) return state;
+      // DH：翻牌白痴失去投票權——直接不記錄（舊版記錄後計票忽略，
+      // 但 votedCount 會超過分母、AI 也會白投）。
+      if (state.idiotRevealed[event.voterId]) return state;
       // 目標必須是存活玩家或棄票；投已死者視為無效票（不記錄）。
       if (event.targetId !== null) {
         const target = findSeatByPlayerId(state, event.targetId);
@@ -987,6 +1011,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'VOTE_TIMEOUT': {
+      if (state.phase !== 'DAY_VOTE') return state;
       // V20 輕量模式：同時投票一次、沒有 PK；最高票全數出局，依最終牌面判勝負。
       if (state.config?.mode === 'small') {
         resolveSmallVote(state);
@@ -1023,6 +1048,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       if (event.voterId in state.votes) return state; // PK 同樣送出鎖定
       const seat = findSeatByPlayerId(state, event.voterId);
       if (!seat || seat.alive !== true) return state;
+      if (state.idiotRevealed[event.voterId]) return state; // DH：同 VOTE，翻牌白痴不記錄
       if (event.targetId !== null) {
         const target = findSeatByPlayerId(state, event.targetId);
         if (!target || target.alive !== true || !state.pkCandidates.includes(event.targetId)) return state;
@@ -1032,6 +1058,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'PK_TIMEOUT': {
+      if (state.phase !== 'EXILE_PK') return state;
       const { top, max } = tallyVotes(state, state.pkCandidates);
       state.votes = {};
       if (max === 0 || top.length !== 1) {
@@ -1046,6 +1073,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     }
 
     case 'LAST_WORDS_NEXT': {
+      if (state.phase !== 'LAST_WORDS') return state;
       state.lastWordsQueue.shift();
       beginLastWords(state);
       return state;
@@ -1069,6 +1097,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       } else {
         pushSystemLog(state, '開槍者選擇不帶人。');
       }
+      state.currentSpeakerId = null; // DH：不殘留持麥者
       enter(state, 'CHECK_WIN');
       return state;
     }
@@ -1076,12 +1105,14 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
     case 'HUNTER_TIMEOUT': {
       if (state.phase !== 'HUNTER_SHOOT') return state;
       state.hunterPending = null;
+      state.currentSpeakerId = null;
       pushSystemLog(state, '開槍逾時，視為不帶人。');
       enter(state, 'CHECK_WIN');
       return state;
     }
 
     case 'CHECK_WIN_DONE': {
+      if (state.phase !== 'CHECK_WIN') return state;
       // 連鎖優先：獵人／狼王開槍還沒結算（例如騎士決鬥打死狼王直進 CHECK_WIN），
       // 先進 HUNTER_SHOOT，開槍／逾時後會再進 CHECK_WIN 判定，避免開槍被跳過、
       // 也讓 V20「1 狼＋1 神職」延後判定在連鎖跑完後正確觸發。
@@ -1094,6 +1125,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       if (state.winner) {
         state.revealedRoles = rolesOfAll(state);
         pushSystemLog(state, `遊戲結束：${state.winner === 'wolf' ? '狼陣營' : '好人陣營'}獲勝！所有人身分已公開。`);
+        state.currentSpeakerId = null;
         enter(state, 'GAME_OVER');
       } else if (!state.dayPhaseDoneThisRound) {
         // 夜晚死者遺言結束後回到白天：先討論、再投票，不可直接跳回夜晚。
@@ -1127,6 +1159,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       } else {
         markDead(state, event.actorId, 'duel');
       }
+      state.currentSpeakerId = null; // DH：決鬥結束當天，不殘留持麥者
       enter(state, 'CHECK_WIN');
       return state;
     }
@@ -1166,6 +1199,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       }
       if (state.winner) {
         state.revealedRoles = rolesOfAll(state);
+        state.currentSpeakerId = null;
         enter(state, 'GAME_OVER');
       } else {
         state.lastWordsQueue = [];
@@ -1270,6 +1304,7 @@ export function transition(state: RoomState, event: GameEvent): RoomState {
       state.detectiveUsed = {};
       state.whiteWolfExploded = false;
       state.substituteId = null;
+      state.sheriffId = null; // DH：警長未開放，回大廳一併清殘留
       // 第三階段：清空公開配置與幽靈私聊狀態，並清空大廳聊天重來。
       state.publicRoleConfig = [];
       state.ghostUsed = {};

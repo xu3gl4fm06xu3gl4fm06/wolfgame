@@ -61,12 +61,14 @@ export default function NightPanel({ state, onNightAction, onCupidLink }: Props)
     onNightAction(targetId, action);
   };
 
+  // DG：夜間技能一律不能選自己（伺服端視為空行動；女巫毒自己更是點了就送出、
+  // 白白鎖定本夜）。自己按鈕直接停用並標示，丘比特選情侶是另一組按鈕、可含自己。
   const targetButton = (pid: string, extraDisabled = false, label?: string) => (
     <button
       type="button"
       key={pid}
       className={cls('btn', 'btn-target', selected === pid && 'btn-target-active')}
-      disabled={!isMyAction || tokenLocked || extraDisabled}
+      disabled={!isMyAction || tokenLocked || extraDisabled || pid === self.playerId}
       onClick={() => {
         if (phase === 'NIGHT_WOLF' || phase === 'NIGHT_GUARD' || phase === 'NIGHT_SEER' || phase === 'NIGHT_JAIL') {
           setSelected(pid);
@@ -222,6 +224,15 @@ export default function NightPanel({ state, onNightAction, onCupidLink }: Props)
             </button>
             <button type="button" className="btn btn-ghost" disabled={!isMyAction || cupidLocked} onClick={() => setCupidPicks([])}>
               清除選擇
+            </button>
+            {/* DG：不想連結可直接送出空行動，不必等滿夜晚秒數卡住全場 */}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!isMyAction || cupidLocked || tokenLocked}
+              onClick={() => pick(null)}
+            >
+              不連結情侶
             </button>
           </div>
           <p className="private-info">

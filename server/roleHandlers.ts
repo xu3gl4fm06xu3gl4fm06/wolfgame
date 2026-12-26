@@ -308,10 +308,13 @@ export function roleCanAct(phase: RoomState['phase'], role: RoleId | null, state
 
 /**
  * 該夜晚階段所有應行動者（決定 engine 30ms 快轉、your_turn 廣播與 allActionsSubmitted）。
- * 一次性技能角色（cupid 第 1 夜、detective_villager）「用過後仍算行動者」：
- * 完成與否交給 state.nightSubmitted[pid]（allActionsSubmitted 已用 every 判定）。
- * 若在此用 lovers/detectiveUsed 把他們排除，送出 cupid_link / 查驗後 actors 可能變空，
- * 導致 allActionsSubmitted 回 false、要等滿 nightSeconds 才逾時。
+ * 一次性技能角色在「本步剛送出後」仍算行動者：完成與否交給
+ * state.nightSubmitted[pid]，避免 actors 變空、allActionsSubmitted 回 false。
+ * DG：但技能在進本步前已用完者（偵探已查過、情侶已連結、女巫兩瓶皆用完）
+ * 且本夜尚未提交，不再列入行動者。舊版每夜都等偵探／第二名丘比特，
+ * 前端按鈕又已停用，advanceWhenAllReady 必然等滿 nightSeconds。
+ * 判別關鍵是 nightSubmitted：本步剛用掉者 submitted=true 仍保留；
+ * 前幾夜用掉者 submitted=false（每夜清空）才排除。
  * v3 獄卒：被關押者（nightActions.jailTarget）**刻意不排除**，仍算行動者；
  * entry 層會把他的 night_action 靜默忽略但照樣設 nightSubmitted=true，
  * 讓 allActionsSubmitted 正確等到他提交。若在此排除，反而會讓 engine 誤判空相位提前跳過。
@@ -320,5 +323,13 @@ export function roleCanAct(phase: RoomState['phase'], role: RoleId | null, state
 export function nightActors(state: RoomState): string[] {
   return state.seats
     .filter((s) => s.playerId !== null && s.alive === true && roleCanAct(state.phase, s.role, state))
+    .filter((s) => {
+      if (state.nightSubmitted[s.playerId!] === true) return true;
+      if (s.role === 'detective_villager' && state.detectiveUsed[s.playerId!]) return false;
+      if (s.role === 'cupid' && state.lovers) return false;
+      if (s.role === 'witch'
+        && state.nightActions.witchSaveUsed && state.nightActions.witchPoisonUsed) return false;
+      return true;
+    })
     .map((s) => s.playerId!);
 }

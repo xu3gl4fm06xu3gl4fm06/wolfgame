@@ -583,6 +583,8 @@ test('P2-5 elder：ELDER_SILENCE 設定一次禁言，下輪 DAY_SPEECH 跳過�
   assert.equal(s.elderSilenceUsed.p1, true);
   assert.equal(s.silencedNextDay, 'p2');
   // SHERIFF_DONE 會進 DAY_SPEECH 並呼叫 setupSpeech（模擬下一輪發言）。
+  // DH：SHERIFF_DONE 加階段守衛後，須先切到 SHERIFF_ELECTION 才有效。
+  s.phase = 'SHERIFF_ELECTION';
   transition(s, { type: 'SHERIFF_DONE' });
   assert.equal(s.silencedThisDay, 'p2');
   assert.equal(s.silencedNextDay, null, '本輪顯示後清除 next');
@@ -848,10 +850,12 @@ test('P2-16 nightActors：各夜晚階段角色集合正確，cupid 僅第 1 夜
   const d = phase2State(['seer', 'detective_villager', 'werewolf', 'villager'], 'NIGHT_SEER');
   const dIds = nightActors(d);
   assert.ok(dIds.includes('p1') && dIds.includes('p2'), 'seer 與 detective 應為 NIGHT_SEER 行動者');
-  // 伺服端設計（roleHandlers.ts 註解）：一次性技能用過後仍列為行動者，
-  // 完成與否交給 nightSubmitted，避免 actors 變空導致 allActionsSubmitted 失效、空等逾時。
+  // DG：進本步前已用完且本夜未提交的偵探不再列為行動者（前端按鈕已停用，
+  // 列入只會讓 advanceWhenAllReady 等滿秒數）；本步剛送出者 submitted=true 仍保留。
   d.detectiveUsed.p2 = true;
-  assert.ok(nightActors(d).includes('p2'), '偵探用過後仍算行動者（完成度由 nightSubmitted 判定）');
+  assert.equal(nightActors(d).includes('p2'), false, '前幾夜用完的偵探不再算行動者');
+  d.nightSubmitted = { p2: true };
+  assert.ok(nightActors(d).includes('p2'), '本步剛送出的偵探仍算行動者，避免 actors 變空');
   d.nightSubmitted = { p1: true, p2: true };
   assert.equal(allActionsSubmitted(d), true, 'nightSubmitted 齊全即視為全部完成');
   // roleCanAct 明確集合（不再靠 nightOrder）

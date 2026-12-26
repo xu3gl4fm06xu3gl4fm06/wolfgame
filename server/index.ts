@@ -551,7 +551,8 @@ function driveAi(phase: Phase): void {
   if (phase === 'DAY_VOTE' || phase === 'EXILE_PK') {
     const voters = livingPlayers(state)
       .map((s) => s.playerId!)
-      .filter((pid) => isAiDriven(state, pid) && !(pid in state.votes));
+      // DH：翻牌白痴無投票權，AI 不用白跑一趟決策（也避免殘留票）。
+      .filter((pid) => isAiDriven(state, pid) && !(pid in state.votes) && !state.idiotRevealed[pid]);
     voters.forEach((pid, i) => {
       guard(() => {
         guardAsync('ai-drive', (async () => {
@@ -559,7 +560,8 @@ function driveAi(phase: Phase): void {
           if (pid in cur.votes) return;
           const decision = await aiDecide(cur, pid, 'vote');
           const now = getState();
-          if (now.phase !== phase || pid in now.votes) return;
+          // DH：phaseToken 也要對——舊一輪投票的慢決策不可落進下一輪同名 DAY_VOTE。
+          if (now.phase !== phase || now.phaseToken !== token || pid in now.votes) return;
           engine.apply(phase === 'EXILE_PK'
             ? { type: 'PK_VOTE', voterId: pid, targetId: seatIdByIndex(now, decision.voteSeat) }
             : { type: 'VOTE', voterId: pid, targetId: seatIdByIndex(now, decision.voteSeat) });
@@ -1390,7 +1392,7 @@ io.on('connection', (socket) => {
       return;
     }
     const role = actorSeat.role;
-    if (!role || !roleCanAct(state.phase, role)) {
+    if (!role || !roleCanAct(state.phase, role, state)) { // DG：帶 state，丘比特第 2 夜起正確拒絕
       socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是你的夜間行動階段' }); return;
     }
     // 同一夜只能提交一次（防止女巫同夜先解毒再下毒；女巫兩瓶藥跨夜仍可各自使用）。
@@ -1447,6 +1449,11 @@ io.on('connection', (socket) => {
 
   on('end_speech', g('end_speech', ({ playerId }) => {
     const state = getState();
+    // DH：只在發言／遺言階段可結束。舊版只驗持麥者，決鬥／遺言後殘留的
+    // currentSpeakerId 可在 CHECK_WIN／HUNTER_SHOOT 送 end_speech 跳階段。
+    if (state.phase !== 'DAY_SPEECH' && state.phase !== 'LAST_WORDS') {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '目前不是發言階段' }); return;
+    }
     if (state.currentSpeakerId !== playerId) {
       socket.emit('error', { code: 'NOT_YOUR_TURN', message: '不是你的發言輪次' }); return;
     }
@@ -1463,6 +1470,12 @@ io.on('connection', (socket) => {
     const voter = findSeatByPlayerId(state, playerId);
     if (!voter || voter.alive !== true) {
       socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '你已出局，無法投票' }); return;
+    }
+    if (state.idiotRevealed[playerId]) {
+      socket.emit('error', { code: 'PHASE_NOT_ALLOWED', message: '你已翻牌，失去投票權' }); return;
+    }
+    if (playerId in state.votes) {
+      socket.emit('error', { code: 'ALREADY_VOTED', message: '已投票，送出後不可改票' }); return;
     }
     const targetId: string | null = data.targetId ?? null;
     if (targetId !== null) {

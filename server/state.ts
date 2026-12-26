@@ -677,7 +677,11 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
     currentSpeakerNickname: nicknameOf(s, s.currentSpeakerId),
     messages,
     history: s.history.slice(),
-    votedCount: Object.keys(s.votes).length,
+    // DH：只計有投票權者（存活、未翻牌白痴），與前端分母一致，不出現 5/4。
+    votedCount: Object.keys(s.votes).filter((pid) => {
+      const seat = findSeatByPlayerId(s, pid);
+      return seat?.alive === true && !s.idiotRevealed[pid];
+    }).length,
     voteTargets,
     pkCandidates: s.pkCandidates.slice(),
     privateInfo,
