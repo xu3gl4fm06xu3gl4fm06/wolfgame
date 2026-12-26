@@ -35,7 +35,7 @@ test('V11-2 大廳與遊戲不用分頁藏訊息，聊天固定底部同屏', ()
   const game = read('src/views/Game.tsx');
   assert.ok(game.includes("m.channel === 'system_log'"), '上帝公告併入同一條訊息流');
   assert.ok(game.includes('composer'), '發言輸入框在訊息流底部');
-  assert.ok(game.includes('chat-mine'), '自己訊息有明顯標示');
+  assert.ok(read('src/components/FeedList.tsx').includes('chat-mine'), '自己訊息有明顯標示（EE 共用 FeedList）');
   const css = read('src/styles.css');
   assert.ok(/\.feed \{[^}]*flex: 1/.test(css), 'V12 訊息流佔滿主要畫面');
 });

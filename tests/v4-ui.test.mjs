@@ -178,11 +178,11 @@ test('V4U-11 大廳只顯示已入座玩家、加入即自動坐進空位', () =
 
 test('V4U-12 訊息自動捲到最新、介面不整頁滾動（分頁＋固定高度）', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('useFeedScroll'), '發言訊息捲動 hook');
-  assert.ok(game.includes('chatRef'), '應有聊天捲動容器');
+  assert.ok(game.includes('<FeedList'), '發言訊息流（EE 共用 FeedList，內含捲動 hook）');
+  assert.ok(read('src/components/FeedList.tsx').includes('useFeedScroll'), 'FeedList 捲動 hook');
   assert.equal(game.includes('mobile-tabs'), false, 'V11：手機不再用分頁藏訊息');
   const lobby = read('src/views/Lobby.tsx');
-  assert.ok(lobby.includes('useFeedScroll'), '大廳聊天捲動 hook');
+  assert.ok(lobby.includes('<FeedList'), '大廳聊天訊息流（EE 共用 FeedList）');
   const css = read('src/styles.css');
   assert.ok(/\.app-root\s*\{[^}]*height:\s*100dvh/.test(css), '整個 App 應固定視窗高度');
   assert.ok(/\.app-root\s*\{[^}]*overflow:\s*hidden/.test(css), '整頁不應滾動');
@@ -199,7 +199,7 @@ test('V4U-13 版面骨架：聊天室訊息流撐滿、操作區在底部（V12�
 
 test('V4U-14 V12 訊息流永遠可見、輸入框在最底', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('className="feed"'), '應有常駐訊息流');
+  assert.ok(game.includes('<FeedList'), '應有常駐訊息流（EE 共用 FeedList）');
   assert.ok(game.includes('composer'), '輸入框固定在底部操作區');
   assert.equal(game.includes('latest-line'), false, '不再需要最新發言條');
   const css = read('src/styles.css');

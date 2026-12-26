@@ -79,7 +79,7 @@ test('V10-6 公告不浮蓋（V12 改為只進訊息流一次）', () => {
   const game = read('src/views/Game.tsx');
   assert.equal(game.includes('announce-banner'), false, '不再有重複公告紅條');
   assert.equal(game.includes('announce-overlay'), false, '不應有浮蓋式公告 overlay');
-  assert.ok(game.includes('feed-system'), '公告併入訊息流');
+  assert.ok(read('src/components/FeedList.tsx').includes('feed-system'), '公告併入訊息流（EE 共用 FeedList）');
   const css = read('src/styles.css');
   assert.ok(/\.toast \{[^}]*box-shadow: none/.test(css), 'toast 無陰影');
 });

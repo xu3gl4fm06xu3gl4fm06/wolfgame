@@ -12,7 +12,7 @@
 // - 模型失敗／回傳不合法時走舊關鍵字 fallback（fallbackLine／aiVoteTarget 等），
 //   並以 source:'fallback' 標記與計數，確保遊戲不卡住。正常路徑不再用
 //   關鍵字懷疑分數或程式預定的發言計畫決定任何事。
-import type { RoomState, Seat, RoleId } from '../shared/types.js';
+import type { RoomState, Seat, RoleId, ChatMessage } from '../shared/types.js';
 import { ROLE_BY_ID, MAX_SEATS, campOf } from '../shared/constants.js';
 import {
   AI_PERSONAS, personaById, personaFallbackVoice, personaToneText, personaWeightsFor,
@@ -110,8 +110,12 @@ interface AiMemory {
   said: string[];
   /** 對其他玩家的懷疑分數：playerId → 分數。 */
   suspicion: Map<string, number>;
-  /** 已處理過的公開發言鍵值（訊息被清空／截斷後仍能正確處理新訊息）。 */
-  processedKeys: Set<string>;
+  /** ED：已處理公開發言的 id（聚合重建時去重用；游標快路徑不掃）。 */
+  processedIds: Set<number>;
+  /** ED：無 id 訊息以物件身分去重（弱引用，不留住已截斷訊息）。 */
+  processedMsgs: WeakSet<object>;
+  /** ED：懷疑分數已消化到共用聚合 entries 的哪個位置（同 generation 才有效）。 */
+  suspicionCursor: { generation: number; index: number } | null;
   /** 上一次投給誰（避免每輪都投同一人）。 */
   lastVote: string | null;
   /** 發言時公開表態要投誰；投票時優先兌現，避免說一套投一套。 */
@@ -139,13 +143,15 @@ export function resetAiMemory(): void {
   aiMemory.clear();
   globalRecentLines.length = 0;
   globalRecentSkeletons.length = 0;
+  publicAgg = null; // ED：共用公開聚合一併清，下一局不吃上一局訊息
 }
 
 function memOf(playerId: string): AiMemory {
   let m = aiMemory.get(playerId);
   if (!m) {
     m = {
-      said: [], suspicion: new Map(), processedKeys: new Set(), lastVote: null, intendedVote: null,
+      said: [], suspicion: new Map(), processedIds: new Set(), processedMsgs: new WeakSet(),
+      suspicionCursor: null, lastVote: null, intendedVote: null,
       lastStance: null, fakeClaim: null, strategiesUsed: [], notes: '', sentimentSources: new Map(),
     };
     aiMemory.set(playerId, m);
@@ -255,36 +261,252 @@ function seatSentiments(
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// ED：公開認知增量聚合（全場 AI 共用一份）。
+// 舊版每個 AI 每次決策都全量重掃 state.messages（1000 則時 buildCognition
+// ＋updateSuspicion＋publicScores 各掃一遍，9 AI 一輪同步阻塞約 200ms，DZ 量測）。
+// 但 raw 聚合（誰說了幾句、指控/保誰、跳什麼、票型、矛盾、publicScores）
+// 與「我是誰」無關：只有最後評分吃 persona 權重與自己的 suspicion。
+// 所以 raw 只維護一份：新訊息 append 時逐則 ingest 一次（seatSentiments
+// 也只算一次，存進 entries 給各 AI 的 updateSuspicion 游標消化），
+// 每個 AI 只做 O(座位) 評分。
+// 失效條件（任一成立就整份重建，重建也只做一次、9 AI 共用）：
+// messages 陣列換掉（重置/濾 lobby_chat）、長度變短、首則或已消化尾則
+// 物件身分對不上（1000 則上限截斷 splice 前段）、座位簽名改變
+// （playerId/座號/暱稱影響 seatSentiments 與票型對應）。
+// 語意與舊版一致：只看保留視窗內的訊息；截斷後重建即回到視窗語意。
+// ---------------------------------------------------------------------------
+const CLAIM_RE = /我是(預言家|女巫|守衛|獵人|騎士|獄卒|長老|幽靈|白痴)|我查到|查驗|我昨晚(守|救|毒|關)了/;
+const QUESTION_RE = /？|\?|為什麼|憑什麼|講清楚|交代|回答我|是不是|還是你/;
+const CLAIMED_GOD_RE = /我是(預言家|女巫|守衛|獵人|騎士|獄卒)|我查到.+是狼|查驗.+是狼/;
+
+interface RawBelief {
+  playerId: string;
+  claimedRole: string | null;
+  accusedBy: string[];
+  defendedBy: string[];
+  lastQuote: string | null;
+  contradiction: string | null;
+  votesCast: number[];
+  votesReceived: number;
+  spoke: number;
+  /** publicScores 用：被公開指控的訊息數（同人重複喊也逐則計）。 */
+  accusedCount: number;
+  claimedGod: boolean;
+  // 矛盾偵測的增量狀態（append-only 時單調，重建時歸零重算）
+  ownClaim: boolean;
+  ownRetract: boolean;
+  ownNoSee: boolean;
+  ownSaw: boolean;
+  voteDedup: string[];
+  voteDistinct: Set<string>;
+  voteFlipBack: boolean;
+}
+
+interface PublicEntry {
+  msg: ChatMessage;
+  senderId: string;
+  sentiments: [string, Set<'neg' | 'pos'>][];
+}
+
+interface PublicAggregate {
+  generation: number;
+  stateRef: RoomState;
+  messagesRef: ChatMessage[];
+  seatSig: string;
+  ingested: number;
+  firstMsg: ChatMessage | null;
+  lastMsg: ChatMessage | null;
+  seq: number;
+  publicSpeechCount: number;
+  raw: Map<string, RawBelief>;
+  entries: PublicEntry[];
+  questionsByTarget: Map<string, { seq: number; fromId: string; text: string }[]>;
+  lastSpeechSeq: Map<string, number>;
+  /** fabricatedQuotes 用：公開發言原文（字串參照，不複製內容）＋正規化串接快取。 */
+  normTexts: string[];
+  normJoined: string;
+  normUpTo: number;
+}
+
+let publicAgg: PublicAggregate | null = null;
+let aggGeneration = 0;
+// ED：sentiments 是 ingest 最貴的一步（逐子句×逐座位 regex）。以訊息物件
+// 為 key 快取（座位簽名相同才有效），1000 則截斷重建時保留視窗內的訊息
+// 不必重算；WeakMap 讓被截斷的訊息自然被 GC。值只讀不改，可共用。
+const sentimentCache = new WeakMap<ChatMessage, {
+  seatSig: string;
+  sentiments: [string, Set<'neg' | 'pos'>][];
+}>();
+
+function rawOf(agg: PublicAggregate, pid: string): RawBelief {
+  let b = agg.raw.get(pid);
+  if (!b) {
+    b = {
+      playerId: pid, claimedRole: null, accusedBy: [], defendedBy: [], lastQuote: null,
+      contradiction: null, votesCast: [], votesReceived: 0, spoke: 0,
+      accusedCount: 0, claimedGod: false,
+      ownClaim: false, ownRetract: false, ownNoSee: false, ownSaw: false,
+      voteDedup: [], voteDistinct: new Set(), voteFlipBack: false,
+    };
+    agg.raw.set(pid, b);
+  }
+  return b;
+}
+
+function refreshContradiction(b: RawBelief): void {
+  if (b.ownClaim && b.ownRetract) {
+    b.contradiction = '先跳查驗身分，後來又改口說沒查';
+  } else if (b.ownNoSee && b.ownSaw) {
+    b.contradiction = '先說沒看到／沒動，後來又說有印象';
+  } else if (b.spoke >= 2 && (b.voteFlipBack || b.voteDistinct.size >= 3)) {
+    // 跨輪改票是正常盤邏輯，不算矛盾；只有來回跳（A→B→A）或連換三個對象才算立場不穩。
+    b.contradiction = `公開表態投過 ${[...b.voteDistinct].join('、')} 號，立場來回跳`;
+  } else {
+    b.contradiction = null;
+  }
+}
+
+function ingestMessage(agg: PublicAggregate, state: RoomState, msg: ChatMessage): void {
+  agg.seq += 1;
+  if (msg.channel === 'system_log') {
+    // 票型歷史：「第 N 輪投票結果：1號→2號、3號→棄票」
+    if (msg.text.includes('投票結果')) {
+      const seatByIndex = new Map(state.seats.map((s) => [s.index, s]));
+      for (const pair of msg.text.matchAll(/(\d+)\s*號→(\d+)\s*號/g)) {
+        const from = seatByIndex.get(Number(pair[1]));
+        const to = seatByIndex.get(Number(pair[2]));
+        if (from?.playerId) rawOf(agg, from.playerId).votesCast.push(Number(pair[2]));
+        if (to?.playerId) rawOf(agg, to.playerId).votesReceived += 1;
+      }
+    }
+    return;
+  }
+  if (msg.channel !== 'public_speech') return;
+  agg.publicSpeechCount += 1;
+  agg.normTexts.push(msg.text);
+  if (!msg.senderId) return;
+  const senderId = msg.senderId;
+  const sender = rawOf(agg, senderId);
+  sender.spoke += 1;
+  agg.lastSpeechSeq.set(senderId, agg.seq);
+  // 引述挑最有實質內容的一句（跳身分/指控/查驗），不是隨便最後一句泛稱
+  const substantive = /我是|查|投\s*\d+\s*號|狼|昨晚|保\s*\d+\s*號/.test(msg.text)
+    && !/情報還不夠|先不下結論|還沒給出能驗證|暫定投|沒把握|還不敢斷定/.test(msg.text);
+  if (substantive || !sender.lastQuote) sender.lastQuote = msg.text;
+  const claim = msg.text.match(CLAIM_RE);
+  if (claim) sender.claimedRole = claim[1] ?? '查驗者';
+  if (CLAIMED_GOD_RE.test(msg.text)) sender.claimedGod = true;
+
+  const cached = sentimentCache.get(msg);
+  const sentiments = cached?.seatSig === agg.seatSig
+    ? cached.sentiments
+    : [...seatSentiments(state, senderId, msg.text)];
+  if (cached?.seatSig !== agg.seatSig) {
+    sentimentCache.set(msg, { seatSig: agg.seatSig, sentiments });
+  }
+  agg.entries.push({ msg, senderId, sentiments });
+  for (const [pid, kinds] of sentiments) {
+    const b = rawOf(agg, pid);
+    if (kinds.has('neg')) {
+      if (!b.accusedBy.includes(senderId)) b.accusedBy.push(senderId);
+      b.accusedCount += 1;
+    }
+    if (kinds.has('pos') && !b.defendedBy.includes(senderId)) b.defendedBy.push(senderId);
+  }
+
+  // 矛盾偵測增量：ownWords 是不含引述的自己發言串接（舊版 join(' ') 後比對，
+  // 模式都不含空白，逐則比對等價）。
+  if (!msg.text.includes('「')) {
+    if (/我是預言家|我查了|我查到/.test(msg.text)) sender.ownClaim = true;
+    if (/我改口|我沒查|試反應|開玩笑/.test(msg.text)) sender.ownRetract = true;
+    if (/我昨晚沒動|我沒看到|我沒聽到/.test(msg.text)) sender.ownNoSee = true;
+    if (/我聽到|我有印象|我有看到/.test(msg.text)) sender.ownSaw = true;
+    const voteTarget = [...msg.text.matchAll(/投\s*(\d+)\s*號/g)].at(-1)?.[1];
+    if (voteTarget && voteTarget !== sender.voteDedup.at(-1)) {
+      if (sender.voteDedup.length >= 2 && voteTarget === sender.voteDedup.at(-2)) {
+        sender.voteFlipBack = true;
+      }
+      sender.voteDedup.push(voteTarget);
+      sender.voteDistinct.add(voteTarget);
+    }
+  }
+  refreshContradiction(sender);
+
+  // 未回答質疑候選：點名某座位＋問句＋非引述＋短句（查詢時再排除自己問的）
+  if (msg.text.length <= 70 && !msg.text.includes('「') && QUESTION_RE.test(msg.text)) {
+    for (const seat of state.seats) {
+      if (!seat.playerId || !mentionsSeat(msg.text, seat)) continue;
+      const list = agg.questionsByTarget.get(seat.playerId) ?? [];
+      list.push({ seq: agg.seq, fromId: senderId, text: msg.text });
+      agg.questionsByTarget.set(seat.playerId, list);
+    }
+  }
+}
+
+function publicAggregate(state: RoomState): PublicAggregate {
+  const msgs = state.messages;
+  const seatSig = state.seats
+    .map((s) => `${s.index}:${s.playerId ?? ''}:${s.nickname ?? ''}`).join('|');
+  const prev = publicAgg;
+  const canAppend = !!prev
+    && prev.stateRef === state
+    && prev.messagesRef === msgs
+    && prev.seatSig === seatSig
+    && msgs.length >= prev.ingested
+    && (prev.ingested === 0 || msgs[prev.ingested - 1] === prev.lastMsg)
+    && (prev.ingested === 0 || msgs[0] === prev.firstMsg);
+  let agg: PublicAggregate;
+  if (canAppend) {
+    agg = prev;
+  } else {
+    aggGeneration += 1;
+    agg = {
+      generation: aggGeneration, stateRef: state, messagesRef: msgs, seatSig,
+      ingested: 0, firstMsg: null, lastMsg: null, seq: 0, publicSpeechCount: 0,
+      raw: new Map(), entries: [], questionsByTarget: new Map(), lastSpeechSeq: new Map(),
+      normTexts: [], normJoined: '', normUpTo: 0,
+    };
+    publicAgg = agg;
+  }
+  for (let i = agg.ingested; i < msgs.length; i += 1) ingestMessage(agg, state, msgs[i]!);
+  agg.ingested = msgs.length;
+  agg.firstMsg = msgs[0] ?? null;
+  agg.lastMsg = msgs.at(-1) ?? null;
+  return agg;
+}
+
 /**
  * 讀公開發言更新懷疑分數（DA 改邊際遞減）：
  * 第一個指控者影響最大，後續跟喊的人影響遞減；同一人重複喊幾乎不疊加。
  * 舊版每則指控 +2，同一個人喊五次就 +10，備援等於被單一帶風向者牽著走。
+ * ED：只消化游標後的新 entries，sentiments 用聚合預算好的，不再全量重掃。
  */
 function updateSuspicion(state: RoomState, meId: string): void {
   const m = memOf(meId);
-  const msgs = state.messages.filter((x) => x.channel === 'public_speech' && x.senderId !== null);
-  const seenCount = new Map<string, number>();
-  const keyed = msgs.map((msg) => {
-    // DZ：有 id 就用 id 當 key，不再每 AI 存 950 個全文明文 key。
-    if (msg.id !== undefined) return { msg, key: `id:${msg.id}` };
-    const base = `${msg.ts}|${msg.senderId}|${msg.text}`;
-    const n = (seenCount.get(base) ?? 0) + 1;
-    seenCount.set(base, n);
-    return { msg, key: `${base}#${n}` };
-  });
-  const currentKeys = new Set(keyed.map((x) => x.key));
-  for (const key of [...m.processedKeys]) {
-    if (!currentKeys.has(key)) m.processedKeys.delete(key);
+  const agg = publicAggregate(state);
+  const cursor = m.suspicionCursor;
+  const fastPath = cursor?.generation === agg.generation;
+  const start = fastPath ? cursor.index : 0;
+  if (start >= agg.entries.length) {
+    m.suspicionCursor = { generation: agg.generation, index: agg.entries.length };
+    return;
   }
-  const fresh = keyed.filter((x) => !m.processedKeys.has(x.key)).map((x) => x.msg);
-  for (const x of keyed) m.processedKeys.add(x.key);
-  if (fresh.length === 0) return;
   const negDelta = [1.2, 0.5, 0.25, 0.1];
   const posDelta = [-0.8, -0.3, -0.15, -0.05];
-  for (const msg of fresh) {
-    const sender = msg.senderId!;
+  for (let i = start; i < agg.entries.length; i += 1) {
+    const entry = agg.entries[i]!;
+    // 聚合重建後靠 id／物件身分去重，避免已消化的發言重複計分
+    if (!fastPath) {
+      if (entry.msg.id !== undefined ? m.processedIds.has(entry.msg.id) : m.processedMsgs.has(entry.msg)) {
+        continue;
+      }
+    }
+    if (entry.msg.id !== undefined) m.processedIds.add(entry.msg.id);
+    else m.processedMsgs.add(entry.msg);
+    const sender = entry.senderId;
     if (sender === meId) continue;
-    for (const [pid, kinds] of seatSentiments(state, sender, msg.text)) {
+    for (const [pid, kinds] of entry.sentiments) {
       for (const kind of kinds) {
         const key = `${pid}|${kind}`;
         const sources = m.sentimentSources.get(key) ?? new Set<string>();
@@ -306,6 +528,13 @@ function updateSuspicion(state: RoomState, meId: string): void {
         }
       }
     }
+  }
+  m.suspicionCursor = { generation: agg.generation, index: agg.entries.length };
+  // processedIds 只需留保留視窗內的 id（截斷掉的不會再出現），避免長局無界成長
+  if (m.processedIds.size > 4000) {
+    m.processedIds = new Set(
+      agg.entries.map((e) => e.msg.id).filter((id): id is number => id !== undefined),
+    );
   }
 }
 
@@ -432,11 +661,14 @@ function seatLabel(state: RoomState, pid: string): string {
   return seat ? `${seat.index} 號 ${seat.nickname ?? ''}`.trim() : pid;
 }
 
-/** 最近公開訊息（上帝公告＋玩家發言），保留座位號方便 AI 點名。 */
+/** 最近公開訊息（上帝公告＋玩家發言），保留座位號方便 AI 點名。ED：反向收集，不全量 filter。 */
 function recentLog(state: RoomState, limit = 22): string {
-  return state.messages
-    .filter((m) => m.channel === 'system_log' || m.channel === 'public_speech')
-    .slice(-limit)
+  const picked: ChatMessage[] = [];
+  for (let i = state.messages.length - 1; i >= 0 && picked.length < limit; i -= 1) {
+    const m = state.messages[i]!;
+    if (m.channel === 'system_log' || m.channel === 'public_speech') picked.push(m);
+  }
+  return picked.reverse()
     .map((m) => {
       if (m.channel === 'system_log') return `上帝：${m.text}`;
       const seat = m.senderId ? state.seats.find((s) => s.playerId === m.senderId) : null;
@@ -567,19 +799,12 @@ function remember(m: AiMemory, text: string): void {
 
 /** 公開資訊評分：被指控次數（越高越被懷疑）與公開跳神職（狼隊優先處理）。只用公開發言。 */
 function publicScores(state: RoomState): Map<string, { accused: number; claimedGod: boolean; spoke: number }> {
+  // ED：讀共用聚合（舊版每次呼叫全量重掃，aiDaySkill/aiWitchAction 一次決策還呼叫兩遍）
+  const agg = publicAggregate(state);
   const out = new Map<string, { accused: number; claimedGod: boolean; spoke: number }>();
-  const get = (id: string) => {
-    let v = out.get(id);
-    if (!v) { v = { accused: 0, claimedGod: false, spoke: 0 }; out.set(id, v); }
-    return v;
-  };
-  for (const msg of state.messages) {
-    if (msg.channel !== 'public_speech' || !msg.senderId) continue;
-    get(msg.senderId).spoke += 1;
-    if (/我是(預言家|女巫|守衛|獵人|騎士|獄卒)|我查到.+是狼|查驗.+是狼/.test(msg.text)) get(msg.senderId).claimedGod = true;
-    for (const [pid, kinds] of seatSentiments(state, msg.senderId, msg.text)) {
-      if (kinds.has('neg')) get(pid).accused += 1;
-    }
+  for (const b of agg.raw.values()) {
+    if (b.spoke === 0 && b.accusedCount === 0) continue;
+    out.set(b.playerId, { accused: b.accusedCount, claimedGod: b.claimedGod, spoke: b.spoke });
   }
   return out;
 }
@@ -856,9 +1081,6 @@ function personaWeights(meId: string): { skepticism: number; aggression: number;
   return personaWeightsFor(meId);
 }
 
-const CLAIM_RE = /我是(預言家|女巫|守衛|獵人|騎士|獄卒|長老|幽靈|白痴)|我查到|查驗|我昨晚(守|救|毒|關)了/;
-const QUESTION_RE = /？|\?|為什麼|憑什麼|講清楚|交代|回答我|是不是|還是你/;
-
 function shortQuote(text: string, max = 18): string {
   // 去掉嵌套引述內容，避免「他說『她說…』」式亂碼長句；只留本人說法。
   let t = text.replace(/「[^」]*」/g, '').replace(/『[^』]*』/g, '');
@@ -870,7 +1092,7 @@ function shortQuote(text: string, max = 18): string {
 /** 資訊量→確定程度：早期/證據薄時不武斷。 */
 function planConfidence(state: RoomState, tb: Belief | null | undefined, strategy: AiPlan['strategy']): AiPlan['confidence'] {
   if (strategy === 'reveal' || strategy === 'fake_claim') return 'high';
-  const speeches = state.messages.filter((x) => x.channel === 'public_speech').length;
+  const speeches = publicAggregate(state).publicSpeechCount;
   const score = tb?.score ?? 0;
   if (tb?.contradiction || score >= 7) return 'high';
   if (state.round <= 1 && speeches < 8) return 'low';
@@ -878,83 +1100,34 @@ function planConfidence(state: RoomState, tb: Belief | null | undefined, strateg
   return speeches < 5 ? 'low' : 'medium';
 }
 
-/** 從公開訊息重建認知狀態。純公開資訊，可重跑、可測試。 */
+/**
+ * 認知評分：raw 聚合全場共用（ED 增量維護），這裡只做 per-AI 評分
+ * （persona 權重＋自己的 suspicion＋排除自己指控），O(座位)。
+ * 回傳全新 Belief 物件（陣列複製），呼叫端改動不污染聚合。
+ */
 function buildCognition(state: RoomState, meId: string): Map<string, Belief> {
   const m = memOf(meId);
   const w = personaWeights(meId);
+  const agg = publicAggregate(state);
   const beliefs = new Map<string, Belief>();
-  const get = (pid: string): Belief => {
-    let b = beliefs.get(pid);
-    if (!b) {
-      b = {
-        playerId: pid, score: 0, reasons: [], claimedRole: null, accusedBy: [],
-        defendedBy: [], lastQuote: null, contradiction: null, votesCast: [], votesReceived: 0, spoke: 0,
-      };
-      beliefs.set(pid, b);
-    }
-    return b;
+  const add = (pid: string): void => {
+    if (beliefs.has(pid)) return;
+    const r = agg.raw.get(pid);
+    beliefs.set(pid, {
+      playerId: pid, score: 0, reasons: [],
+      claimedRole: r?.claimedRole ?? null,
+      accusedBy: r ? [...r.accusedBy] : [],
+      defendedBy: r ? [...r.defendedBy] : [],
+      lastQuote: r?.lastQuote ?? null,
+      contradiction: r?.contradiction ?? null,
+      votesCast: r ? [...r.votesCast] : [],
+      votesReceived: r?.votesReceived ?? 0,
+      spoke: r?.spoke ?? 0,
+    });
   };
-  for (const seat of state.seats) if (seat.playerId) get(seat.playerId);
-
-  const seatByIndex = new Map(state.seats.map((s) => [s.index, s]));
-  const quotesBySender = new Map<string, string[]>();
-
-  for (const msg of state.messages) {
-    if (msg.channel === 'system_log') {
-      // 票型歷史：「第 N 輪投票結果：1號→2號、3號→棄票」
-      if (msg.text.includes('投票結果')) {
-        for (const pair of msg.text.matchAll(/(\d+)\s*號→(\d+)\s*號/g)) {
-          const from = seatByIndex.get(Number(pair[1]));
-          const to = seatByIndex.get(Number(pair[2]));
-          if (from?.playerId) get(from.playerId).votesCast.push(Number(pair[2]));
-          if (to?.playerId) get(to.playerId).votesReceived += 1;
-        }
-      }
-      continue;
-    }
-    if (msg.channel !== 'public_speech' || !msg.senderId) continue;
-    const sender = get(msg.senderId);
-    sender.spoke += 1;
-    // 引述挑最有實質內容的一句（跳身分/指控/查驗），不是隨便最後一句泛稱
-    const substantive = /我是|查|投\s*\d+\s*號|狼|昨晚|保\s*\d+\s*號/.test(msg.text)
-      && !/情報還不夠|先不下結論|還沒給出能驗證|暫定投|沒把握|還不敢斷定/.test(msg.text);
-    if (substantive || !sender.lastQuote) sender.lastQuote = msg.text;
-    const own = quotesBySender.get(msg.senderId) ?? [];
-    own.push(msg.text);
-    quotesBySender.set(msg.senderId, own);
-
-    const claim = msg.text.match(CLAIM_RE);
-    if (claim) sender.claimedRole = claim[1] ?? '查驗者';
-
-    for (const [pid, kinds] of seatSentiments(state, msg.senderId, msg.text)) {
-      const b = get(pid);
-      if (kinds.has('neg') && !b.accusedBy.includes(msg.senderId)) b.accusedBy.push(msg.senderId);
-      if (kinds.has('pos') && !b.defendedBy.includes(msg.senderId)) b.defendedBy.push(msg.senderId);
-    }
-  }
-
-  // 矛盾偵測：同一人先後說法對不上（跳身分後改口、沒動卻聽到聲音等）
-  for (const [pid, quotes] of quotesBySender) {
-    const joined = quotes.join(' ');
-    const b = get(pid);
-    const ownWords = quotes.filter((q) => !q.includes('「')).join(' ');
-    if (/我是預言家|我查了|我查到/.test(ownWords) && /我改口|我沒查|試反應|開玩笑/.test(ownWords)) {
-      b.contradiction = '先跳查驗身分，後來又改口說沒查';
-    } else if (/我昨晚沒動|我沒看到|我沒聽到/.test(ownWords) && /我聽到|我有印象|我有看到/.test(ownWords)) {
-      b.contradiction = '先說沒看到／沒動，後來又說有印象';
-    } else if (quotes.length >= 2) {
-      // 跨輪改票是正常盤邏輯，不算矛盾；只有來回跳（A→B→A）或連換三個對象才算立場不穩。
-      const voteTargets = quotes
-        .filter((q) => !q.includes('「'))
-        .map((q) => [...q.matchAll(/投\s*(\d+)\s*號/g)].at(-1)?.[1])
-        .filter(Boolean) as string[];
-      const dedup = voteTargets.filter((t, i) => i === 0 || t !== voteTargets[i - 1]);
-      const flipBack = dedup.length >= 3 && dedup.some((t, i) => i >= 2 && t === dedup[i - 2]);
-      if (flipBack || new Set(dedup).size >= 3) {
-        b.contradiction = `公開表態投過 ${[...new Set(dedup)].join('、')} 號，立場來回跳`;
-      }
-    }
-  }
+  // 順序與舊版一致：座位先、其餘依公開訊息首次出現順序（對跳名單順序靠它）
+  for (const seat of state.seats) if (seat.playerId) add(seat.playerId);
+  for (const pid of agg.raw.keys()) add(pid);
 
   // 對跳：兩人跳同一神職 → 兩邊都加分，逼他們對質
   const claimants = new Map<string, string[]>();
@@ -995,20 +1168,18 @@ function buildCognition(state: RoomState, meId: string): Map<string, Belief> {
   return beliefs;
 }
 
-/** 還沒回答的質疑：別人點名問我、而我之後還沒發言。 */
+/** 還沒回答的質疑：別人點名問我、而我之後還沒發言。ED：查聚合候選，不全量重掃。 */
 function unansweredQuestion(state: RoomState, meId: string): { fromId: string; text: string } | null {
   const me = state.seats.find((s) => s.playerId === meId);
   if (!me) return null;
-  let lastMine = -1;
-  state.messages.forEach((msg, i) => {
-    if (msg.channel === 'public_speech' && msg.senderId === meId) lastMine = i;
-  });
-  for (let i = state.messages.length - 1; i > lastMine; i -= 1) {
-    const msg = state.messages[i]!;
-    if (msg.channel !== 'public_speech' || !msg.senderId || msg.senderId === meId) continue;
-    if (mentionsSeat(msg.text, me) && QUESTION_RE.test(msg.text) && !msg.text.includes('「') && msg.text.length <= 70) {
-      return { fromId: msg.senderId, text: msg.text };
-    }
+  const agg = publicAggregate(state);
+  const lastMine = agg.lastSpeechSeq.get(meId) ?? -1;
+  const candidates = agg.questionsByTarget.get(meId) ?? [];
+  for (let i = candidates.length - 1; i >= 0; i -= 1) {
+    const q = candidates[i]!;
+    if (q.seq <= lastMine) break;
+    if (q.fromId === meId) continue;
+    return { fromId: q.fromId, text: q.text };
   }
   return null;
 }
@@ -1473,9 +1644,7 @@ function fallbackSmallDiscuss(state: RoomState, meId: string): AiDecision {
   const m = memOf(meId);
   const initialRole = smallInitialRole(state, meId);
   const camp = roleCampOf(initialRole);
-  const spoken = state.messages.filter(
-    (x) => x.channel === 'public_speech' && x.senderId === meId,
-  ).length;
+  const spoken = publicAggregate(state).raw.get(meId)?.spoke ?? 0;
   const pending = unansweredQuestion(state, meId);
   if (spoken >= 3 && !pending) return { source: 'fallback', speech: null };
   if (spoken >= 2 && !pending && (m.said.length % 2 === 0)) {
@@ -2074,9 +2243,13 @@ const PHASE_LABELS: Record<string, string> = {
 };
 
 function publicLogText(state: RoomState): string {
-  const msgs = state.messages
-    .filter((m) => m.channel === 'system_log' || m.channel === 'public_speech')
-    .slice(-60)
+  // ED：反向收集最近 60 則，不全量 filter 1000 則
+  const picked: ChatMessage[] = [];
+  for (let i = state.messages.length - 1; i >= 0 && picked.length < 60; i -= 1) {
+    const m = state.messages[i]!;
+    if (m.channel === 'system_log' || m.channel === 'public_speech') picked.push(m);
+  }
+  const msgs = picked.reverse()
     .map((m) => {
       if (m.channel === 'system_log') return `上帝：${m.text}`;
       const seat = m.senderId ? state.seats.find((x) => x.playerId === m.senderId) : null;
@@ -2113,8 +2286,9 @@ function positionText(state: RoomState, meId: string, type: AiDecisionType): str
     return lines.join('\n');
   }
   if (type === 'small_discuss') {
-    const mine = state.messages.filter((m) => m.channel === 'public_speech' && m.senderId === meId).length;
-    const total = state.messages.filter((m) => m.channel === 'public_speech').length;
+    const agg = publicAggregate(state);
+    const mine = agg.raw.get(meId)?.spoke ?? 0;
+    const total = agg.publicSpeechCount;
     return `【討論形式】自由交叉討論，沒有固定順序，誰都可以隨時說話。你已發言 ${mine} 則，全場共 ${total} 則。討論結束後同時投票。`;
   }
   return '';
@@ -2264,14 +2438,23 @@ function parseDeclaredVoteSeat(speech: string): number | null {
 /** DA：speech 裡用「」『』引述、但公開對話從未出現過的片段（編造引文）。 */
 function fabricatedQuotes(state: RoomState, speech: string): string[] {
   const norm = (t: string) => t.replace(/[\s，。！？、,.!?「」『』：:；;（）()～~]/g, '');
-  const publicTexts = state.messages
-    .filter((m) => m.channel === 'public_speech')
-    .map((m) => norm(m.text));
+  // ED：正規化公開文字增量串接（\u0001 分隔，正規化後不會出現），
+  // 不再每則模型發言把 1000 則全量 norm 一遍；includes 走原生搜尋。
+  const agg = publicAggregate(state);
+  if (agg.normUpTo < agg.normTexts.length) {
+    const parts: string[] = [];
+    while (agg.normUpTo < agg.normTexts.length) {
+      parts.push(norm(agg.normTexts[agg.normUpTo]!));
+      agg.normUpTo += 1;
+    }
+    agg.normJoined += `${parts.join('\u0001')}\u0001`;
+  }
   const out: string[] = [];
   for (const m of speech.matchAll(/「([^」]+)」|『([^』]+)』/g)) {
     const q = (m[1] ?? m[2] ?? '').trim();
-    if (norm(q).length < 4) continue;
-    if (!publicTexts.some((t) => t.includes(norm(q)))) out.push(q);
+    const nq = norm(q);
+    if (nq.length < 4) continue;
+    if (!agg.normJoined.includes(nq)) out.push(q);
   }
   return out;
 }
@@ -2646,6 +2829,16 @@ export async function aiSpeakText(state: RoomState, aiPlayerId: string): Promise
 /** 診斷／測試用：AI 人數。 */
 export function aiSeatCount(state: RoomState): number {
   return state.seats.filter((s) => isAiPlayer(s.playerId)).length;
+}
+
+/** 測試／診斷用：ED 公開聚合狀態（generation 不變＝走增量 append）。 */
+export function aiCognitionCacheStats(): { generation: number; ingested: number; entries: number } {
+  if (!publicAgg) return { generation: 0, ingested: 0, entries: 0 };
+  return {
+    generation: publicAgg.generation,
+    ingested: publicAgg.ingested,
+    entries: publicAgg.entries.length,
+  };
 }
 
 /** 測試用：讀出某個 AI 目前的懷疑分數（僅供診斷，不影響遊戲）。 */

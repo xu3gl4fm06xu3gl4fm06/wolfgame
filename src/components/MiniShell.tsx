@@ -1,11 +1,11 @@
 // 誰是臥底/大富翁共用聊天室外殼：頂欄、玩家列、訊息流、底部操作。
 // 比照狼人殺聊天室式操作：訊息佔滿、操作浮底部、點頭像操作。
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { LightString } from './Christmas.js';
 import type { MiniMessage, MiniSeat } from '../../shared/types.js';
 import { PlayerAvatar, IconBook, IconClose } from './Icons.js';
 import { cls } from '../helpers.js';
-import { useFeedScroll } from '../useFeedScroll.js';
+import { FeedList, type FeedItem } from './FeedList.js';
 
 interface Props {
   title: string;
@@ -33,19 +33,17 @@ interface Props {
   children: ReactNode; // 底部操作區
 }
 
-function formatClock(ts: number): string {
-  const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-
 export default function MiniShell(props: Props) {
   const {
     title, subtitle, seats, selfId, messages, flagOf, deadIds, onPickSeat,
     pickable, pickedId, activeIds, isHost, canKick, onKick, onBackToHub, onLeave,
     onCloseRoom, onShowManual, muteButton, children,
   } = props;
-  const { ref, onScroll, hasNew, scrollToBottom } = useFeedScroll(messages, selfId);
-  const seatIndex = new Map(seats.map((s) => [s.playerId, s.index]));
+  const seatIndex = useMemo(() => new Map(seats.map((s) => [s.playerId, s.index])), [seats]);
+  const feedItems = useMemo<FeedItem[]>(() => messages.map((m) => ({
+    id: m.id, ts: m.ts, text: m.text, nickname: m.nickname, senderId: m.senderId,
+    system: !!m.system,
+  })), [messages]);
 
   return (
     <div className="view chatroom">
@@ -109,40 +107,8 @@ export default function MiniShell(props: Props) {
         {seats.length === 0 && <p className="roster-empty">還沒有人入座。</p>}
       </div>
 
-      <div className="feed-wrap">
-        <div className="feed" ref={ref} onScroll={onScroll} aria-live="polite">
-          {messages.length === 0 ? (
-            <p className="log-empty">尚無訊息。</p>
-          ) : messages.map((m, i) => {
-            if (m.system) {
-              return (
-                <div className="feed-system" key={m.id ?? `${m.ts}-${i}`}>
-                  <span>{m.text}</span>
-                  <time>{formatClock(m.ts)}</time>
-                </div>
-              );
-            }
-            const mine = m.senderId === selfId;
-            return (
-              <div className={cls('feed-row', mine && 'feed-mine')} key={m.id ?? `${m.ts}-${i}`}>
-                {!mine && (
-                  <span className="feed-avatar">
-                    <PlayerAvatar size={38} seed={(m.senderId ? seatIndex.get(m.senderId) : undefined) ?? m.nickname ?? m.senderId} />
-                  </span>
-                )}
-                <div className="feed-bubble-wrap">
-                  {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}</span>}
-                  <div className={cls('feed-bubble', mine && 'chat-mine')}>
-                    <span className="chat-text">{m.text}</span>
-                    <time className="feed-time">{formatClock(m.ts)}</time>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        {hasNew && <button type="button" className="new-msg-btn" onClick={scrollToBottom}>有新訊息 ↓</button>}
-      </div>
+      <FeedList items={feedItems} selfId={selfId} seatIndexByPlayerId={seatIndex}
+        emptyText="尚無訊息。" withSeconds={false} />
 
       <div className="action-dock">{children}</div>
     </div>

@@ -104,7 +104,7 @@ test('DU-5 前端：訊息達上限仍捲動/提示、key 用訊息 id', () => {
   const hook = read('src/useFeedScroll.ts');
   assert.ok(hook.includes('prevLastKeyRef') && hook.includes('lastKey !== prevLastKeyRef.current'),
     '以最後一則 id 判定新訊息，不只看長度');
-  for (const f of ['src/views/Game.tsx', 'src/views/Lobby.tsx', 'src/components/MiniShell.tsx']) {
-    assert.ok(read(f).includes('key={m.id ??'), `${f} 訊息 key 穩定`);
-  }
+  // EE：三處訊息流收斂到共用 FeedList，key 穩定性改驗該元件＋幽靈私聊。
+  assert.ok(read('src/components/FeedList.tsx').includes('key={m.id ??'), 'FeedList 訊息 key 穩定');
+  assert.ok(read('src/views/Game.tsx').includes('key={m.id ??'), '幽靈私聊 key 穩定');
 });

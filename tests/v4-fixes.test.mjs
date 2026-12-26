@@ -77,7 +77,7 @@ test('V4F-4 BGM：切到背景暫停、回前景恢復', () => {
 
 test('V4F-5 死亡／放逐／平安夜公告只進訊息流一次（V12）', () => {
   const game = read('src/views/Game.tsx');
-  assert.ok(game.includes('feed-system'), '公告在訊息流中央顯示');
+  assert.ok(read('src/components/FeedList.tsx').includes('feed-system'), '公告在訊息流中央顯示（EE 共用 FeedList）');
   assert.equal(game.includes('announce-banner'), false, '不再重複紅條');
   const css = read('src/styles.css');
   assert.ok(css.includes('.feed-system'), '系統訊息樣式');

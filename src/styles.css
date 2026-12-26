@@ -2509,6 +2509,9 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
 /* DZ 長局效能：離屏訊息列跳過 layout/paint（1000 則約 4 萬 DOM 節點）。
    不支援的瀏覽器自動退回全量渲染，漸進增強。 */
 .feed-row, .feed-system { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+/* EE：瀏覽器 scroll anchoring 會跟 content-visibility 估計高度打架，
+   捲到底後又被拉回離底約 1500px（headless 實測）；錨定改由程式自己管。 */
+.feed, .ghost-feed { overflow-anchor: none; }
 .feed-mine { align-self: flex-end; flex-direction: row-reverse; }
 .feed-avatar {
   flex: none; width: 36px; height: 36px; border-radius: 50%;
@@ -3126,3 +3129,13 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 
 /* DU：長 token/長暱稱在公告、暱稱、幽靈列、toast 不可撐破版面 */
 .feed-system, .feed-nick, .chat-row, .toast, .hub-notice { overflow-wrap: anywhere; min-width: 0; }
+
+/* EE 訊息流視窗化：往前展開按鈕（實色填滿、跟主題走，不用描邊包卡） */
+.feed-earlier-btn {
+  align-self: center; flex: none; border: none; border-radius: 999px;
+  padding: 8px 16px; font: inherit; font-size: .86rem; font-weight: 900;
+  background: var(--panel-2); color: var(--ink-soft); cursor: pointer;
+  min-height: 40px;
+}
+.feed-earlier-btn:active { transform: scale(.96); }
+.ghost-feed .feed-earlier-btn { display: block; margin: 0 auto 6px; }

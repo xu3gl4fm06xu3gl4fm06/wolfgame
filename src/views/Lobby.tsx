@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LightString } from '../components/Christmas.js';
 import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
@@ -7,9 +7,8 @@ import ConfigPanel from '../components/ConfigPanel.js';
 import AiPanel from '../components/AiPanel.js';
 import LazyDocOverlay from '../components/LazyDocOverlay.js';
 import { cls, seatCount, totalOf } from '../helpers.js';
-import { formatClock } from '../labels.js';
 import { IconBook, IconClose, PlayerAvatar } from '../components/Icons.js';
-import { useFeedScroll } from '../useFeedScroll.js';
+import { FeedList, type FeedItem } from '../components/FeedList.js';
 import { useDialogFocus } from '../useDialogFocus.js';
 import { chatInputProps, useImeGuard, useQueuedSend } from '../inputUx.js';
 
@@ -66,11 +65,20 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
     };
   }, [showSettings]);
 
-  const seatIndexByPlayerId = new Map(seatedPlayers.map((s) => [s.playerId as string, s.index]));
+  const seatIndexByPlayerId = useMemo(
+    () => new Map(seats.filter((s) => s.playerId !== null).map((s) => [s.playerId as string, s.index])),
+    [seats],
+  );
   // DB：大廳訊息流也要顯示系統公告（斷線保留座位／被踢／離線逾時釋座），
   // 舊版只濾 lobby_chat，這些公告寫了卻沒人看得到，座位默默消失。
-  const lobbyMessages = state.messages.filter((m) => m.channel === 'lobby_chat' || m.channel === 'system_log');
-  const { ref: chatRef, onScroll: onFeedScroll, hasNew, scrollToBottom } = useFeedScroll(lobbyMessages, self.playerId);
+  const lobbyMessages = useMemo(
+    () => state.messages.filter((m) => m.channel === 'lobby_chat' || m.channel === 'system_log'),
+    [state.messages],
+  );
+  const feedItems = useMemo<FeedItem[]>(() => lobbyMessages.map((m) => ({
+    id: m.id, ts: m.ts, text: m.text, nickname: m.nickname, senderId: m.senderId,
+    system: m.channel === 'system_log',
+  })), [lobbyMessages]);
 
 
   const ime = useImeGuard();
@@ -179,35 +187,8 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
       </div>
 
       {/* 大廳聊天佔滿主要畫面 */}
-      <div className="feed-wrap"><div className="feed" ref={chatRef} onScroll={onFeedScroll} aria-live="polite">
-        {lobbyMessages.length === 0 ? (
-          <p className="log-empty">尚無聊天訊息，打聲招呼吧。開局後聊天會清空。</p>
-        ) : lobbyMessages.map((m, i) => {
-          if (m.channel === 'system_log') {
-            return (
-              <div className="feed-system" key={m.id ?? `${m.ts}-${i}`}>
-                <span>{m.text}</span>
-                <time>{formatClock(m.ts)}</time>
-              </div>
-            );
-          }
-          const mine = m.senderId === self.playerId;
-          return (
-            <div className={cls('feed-row', mine && 'feed-mine')} key={m.id ?? `${m.ts}-${i}`}>
-              {!mine && <span className="feed-avatar"><PlayerAvatar size={38} seed={(m.senderId ? seatIndexByPlayerId.get(m.senderId) : undefined) ?? m.nickname ?? m.senderId} /></span>}
-              <div className="feed-bubble-wrap">
-                {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}</span>}
-                <div className={cls('feed-bubble', mine && 'chat-mine')}>
-                  <span className="chat-text">{m.text}</span>
-                  <time className="feed-time">{formatClock(m.ts)}</time>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-        {hasNew && <button type="button" className="new-msg-btn" onClick={scrollToBottom}>有新訊息 ↓</button>}
-      </div>
+      <FeedList items={feedItems} selfId={self.playerId} seatIndexByPlayerId={seatIndexByPlayerId}
+        emptyText="尚無聊天訊息，打聲招呼吧。開局後聊天會清空。" />
 
       {/* 底部操作區：準備／設定／開局，輸入框在最底 */}
       <div className="action-dock">

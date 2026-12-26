@@ -35,9 +35,12 @@ test('V15-3 上滑閱讀不搶捲動，有新訊息提示，自己送出才捲',
   assert.ok(hook.includes('nearBottomRef'));
   assert.ok(hook.includes('setHasNew(true)'));
   assert.ok(hook.includes('mine || nearBottomRef.current'));
+  // EE：訊息流收斂到共用 FeedList，捲動 hook 與新訊息提示在該元件。
+  const feedList = readFileSync(new URL('../src/components/FeedList.tsx', import.meta.url), 'utf8');
+  assert.ok(feedList.includes('useFeedScroll'));
+  assert.ok(feedList.includes('有新訊息'));
   for (const src of [game, lobby]) {
-    assert.ok(src.includes('useFeedScroll'));
-    assert.ok(src.includes('有新訊息'));
+    assert.ok(src.includes('<FeedList'));
     assert.ok(!src.includes('el.scrollTop = el.scrollHeight'));
   }
 });

@@ -4,7 +4,7 @@ import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
 import { ROLE_BY_ID } from '../../shared/constants.js';
 import type { PublicState, Phase, SkillAck, SmallNightActionPayload } from '../../shared/types.js';
-import { NIGHT_PHASES, SPEECH_PHASES, VOTE_PHASES, PHASE_LABELS, winnerLabel, formatClock } from '../labels.js';
+import { NIGHT_PHASES, SPEECH_PHASES, VOTE_PHASES, PHASE_LABELS, winnerLabel } from '../labels.js';
 import { actionMeta, cls } from '../helpers.js';
 import { playSfx } from '../audio.js';
 import Countdown from '../components/Countdown.js';
@@ -15,6 +15,7 @@ import SmallNightPanel from '../components/SmallNightPanel.js';
 import { IconBook, IconWarning, PlayerAvatar } from '../components/Icons.js';
 import LazyDocOverlay from '../components/LazyDocOverlay.js';
 import { useFeedScroll } from '../useFeedScroll.js';
+import { FeedList, useTailWindow, type FeedItem } from '../components/FeedList.js';
 import { chatInputProps, useImeGuard, useQueuedSend } from '../inputUx.js';
 
 interface Props {
@@ -245,10 +246,15 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   const chatMessages = useMemo(() => state.messages.filter(
     (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat' || m.channel === 'system_log',
   ), [state.messages]);
-  // 發言訊息自動捲到最新（傳完訊息不必自己往下滑）。
-  const { ref: chatRef, onScroll: onFeedScroll, hasNew, scrollToBottom } = useFeedScroll(chatMessages, self.playerId);
+  // EE：訊息流視窗化（FeedList 只 render 最後一段，上滑往前展開）。
+  const feedItems = useMemo<FeedItem[]>(() => chatMessages.map((m) => ({
+    id: m.id, ts: m.ts, text: m.text, nickname: m.nickname, senderId: m.senderId,
+    system: m.channel === 'system_log',
+    nickSuffix: `${m.senderId && aiTakeoverIds.has(m.senderId) ? '・AI 接管' : ''}${m.channel === 'dead_chat' ? '・出局頻道' : ''}` || undefined,
+  })), [chatMessages, aiTakeoverIds]);
   // DU：幽靈私聊也要自動捲到最新（原本一般 div，新訊息落在可視區外看不到）。
   const { ref: ghostRef, onScroll: onGhostScroll } = useFeedScroll(ghostMessages, self.playerId);
+  const ghostWindow = useTailWindow(ghostMessages, ghostRef);
   // CC：玩家列橫滑時，PK 候選／當前發言者可能整排在畫面外（10 人局候選在 9、10 號時
   // 可選玩家一個都看不到）。進階段時把玩家列捲到該玩家，不捲整頁。
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -372,34 +378,8 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
       )}
 
       {/* 訊息流佔滿主要畫面：發言＋公告同一條，公告只出現一次 */}
-      <div className="feed-wrap"><div className="feed" ref={chatRef} onScroll={onFeedScroll} aria-live="polite">
-        {chatMessages.length === 0 ? (
-          <p className="log-empty">尚無訊息，流程開始後會即時出現在這裡。</p>
-        ) : chatMessages.map((m, i) => {
-          if (m.channel === 'system_log') {
-            return (
-              <div className="feed-system" key={m.id ?? `${m.ts}-${i}`}>
-                <span>{m.text}</span><time>{formatClock(m.ts)}</time>
-              </div>
-            );
-          }
-          const mine = m.senderId === self.playerId;
-          return (
-            <div className={cls('feed-row', mine && 'feed-mine')} key={m.id ?? `${m.ts}-${m.channel}-${m.senderId ?? 'x'}-${i}`}>
-              {!mine && <span className="feed-avatar"><PlayerAvatar size={38} seed={(m.senderId ? seatIndexByPlayerId.get(m.senderId) : undefined) ?? m.nickname ?? m.senderId} /></span>}
-              <div className="feed-bubble-wrap">
-                {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}{m.senderId && aiTakeoverIds.has(m.senderId) ? '・AI 接管' : ''}{m.channel === 'dead_chat' ? '・出局頻道' : ''}</span>}
-                <div className={cls('feed-bubble', mine && 'chat-mine')}>
-                  <span className="chat-text">{m.text}</span>
-                  <time className="feed-time">{formatClock(m.ts)}</time>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-        {hasNew && <button type="button" className="new-msg-btn" onClick={scrollToBottom}>有新訊息 ↓</button>}
-      </div>
+      <FeedList items={feedItems} selfId={self.playerId} seatIndexByPlayerId={seatIndexByPlayerId}
+        emptyText="尚無訊息，流程開始後會即時出現在這裡。" />
 
       {/* 底部浮動操作區：當前行動＋輸入框在最底 */}
       <div className="action-dock">
@@ -470,12 +450,21 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
             </button>
             {!ghostOpen ? null : privateInfo.ghostChatForMe ? (
               <>
-                <div className="ghost-feed" ref={ghostRef} onScroll={onGhostScroll}>
+                <div className="ghost-feed" ref={ghostRef}
+                  onScroll={(e) => { onGhostScroll(); ghostWindow.onScrollExpand(e); }}>
                   {ghostMessages.length === 0
                     ? <p className="muted">私密對話尚無訊息。</p>
-                    : ghostMessages.map((m, i) => (
-                      <p className="chat-row" key={m.id ?? `${m.ts}-${i}`}><strong>{m.nickname ?? '玩家'}</strong>：{m.text}</p>
-                    ))}
+                    : (<>
+                      {ghostWindow.hidden > 0 && (
+                        <button type="button" className="feed-earlier-btn" onClick={ghostWindow.expand}
+                          aria-label={`顯示更早的 ${ghostWindow.hidden} 則私聊訊息`}>
+                          ↑ 更早的 {ghostWindow.hidden} 則訊息
+                        </button>
+                      )}
+                      {ghostWindow.visible.map((m, i) => (
+                        <p className="chat-row" key={m.id ?? `${m.ts}-${ghostMessages.length - ghostWindow.visible.length + i}`}><strong>{m.nickname ?? '玩家'}</strong>：{m.text}</p>
+                      ))}
+                    </>)}
                 </div>
                 <form className="chat-form" onSubmit={sendGhostReply}>
                   <input className="text-input" type="text" value={ghostText} maxLength={MAX_MESSAGE}

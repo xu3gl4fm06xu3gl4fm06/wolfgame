@@ -130,7 +130,7 @@ test('DB-7 關房／被踢不拉走小遊戲畫面、大廳顯示系統公告、
   const lobby = read('src/views/Lobby.tsx');
   assert.ok(lobby.includes("m.channel === 'lobby_chat' || m.channel === 'system_log'"),
     '大廳訊息流含系統公告');
-  assert.ok(lobby.includes('feed-system'), '系統公告中央顯示');
+  assert.ok(read('src/components/FeedList.tsx').includes('feed-system'), '系統公告中央顯示（EE 共用 FeedList）');
   const index = read('server/index.ts');
   assert.ok(index.includes('被主持人移出大廳。'), '踢人寫系統公告給留下來的人');
   assert.ok(index.includes('JSON.stringify(cfg) === JSON.stringify(state.configDraft)'),

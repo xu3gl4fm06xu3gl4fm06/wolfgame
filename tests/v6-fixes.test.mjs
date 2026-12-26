@@ -66,8 +66,10 @@ test('V6-3 聊天捲動（V15 改為在底部才自動捲、上滑不搶）', ()
   const hook = read('src/useFeedScroll.ts');
   assert.ok(hook.includes('requestAnimationFrame'));
   assert.ok(hook.includes('el.scrollTop = el.scrollHeight'));
+  // EE：捲動 hook 收斂到共用 FeedList，兩畫面都用它。
+  assert.ok(read('src/components/FeedList.tsx').includes('useFeedScroll'), 'FeedList 捲動 hook');
   for (const rel of ['src/views/Game.tsx', 'src/views/Lobby.tsx']) {
-    assert.ok(read(rel).includes('useFeedScroll'), rel);
+    assert.ok(read(rel).includes('<FeedList'), rel);
   }
 });
 
