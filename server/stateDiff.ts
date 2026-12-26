@@ -1,14 +1,16 @@
 // 欄位級 diff 共用引擎（AY 狼人殺、BE 小遊戲 uc/mp 共用同一機制）。
 // 對每條連線比對上一份投影，只送變動的頂層欄位；messages 走 drop/append
 // （不整包重送歷史）。安全邊界（任一成立回 'full'，呼叫端改送全量校準）：
-// - 該連線無快取（join 後第一份）／playerId 換人／連續 64 份 patch 後定期校準
+// - 該連線無快取（join 後第一份）／playerId 換人／連續 512 份 patch 後定期校準
 // - messages 缺 id 無法指紋比對（形狀不合時 drop 全部＋append 全部重建，
 //   大批 append 會被下面 90% 門檻擋下改全量）
 // - patch 體積 >= 全量 90%（diff 沒省到就直接校準）
 // 無任何欄位變動回 'none'（不送、seq 不動，前端 base 仍對齊）。
 // 前端 base 對不上（漏接／本地已清空）會忽略 patch 並 request_state 全量校準。
 
-export const MAX_PATCHES_BEFORE_FULL = 64;
+// DZ：64 份 patch 一次全量校準在長局佔廣播流量 99%（352KB 全量 vs 44B patch）。
+// seq/base 檢查本就防漏接漂移，拉長到 512 仍有定期校準，流量降約 8 倍。
+export const MAX_PATCHES_BEFORE_FULL = 512;
 
 export interface DiffMessage {
   id?: number;
@@ -56,6 +58,15 @@ export function diffMessages<M extends DiffMessage>(
   if (nextKeys.some((k) => k === null)) return null;
   if (cachedKeys.length === 0) return { drop: 0, append: next };
   if (next.length === 0) return { drop: cachedKeys.length, append: [] };
+  // DZ 快速路徑：無變動/純 append 是絕大多數 broadcast，逐一字串比對即可，
+  // 不必每收件人重建 1000 筆 Map（實測佔無變動 broadcast 94% CPU）。
+  if (next.length >= cachedKeys.length) {
+    let prefix = true;
+    for (let i = 0; i < cachedKeys.length; i += 1) {
+      if (cachedKeys[i] !== nextKeys[i]) { prefix = false; break; }
+    }
+    if (prefix) return { drop: 0, append: next.slice(cachedKeys.length) };
+  }
   const posInNext = new Map<string, number>();
   nextKeys.forEach((k, i) => posInNext.set(k as string, i));
   // cached 中第一個還存在於 next 的位置即候選 drop；其後必須與 next 從 0 連續相等。

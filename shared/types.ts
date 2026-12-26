@@ -427,6 +427,8 @@ export interface PublicState {
    * 僅 WAITING 時計算，非 WAITING 恆 0（主頁卡片顯示「對局進行中」）。
    */
   wolfLobbyWaitingCount: number;
+  /** DY：狼人殺是否非等待中（對局／結算）；主頁卡片用。未入座摘要的 phase 已粗化，以此為準。 */
+  wolfInGame: boolean;
   /** 誰是臥底／大富翁主頁卡片：該遊戲等待大廳其他真人數與是否對局中。 */
   ucLobbyWaitingCount: number;
   ucInGame: boolean;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LightString } from '../components/Christmas.js';
 import { typedSocket } from '../socket.js';
 import { MAX_MESSAGE } from '../../shared/constants.js';
@@ -187,7 +187,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
 
   // 幽靈私聊：發起（本局一次）與回話（僅伺服端裁剪給兩人的會話可見）。
   const deadSeats = state.seats.filter((s) => s.playerId !== null && s.alive === false);
-  const ghostMessages = state.messages.filter((m) => m.channel === 'ghost_chat');
+  const ghostMessages = useMemo(() => state.messages.filter((m) => m.channel === 'ghost_chat'), [state.messages]);
 
   const startGhostTalk = () => {
     if (!ghostPick) return;
@@ -233,10 +233,18 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
 
   const iAmHunterShooter = state.hunterShooterId === self.playerId;
   // 發言紀錄：所有玩家發言（上帝公告 system_log 已分離到 GodLog；幽靈私聊另有專屬面板）。
-  const seatIndexByPlayerId = new Map(state.seats.filter((s) => s.playerId !== null).map((s) => [s.playerId as string, s.index]));
-  const chatMessages = state.messages.filter(
-    (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat' || m.channel === 'system_log',
+  const seatIndexByPlayerId = useMemo(
+    () => new Map(state.seats.filter((s) => s.playerId !== null).map((s) => [s.playerId as string, s.index])),
+    [state.seats],
   );
+  const aiTakeoverIds = useMemo(
+    () => new Set(state.seats.filter((s) => s.aiTakeover).map((s) => s.playerId)),
+    [state.seats],
+  );
+  // DZ：打字每鍵重 render 時 messages 參照不變，filter 不重跑（長局 1000 則）。
+  const chatMessages = useMemo(() => state.messages.filter(
+    (m) => m.channel === 'public_speech' || m.channel === 'dead_chat' || m.channel === 'lobby_chat' || m.channel === 'system_log',
+  ), [state.messages]);
   // 發言訊息自動捲到最新（傳完訊息不必自己往下滑）。
   const { ref: chatRef, onScroll: onFeedScroll, hasNew, scrollToBottom } = useFeedScroll(chatMessages, self.playerId);
   // DU：幽靈私聊也要自動捲到最新（原本一般 div，新訊息落在可視區外看不到）。
@@ -380,7 +388,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
             <div className={cls('feed-row', mine && 'feed-mine')} key={m.id ?? `${m.ts}-${m.channel}-${m.senderId ?? 'x'}-${i}`}>
               {!mine && <span className="feed-avatar"><PlayerAvatar size={38} seed={(m.senderId ? seatIndexByPlayerId.get(m.senderId) : undefined) ?? m.nickname ?? m.senderId} /></span>}
               <div className="feed-bubble-wrap">
-                {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}{m.senderId && state.seats.find((x) => x.playerId === m.senderId)?.aiTakeover ? '・AI 接管' : ''}{m.channel === 'dead_chat' ? '・出局頻道' : ''}</span>}
+                {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}{m.senderId && aiTakeoverIds.has(m.senderId) ? '・AI 接管' : ''}{m.channel === 'dead_chat' ? '・出局頻道' : ''}</span>}
                 <div className={cls('feed-bubble', mine && 'chat-mine')}>
                   <span className="chat-text">{m.text}</span>
                   <time className="feed-time">{formatClock(m.ts)}</time>

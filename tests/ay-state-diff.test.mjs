@@ -215,6 +215,6 @@ test('前端 patch 合併與 base 不符校準接線（靜態檢查）', () => {
   assert.match(app, /typedSocket\.emit\('request_state'\)/);
   assert.match(app, /typedSocket\.on\('state_patch', onStatePatch\)/);
   const engine = fs.readFileSync(path.join(ROOT, 'server', 'stateDiff.ts'), 'utf8');
-  assert.match(engine, /MAX_PATCHES_BEFORE_FULL = 64/);
+  assert.match(engine, /MAX_PATCHES_BEFORE_FULL = 512/);
   assert.match(engine, /diffMessages/);
 });

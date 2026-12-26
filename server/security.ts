@@ -42,7 +42,14 @@ export function isSessionRevoked(sessionId: string): boolean {
   return revokedSessions.has(sessionId);
 }
 
+const MAX_REVOKED_SESSIONS = 5000;
 export function revokeSession(sessionId: string): void {
+  // DZ：無上限時反覆登入/登出可永久累積（JWT 12h 本就過期）。
+  // 滿了淘汰最舊（Set 保留插入順序）；被淘汰的舊 session 多半已過期。
+  if (!revokedSessions.has(sessionId) && revokedSessions.size >= MAX_REVOKED_SESSIONS) {
+    const oldest = revokedSessions.values().next().value;
+    if (oldest !== undefined) revokedSessions.delete(oldest);
+  }
   revokedSessions.add(sessionId);
 }
 
@@ -87,7 +94,7 @@ export function isBanned(ip: string): boolean {
 
 /** 載入外部永久名單（啟動時呼叫）；與既有記憶體名單聯集，不清除任何既有封鎖。 */
 export function loadBannedIps(ips: string[]): void {
-  for (const ip of ips) if (typeof ip === 'string' && ip) bannedIps.add(ip);
+  for (const ip of ips) { if (bannedIps.size >= MAX_BANNED_IPS) break; if (typeof ip === 'string' && ip) bannedIps.add(ip); }
 }
 
 /** 目前完整黑名單（供寫回外部儲存）。 */

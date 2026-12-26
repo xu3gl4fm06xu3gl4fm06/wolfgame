@@ -205,6 +205,14 @@ function mentionsSeat(text: string, seat: Seat): boolean {
  * 這裡先剝掉引述、切子句，再依每個座位提及後到下一個座位前的文字判斷；
  * 提問/假設子句不算表態。只用公開文字，不碰私有資訊。
  */
+// DZ：座位號 RegExp 預編譯快取，fallback cognition 每則訊息每座位不再 new RegExp。
+const SEAT_NUM_RE = new Map<number, RegExp>();
+function seatNumRe(index: number): RegExp {
+  let re = SEAT_NUM_RE.get(index);
+  if (!re) { re = new RegExp(`${index}\\s*號`); SEAT_NUM_RE.set(index, re); }
+  return re;
+}
+
 function seatSentiments(
   state: RoomState, senderId: string, text: string,
 ): Map<string, Set<'neg' | 'pos'>> {
@@ -221,7 +229,7 @@ function seatSentiments(
     for (const seat of state.seats) {
       if (!seat.playerId || seat.playerId === senderId) continue;
       let at = -1;
-      const m = clause.match(new RegExp(`${seat.index}\\s*號`));
+      const m = clause.match(seatNumRe(seat.index));
       if (m?.index !== undefined) at = m.index;
       if (seat.nickname) {
         const ni = clause.indexOf(seat.nickname);
@@ -257,6 +265,8 @@ function updateSuspicion(state: RoomState, meId: string): void {
   const msgs = state.messages.filter((x) => x.channel === 'public_speech' && x.senderId !== null);
   const seenCount = new Map<string, number>();
   const keyed = msgs.map((msg) => {
+    // DZ：有 id 就用 id 當 key，不再每 AI 存 950 個全文明文 key。
+    if (msg.id !== undefined) return { msg, key: `id:${msg.id}` };
     const base = `${msg.ts}|${msg.senderId}|${msg.text}`;
     const n = (seenCount.get(base) ?? 0) + 1;
     seenCount.set(base, n);
@@ -1396,6 +1406,7 @@ function fallbackLine(state: RoomState, meId: string, role: RoleId | null): stri
   noteFallbackStance(m,
     `備援發言：第${state.round}輪${t ? `投${t}` : '未表態'}（${plan.stanceReason}；策略${plan.strategy}）`);
   m.strategiesUsed.push(plan.strategy);
+  if (m.strategiesUsed.length > 20) m.strategiesUsed.splice(0, m.strategiesUsed.length - 20);
   remember(m, line);
   return line;
 }
@@ -1651,8 +1662,12 @@ const AI_MAX_CONCURRENT = 2;
 let aiActiveCalls = 0;
 const aiCallQueue: (() => void)[] = [];
 
+const AI_QUEUE_MAX = 24;
 async function withAiSemaphore<T>(fn: () => Promise<T>): Promise<T> {
   if (aiActiveCalls >= AI_MAX_CONCURRENT) {
+    // DZ：佇列無上限時斷線/重連 churn 可灌爆，過期決策還會逐一打模型燒額度。
+    // 滿了直接拋錯，呼叫端 aiDecide catch 後走備援，不卡局。
+    if (aiCallQueue.length >= AI_QUEUE_MAX) throw new Error('ai_queue_full');
     await new Promise<void>((resolve) => aiCallQueue.push(resolve));
   }
   aiActiveCalls += 1;

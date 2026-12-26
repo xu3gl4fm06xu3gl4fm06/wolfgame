@@ -483,8 +483,80 @@ function canActNight(s: RoomState, role: RoleId | null, alive: boolean | null): 
   }
 }
 
+/**
+ * DY：未入座（停在遊戲選擇頁／在小遊戲）只收 hub 人數摘要。
+ * 舊版除 messages 外整份投影照送：座位暱稱/存活/主持、config 草稿、發言隊列、
+ * history、票型、結算 revealedRoles/smallFinalCenter 全可在 hub 旁聽。
+ * 摘要保留 PublicState 形狀（前端 hub/applyState 不需分岔），但只填
+ * wolfLobbyWaitingCount/wolfInGame 與小遊戲 hubCounts，其餘一律中性預設；
+ * phase 粗化為 WAITING／GAME_OVER（非等待），不洩夜晚步驟與 deadline。
+ * 明列全部欄位：PublicState 新增欄位時 TS 會逼這裡補上，不會預設外洩。
+ */
+function hubSummaryFor(s: RoomState, playerId: string): PublicState {
+  return {
+    phase: s.phase === 'WAITING' ? 'WAITING' : 'GAME_OVER',
+    round: 0,
+    phaseToken: 0,
+    deadline: 0,
+    seats: [],
+    self: { playerId, seatIndex: null, isHost: false, role: null, alive: null },
+    config: null,
+    // 中性預設且 roles 清空：連預設板子都不必送，hub 用不到配置。
+    configDraft: { ...structuredClone(DEFAULT_CONFIG), roles: [] },
+    speechQueue: [],
+    speakerIndex: 0,
+    currentSpeakerId: null,
+    currentSpeakerNickname: null,
+    messages: [],
+    history: [],
+    votedCount: 0,
+    voteTargets: null,
+    pkCandidates: [],
+    privateInfo: {
+      wolfTeammates: [], wolfTarget: null, seerResult: [], seerHistory: [],
+      witchHasAntidote: false, witchHasPoison: false, witchVictimTonight: null,
+      guardLastTarget: null, canActNight: false, loverPair: null,
+      beautyCharmTarget: null, crowTarget: null, detectiveResult: null,
+      detectiveAvailable: false, skillAvailable: false, canExplode: false,
+      canDuel: false, canSilence: false, jailTarget: null, jailLastTarget: null,
+      ghostAvailable: false, ghostChatForMe: false, ghostPartnerId: null,
+      smallNightInfo: [], smallCanAct: false, smallInitialRole: null,
+    },
+    winner: null,
+    revealedRoles: null,
+    hunterShooterId: null,
+    lastWordsQueue: [],
+    sheriffId: null,
+    nicknameByPlayerId: {},
+    canStart: false,
+    startBlockReason: null,
+    idiotRevealed: {},
+    silencedThisDay: null,
+    crowCurseForVote: null,
+    substituteId: null,
+    hasLovers: false,
+    publicRoleConfig: [],
+    speechUnlimited: DEFAULT_CONFIG.speechSeconds === 0,
+    aiRoster: [],
+    soulSwapCount: 0,
+    mode: DEFAULT_CONFIG.mode,
+    smallTopic: '',
+    smallNightStep: 'done',
+    smallCenterCount: 0,
+    smallFinalCenter: null,
+    wolfLobbyWaitingCount: s.phase === 'WAITING'
+      ? s.seats.filter((st) => st.playerId !== null && st.playerId !== playerId
+          && st.online && st.presence === 'wolf' && st.isAi !== true).length
+      : 0,
+    wolfInGame: s.phase !== 'WAITING',
+    ...hubCountsProvider(playerId),
+  };
+}
+
 export function projectStateFor(s: RoomState, playerId: string): PublicState {
   const selfSeat = findSeatByPlayerId(s, playerId);
+  // DY：未入座只給 hub 摘要（見 hubSummaryFor），不進完整投影。
+  if (!selfSeat) return hubSummaryFor(s, playerId);
   const selfRole: RoleId | null = selfSeat?.role ?? null;
   const selfAlive: boolean | null = selfSeat?.alive ?? null;
   // V20 輕量模式：玩家只知道自己的「初始牌」＋夜間資訊；最終牌（seat.role）
@@ -726,6 +798,7 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
       ? s.seats.filter((st) => st.playerId !== null && st.playerId !== playerId
           && st.online && st.presence === 'wolf' && st.isAi !== true).length
       : 0,
+    wolfInGame: s.phase !== 'WAITING',
     ...hubCountsProvider(playerId),
   };
 }

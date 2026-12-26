@@ -1,6 +1,7 @@
 // V42 聖誕節季節限定裝飾：飄雪、燈串、聖誕帽、聖誕樹、花圈。
 // 全部自繪 SVG/CSS 實色，不用表情符號；季節開關在 src/theme.ts 的 SEASONAL_THEME，
 // 關掉後這些元件不再渲染，舊介面原樣恢復。
+import { memo } from 'react';
 import { isChristmasSeason } from '../theme.js';
 
 /** 全站飄雪：固定定位、不擋操作；雪花位置/速度寫死錯開，手機不卡。 */
@@ -13,7 +14,7 @@ const FLAKES = Array.from({ length: 42 }, (_, i) => ({
   opacity: 0.45 + ((i * 11) % 5) * 0.12,
 }));
 
-export function Snowfall() {
+export const Snowfall = memo(function Snowfall() {
   if (!isChristmasSeason()) return null;
   return (
     <div className="xmas-snow" aria-hidden="true">
@@ -34,12 +35,12 @@ export function Snowfall() {
       ))}
     </div>
   );
-}
+});
 
 const BULB_COLORS = ['var(--xmas-red-bright)', 'var(--xmas-gold)', 'var(--xmas-snow)', 'var(--xmas-pine-light)'];
 
 /** 燈串：垂弧電線＋彩色燈泡，掛在卡片/頁首頂部。 */
-export function LightString({ className }: { className?: string }) {
+export const LightString = memo(function LightString({ className }: { className?: string }) {
   if (!isChristmasSeason()) return null;
   const bulbs = Array.from({ length: 14 }, (_, i) => {
     const x = 16 + i * 28.3;
@@ -59,7 +60,7 @@ export function LightString({ className }: { className?: string }) {
       </svg>
     </span>
   );
-}
+});
 
 /**
  * 聖誕帽（SVG group）：以帽簷中心為原點、寬約 64 單位，

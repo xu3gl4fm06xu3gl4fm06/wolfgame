@@ -169,7 +169,8 @@ export default function GameHub({ state, onEnterWolf, onEnterUndercover, onEnter
   // V20：只算已進入狼人殺等待大廳的其他玩家（伺服端 projectStateFor 計算），
   // 不把自己與還在主頁選遊戲的人算進去。
   const waiting = state.wolfLobbyWaitingCount ?? 0;
-  const inGame = state.phase !== 'WAITING';
+  // DY：未入座摘要 phase 已粗化，是否對局中以 wolfInGame 為準（舊狀態 fallback phase）。
+  const inGame = state.wolfInGame ?? state.phase !== 'WAITING';
   const [shaking, setShaking] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 

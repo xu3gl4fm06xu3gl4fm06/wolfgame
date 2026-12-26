@@ -52,7 +52,7 @@ test('V10-3 UI 無 emoji 字元，圖示皆自繪元件', () => {
   }
   const icons = read('src/components/Icons.tsx');
   for (const name of ['IconSpeaker', 'IconPalette', 'IconBook', 'IconWarning', 'IconClose', 'IconCheck', 'PlayerAvatar']) {
-    assert.ok(icons.includes(`export function ${name}`), `應有自繪圖示 ${name}`);
+    assert.ok(icons.includes(`export function ${name}`) || icons.includes(`export const ${name} = memo`), `應有自繪圖示 ${name}`);
   }
 });
 

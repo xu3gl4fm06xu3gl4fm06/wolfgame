@@ -102,7 +102,7 @@ export class GamesManager {
   private announce(room: UcRoom | MpRoom, text: string): void { this.push(room, null, '系統', text); }
 
   // BE 欄位級 diff（比照 AY 狼人殺）：per-socket 快取，uc/mp 序號各自獨立。
-  // 全量校準：sendStatesTo（join/重連/request_state）、無快取、換人、64 份 patch 後、
+  // 全量校準：sendStatesTo（join/重連/request_state）、無快取、換人、512 份 patch 後、
   // messages 缺 id、patch >= 全量 90%。無變動不送（連帶 broadcastWolf 同理歸零）。
   private ucCache = new Map<string, DiffCache>();
   private mpCache = new Map<string, DiffCache>();
@@ -158,6 +158,14 @@ export class GamesManager {
    * 的 hubCounts，不需要小遊戲全量。
    */
   sendStatesTo(socketId: string, playerId: string): void {
+    // DZ：分頁 churn 殘留快取清理——斷線 remaining>0 路徑不廣播小遊戲，
+    // 舊 socketId 快取會堆積；每次校準順手 prune 非 live 連線。
+    const live = new Set<string>();
+    for (const sids of this.deps.getSocketIds().values()) for (const sid of sids) live.add(sid);
+    live.add(socketId);
+    for (const cache of [this.ucCache, this.mpCache]) {
+      for (const sid of cache.keys()) if (!live.has(sid)) cache.delete(sid);
+    }
     if (this.seatOf(this.uc, playerId)) {
       this.sendMiniFull(this.ucCache, 'uc_state', socketId, playerId, ucProject(this.uc, playerId));
     } else this.ucCache.delete(socketId);

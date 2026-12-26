@@ -68,6 +68,7 @@ export function setGeminiTimingForTest(t: Partial<GeminiTiming> | null): void {
   timing = { ...DEFAULT_TIMING, ...(t ?? {}) };
   lastCallAt = 0;
   paceChain = Promise.resolve();
+  pacePending = 0;
   cooldownUntil = 0;
   cooldownReason = '';
 }
@@ -88,15 +89,21 @@ function retryAfterMs(res: Response): number {
   return Number.isFinite(at) ? Math.max(0, at - Date.now()) : 0;
 }
 
-function pace(): Promise<void> {
+let pacePending = 0;
+const PACE_QUEUE_MAX = 32;
+function pace(): Promise<boolean> {
+  // DZ：paceChain 無上限時小遊戲 spam enter 可堆積 promise 鏈與過期模型呼叫。
+  if (pacePending >= PACE_QUEUE_MAX) return Promise.resolve(false);
+  pacePending += 1;
   // 串行化節流閘門：狼人殺與小遊戲 AI 並行呼叫時，舊寫法兩邊算到同一個
   // wait、同時醒來同時打出去，3.5 秒節流形同虛設、容易撞 429。
   const run = paceChain.then(async () => {
     const wait = lastCallAt + timing.paceMs - Date.now();
     if (wait > 0) await sleep(wait);
     lastCallAt = Date.now();
+    return true;
   });
-  paceChain = run.catch(() => { /* 閘門本身不該失敗，保險不讓鏈斷掉 */ });
+  paceChain = run.then(() => { pacePending -= 1; }, () => { pacePending -= 1; });
   return run;
 }
 function sleep(ms: number): Promise<void> {
@@ -187,7 +194,7 @@ export async function generateAiText(
     // 每把 key 最多打 2 次：第一次 + 對網路錯誤/408/429/5xx 的一次重試。
     for (let attempt = 0; attempt < 2; attempt += 1) {
       let res: Response;
-      await pace();
+      if (!(await pace())) { console.warn('[ai] gemini fail reason=pace_queue_full'); return null; }
       try {
         res = await fetch(ENDPOINT, {
           method: 'POST',

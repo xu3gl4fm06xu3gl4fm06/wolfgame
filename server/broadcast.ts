@@ -5,7 +5,7 @@
 // （state_patch）；messages 走 drop/append（不整包重送歷史）。量測（200 則訊息）：
 // 全量 ~50KB，單票 patch ~16B、發言換人 ~128B、ready 切換 ~1.5KB（seats 整欄）。
 // 安全邊界（任一成立就改送全量 state_update 校準）：
-// - 該連線無快取（join 後第一份）／playerId 換人／連續 64 份 patch 後定期校準
+// - 該連線無快取（join 後第一份）／playerId 換人／連續 512 份 patch 後定期校準
 // - messages 缺 id 無法指紋比對（形狀不合時 drop 全部＋append 全部重建，
 //   死者看見 dead_chat 歷史等大批 append 會被下面 90% 門檻擋下改全量）
 // - patch 體積 >= 全量 90%（diff 沒省到就直接校準）
@@ -112,12 +112,18 @@ export function createBroadcaster(
     },
     sendPhaseChanged(phase, deadline) {
       // V4 資安修正：只發給已加入房間的玩家，未登入訪客不應看到任何對局事件。
-      for (const socketIds of getSocketIds().values()) {
+      // DY：再收斂到已入座者；未入座 hub 只收人數摘要，不收夜晚步驟/deadline。
+      const state = getState();
+      for (const [playerId, socketIds] of getSocketIds()) {
+        if (!findSeatByPlayerId(state, playerId)) continue;
         for (const socketId of socketIds) io.to(socketId).emit('phase_changed', { phase, deadline });
       }
     },
     sendSpeakerChanged(currentSpeakerId, nickname, deadline) {
-      for (const socketIds of getSocketIds().values()) {
+      // DY：持麥者暱稱只給入座者，hub 不旁聽發言進度。
+      const state = getState();
+      for (const [playerId, socketIds] of getSocketIds()) {
+        if (!findSeatByPlayerId(state, playerId)) continue;
         for (const socketId of socketIds) io.to(socketId).emit('speaker_changed', { currentSpeakerId, nickname, deadline });
       }
     },
@@ -127,9 +133,11 @@ export function createBroadcaster(
       for (const socketId of socketIds) io.to(socketId).emit('your_turn', { phase, deadline });
     },
     sendGameOver(winner, roles) {
-      // 只發給已入房玩家；角色表絕不可外流給未登入的連線。
+      // 只發給已入座玩家；角色表絕不可外流給未登入或未入座（hub）連線（DY）。
       const payload: GameOverPayload = { winner, roles };
-      for (const socketIds of getSocketIds().values()) {
+      const state = getState();
+      for (const [playerId, socketIds] of getSocketIds()) {
+        if (!findSeatByPlayerId(state, playerId)) continue;
         for (const socketId of socketIds) io.to(socketId).emit('game_over', payload);
       }
     },

@@ -2506,6 +2506,9 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   padding: 14px 14px 10px; display: flex; flex-direction: column; gap: 10px;
 }
 .feed-row { display: flex; gap: 8px; align-items: flex-start; max-width: 88%; }
+/* DZ 長局效能：離屏訊息列跳過 layout/paint（1000 則約 4 萬 DOM 節點）。
+   不支援的瀏覽器自動退回全量渲染，漸進增強。 */
+.feed-row, .feed-system { content-visibility: auto; contain-intrinsic-size: auto 72px; }
 .feed-mine { align-self: flex-end; flex-direction: row-reverse; }
 .feed-avatar {
   flex: none; width: 36px; height: 36px; border-radius: 50%;

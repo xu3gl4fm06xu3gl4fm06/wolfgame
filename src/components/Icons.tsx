@@ -1,5 +1,6 @@
 // V10 自繪圖示：與 LOGO 相同的幾何實色語言（多邊形、實色填滿、無描邊符號風），
 // 取代 UI 全部表情符號。顏色用 currentColor，跟著按鈕/主題文字色走。
+import { memo } from 'react';
 import { SantaHat, Scarf } from './Christmas.js';
 import { isChristmasSeason } from '../theme.js';
 
@@ -143,7 +144,7 @@ export function avatarVariant(seed: string | number | null | undefined): number 
   return h % 10;
 }
 
-export function PlayerAvatar({ size = 28, className, seed }: IconProps & { seed?: string | number | null }) {
+export const PlayerAvatar = memo(function PlayerAvatar({ size = 28, className, seed }: IconProps & { seed?: string | number | null }) {
   const v = avatarVariant(seed);
   const [bg, hair, skin, clothes, accent] = AVATAR_PALETTES[v];
   const ink = '#1d2a2e';
@@ -281,4 +282,4 @@ export function PlayerAvatar({ size = 28, className, seed }: IconProps & { seed?
       </g>
     </svg>
   );
-}
+});

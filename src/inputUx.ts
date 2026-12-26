@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useEffect, useRef, type KeyboardEvent } from 'react';
 
 // 鍵盤／輸入體驗（BW 稽核）：
 // 1. 手機鍵盤彈出時 dock 要跟著上來，不能被鍵盤蓋住。
@@ -79,7 +79,15 @@ export function useQueuedSend(intervalMs: number): (fn: () => void) => void {
     fn();
     timer.current = setTimeout(pump, intervalMs);
   };
+  useEffect(() => () => {
+    // DZ：卸載清佇列與 timer，舊畫面訊息不該在離開後繼續送出。
+    queue.current.length = 0;
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }, []);
   return (fn) => {
+    // DZ：佇列上限 10，滿了丟最舊（連送洗版不無界堆積/離線 buffer 二次堆積）。
+    if (queue.current.length >= 10) queue.current.shift();
     queue.current.push(fn);
     if (timer.current !== null) return;
     const wait = intervalMs - (Date.now() - lastAt.current);
