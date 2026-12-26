@@ -11,6 +11,7 @@
 // 另提供本地檔案後端（BAN_STORE=file）供開發／測試，不需任何帳號。
 
 import fs from 'node:fs/promises';
+import net from 'node:net';
 import path from 'node:path';
 
 export interface BanStore {
@@ -101,6 +102,9 @@ export function createBanStore(): BanStore {
 
 /** 進站檢查用：判斷此 IP 是否在黑名單（由 security.ts 的 in-memory Set 提供）。 */
 export function isValidIp(ip: string): boolean {
-  // 只收 IPv4 / IPv6 字面值，避免把偽造標頭寫進永久名單。
-  return typeof ip === 'string' && ip.length <= 64 && /^[0-9a-fA-F:.]+$/.test(ip) && ip !== 'unknown';
+  // EP：舊版字元白名單會放行 '....'、'999.999.999.999'、'dead:beef' 這類
+  // 根本不是 IP 的字串進永久名單。改用 Node 內建 net.isIP 嚴格判定；
+  // zone id（fe80::1%eth0）是本機介面標記、不是來源身分，判定時剝掉。
+  if (typeof ip !== 'string' || ip.length === 0 || ip.length > 64) return false;
+  return net.isIP(ip.split('%')[0]!) !== 0;
 }

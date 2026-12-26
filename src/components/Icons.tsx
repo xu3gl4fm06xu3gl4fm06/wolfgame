@@ -275,7 +275,7 @@ export const PlayerAvatar = memo(function PlayerAvatar({ size = 28, className, s
         {isChristmasSeason() && (
           <>
             {/* V42 聖誕版：玩家頭像戴聖誕帽＋紅圍巾，原造型保留 */}
-            <SantaHat transform="translate(40 24) rotate(-14) scale(0.66)" />
+            <SantaHat transform="translate(40 30) rotate(-14) scale(0.62)" />
             <Scarf transform="translate(48 84) scale(0.92)" />
           </>
         )}

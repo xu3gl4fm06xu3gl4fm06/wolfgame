@@ -88,13 +88,39 @@ const bannedIps = new Set<string>();
 const MAX_FAILED_ENTRIES = 5000;
 const MAX_BANNED_IPS = 2000;
 
+/**
+ * EP：IP 正規化。同一來源用不同寫法（IPv6 大小寫、::ffff:1.2.3.4 與
+ * 1.2.3.4、zone id）進來時必須是同一個封鎖/計數 key，否則換寫法就
+ * 繞過失敗計數與永久封鎖。非法值回 null。
+ */
+export function canonicalIp(ip: unknown): string | null {
+  if (typeof ip !== 'string') return null;
+  let v = ip.trim().toLowerCase().split('%')[0]!;
+  if (!isValidIp(v)) return null;
+  if (v.startsWith('::ffff:')) {
+    const rest = v.slice('::ffff:'.length);
+    if (isValidIp(rest) && rest.includes('.')) return rest; // ::ffff:1.2.3.4
+    const m = rest.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/); // ::ffff:0102:0304
+    if (m) {
+      const hi = parseInt(m[1]!, 16); const lo = parseInt(m[2]!, 16);
+      return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+    }
+  }
+  return v;
+}
+
 export function isBanned(ip: string): boolean {
-  return bannedIps.has(ip);
+  const c = canonicalIp(ip);
+  return c !== null && bannedIps.has(c);
 }
 
 /** 載入外部永久名單（啟動時呼叫）；與既有記憶體名單聯集，不清除任何既有封鎖。 */
 export function loadBannedIps(ips: string[]): void {
-  for (const ip of ips) { if (bannedIps.size >= MAX_BANNED_IPS) break; if (typeof ip === 'string' && ip) bannedIps.add(ip); }
+  for (const ip of ips) {
+    if (bannedIps.size >= MAX_BANNED_IPS) break;
+    const c = canonicalIp(ip); // EP：舊名單的寫法也要正規化，否則對不上現行判定
+    if (c) bannedIps.add(c);
+  }
 }
 
 /** 目前完整黑名單（供寫回外部儲存）。 */
@@ -103,19 +129,27 @@ export function bannedIpList(): string[] {
 }
 
 /** 記錄一次密碼錯誤；錯誤次數「超過」MAX_ATTEMPTS（第 6 次）時封鎖，回傳是否剛觸發。 */
-export function noteFailedLogin(ip: string): boolean {
-  if (bannedIps.has(ip)) return false;
+export function noteFailedLogin(rawIp: string): boolean {
+  const ip = canonicalIp(rawIp);
   // 只接受合法 IP 字面值；非法值直接忽略，不寫入任何表或永久名單。
-  if (!isValidIp(ip)) return false;
+  if (!ip) return false;
+  if (bannedIps.has(ip)) return false;
   const count = (failedLogins.get(ip) ?? 0) + 1;
   if (count > MAX_ATTEMPTS) {
-    failedLogins.delete(ip);
-    // 名單已滿時不再新增（fail-closed 仍保留既有封鎖），避免被大量偽造 IP 灌爆。
-    if (bannedIps.size < MAX_BANNED_IPS) bannedIps.add(ip);
-    return bannedIps.has(ip);
+    if (bannedIps.size < MAX_BANNED_IPS) {
+      bannedIps.add(ip);
+      failedLogins.delete(ip);
+      return true;
+    }
+    // EP：名單已滿（2000）時舊版把計數刪掉回 false，等於新攻擊者每 6 次
+    // 就重置、可以無限猜。改保留超限計數並回 true：本次連線照樣被切斷，
+    // 之後每次錯誤也都超限被切（進不了永久名單，但登入路徑 fail-closed）。
+    failedLogins.set(ip, count);
+    return true;
   }
-  // 上限保護：超過就丟掉最舊的一筆（Map 保留插入順序）。
-  if (failedLogins.size >= MAX_FAILED_ENTRIES) {
+  // 上限保護：新 key 才需要淘汰最舊的一筆（Map 保留插入順序）；
+  // 既有 key 更新不該誤淘汰別人。
+  if (!failedLogins.has(ip) && failedLogins.size >= MAX_FAILED_ENTRIES) {
     const oldest = failedLogins.keys().next().value;
     if (oldest !== undefined) failedLogins.delete(oldest);
   }
@@ -125,7 +159,8 @@ export function noteFailedLogin(ip: string): boolean {
 
 /** 成功登入：清除該 IP 的失敗計數（不影響已封鎖者）。 */
 export function clearFailedLogins(ip: string): void {
-  failedLogins.delete(ip);
+  const c = canonicalIp(ip);
+  if (c) failedLogins.delete(c);
 }
 
 /** 僅供開發／驗收重設；production 不暴露此端點。 */
@@ -148,9 +183,13 @@ function firstIp(value: string | string[] | undefined): string | null {
 // V4 資安修正：不再無條件採信客戶端自帶的 CF-Connecting-IP / X-Forwarded-For。
 // 攻擊者只要每次換一個標頭值，就能永遠到不了第 6 次錯誤、完全繞過永久封鎖，
 // 甚至反過來把任意 IP 打進黑名單。改為依部署環境只信任「代理附加的那一跳」：
-//   TRUST_PROXY=render（預設）：取 X-Forwarded-For 最右邊的合法 IP（由平台代理附加）；
+//   TRUST_PROXY=render：取 X-Forwarded-For 最右邊的合法 IP（由平台代理附加）；
 //   TRUST_PROXY=cloudflare：只信 CF-Connecting-IP（Cloudflare 會覆寫此標頭）；
 //   TRUST_PROXY=none：一律用 TCP 連線來源（remoteAddress）。
+// EP：未設定時舊版預設 render——只要部署不在 Render 代理後（自架/換平台
+// 忘了設），任何人自帶 X-Forwarded-For 就能換 IP 繞封鎖、或把別人 IP
+// 打進永久黑名單。改為：明確設定優先；未設定但偵測到 Render 環境
+// （平台自動注入 RENDER=true）才用 render；其餘一律 none（fail-closed）。
 // 取不到合法 IP 時一律退回 remoteAddress，避免偽造字串進入封鎖名單。
 export type TrustMode = 'none' | 'render' | 'cloudflare';
 
@@ -158,14 +197,12 @@ export function trustMode(): TrustMode {
   const v = String(process.env.TRUST_PROXY ?? '').trim().toLowerCase();
   if (v === 'none' || v === 'off' || v === '0') return 'none';
   if (v === 'cloudflare' || v === 'cf') return 'cloudflare';
-  return 'render';
+  if (v === 'render') return 'render';
+  return process.env.RENDER ? 'render' : 'none';
 }
 
 function validIpOrNull(value: string | null | undefined): string | null {
-  if (typeof value !== 'string') return null;
-  const ip = value.trim();
-  if (!ip || !isValidIp(ip)) return null;
-  return ip;
+  return canonicalIp(value ?? '');
 }
 
 function lastValidForwarded(headers: Record<string, string | string[] | undefined>): string | null {
@@ -233,7 +270,20 @@ function b64url(buf: Buffer): string {
   return buf.toString('base64url');
 }
 
-export interface SessionPayload { nickname: string; sessionId: string }
+export interface SessionPayload { nickname: string; sessionId: string; exp?: number }
+
+/**
+ * EP：跨站 POST 防護（login/logout CSRF 的第二道；第一道是 SameSite=Lax
+ * ＋login 需 JSON content-type）。只認瀏覽器自己標的 Sec-Fetch-Site:
+ * cross-site 才擋——同源 fetch 是 same-origin、舊瀏覽器/非瀏覽器不帶
+ * 此標頭一律放行，不會誤傷正常登入（不比對 Origin/Host，避免代理
+ * host 不一致時把真人鎖在門外）。
+ */
+export function isCrossSiteRequest(headers: Record<string, string | string[] | undefined>): boolean {
+  const v = headers['sec-fetch-site'];
+  const site = (Array.isArray(v) ? v[0] : v)?.trim().toLowerCase();
+  return site === 'cross-site';
+}
 
 export function signSession(payload: SessionPayload): string {
   const header = b64url(Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' }), 'utf8'));
@@ -260,11 +310,18 @@ export function verifySession(token: string): SessionPayload | null {
   if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
   try {
     const data = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as Record<string, unknown>;
-    if (typeof data.exp !== 'number' || Math.floor(Date.now() / 1000) >= data.exp) return null;
-    if (typeof data.nickname !== 'string' || typeof data.sessionId !== 'string') return null;
+    const now = Math.floor(Date.now() / 1000);
+    // EP：欄位邊界全驗。舊版只驗型別——簽章正確但 exp/iat 異常（未來
+    // iat、超長效期）或暱稱/sessionId 超長的 token 也放行，後續座位與
+    // 廣播就帶著異常值跑。正常簽發一律符合以下邊界。
+    if (!Number.isInteger(data.exp) || now >= (data.exp as number)) return null;
+    if (!Number.isInteger(data.iat) || (data.iat as number) > now + 300) return null;
+    if ((data.exp as number) - (data.iat as number) > JWT_TTL_SECONDS + 300) return null;
+    if (typeof data.nickname !== 'string' || sanitizeNickname(data.nickname) !== data.nickname) return null;
+    if (typeof data.sessionId !== 'string' || data.sessionId.length < 1 || data.sessionId.length > 64) return null;
     // 缺 epoch 或與目前 epoch 不符 → 舊／外來 JWT 一律視為無效。
     if (typeof data.epoch !== 'string' || data.epoch !== sessionEpoch) return null;
-    return { nickname: data.nickname, sessionId: data.sessionId };
+    return { nickname: data.nickname, sessionId: data.sessionId, exp: data.exp as number };
   } catch { return null; }
 }
 

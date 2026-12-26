@@ -19,6 +19,7 @@ import {
   createConnLimiter, validateLoginBody,
   bumpSessionEpoch, isSessionRevoked, revokeSession, clearRevokedSessions,
   validatePayload, sanitizeNickname, isBanned, noteFailedLogin, clearFailedLogins, resetBanForTest,
+  isCrossSiteRequest,
   loadBannedIps, bannedIpList,
 } from './security.js';
 import { createBanStore, isValidIp } from './banStore.js';
@@ -45,6 +46,7 @@ import { logError, logInfo, logWarn, guardAsync, sanitizeLogText } from './loggi
 interface SocketData {
   playerId?: string;
   sessionId?: string;
+  sessionExp?: number; // EP：handshake 時 JWT 的 exp，join 時再驗一次
   nickname?: string;
   ip?: string;
   connIp?: string;
@@ -167,6 +169,12 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '16kb' }));
 
 app.post('/api/login', (req, res) => {
+  // EP：登入回應帶 Set-Cookie，一律 no-store；跨站 POST 直接擋（CSRF 第二道）。
+  res.setHeader('Cache-Control', 'no-store');
+  if (isCrossSiteRequest(req.headers)) {
+    res.status(403).json({ code: 'CROSS_SITE', message: '跨站請求已拒絕' });
+    return;
+  }
   const ip = getClientIpFromRequest(req);
   if (isBanned(ip)) {
     req.socket.destroy();
@@ -191,6 +199,12 @@ app.post('/api/login', (req, res) => {
     return;
   }
   clearFailedLogins(ip);
+  // EP：session 輪替。重新登入成功時，舊 cookie 的 session 一併作廢並
+  // 清理座位/連線——舊版舊 session 在 12 小時效期內一直有效，被偷走的
+  // cookie 不會因為本人重新登入而失效，舊暱稱座位也變殭屍佔位。
+  const oldRaw = parseCookie(req.headers.cookie)[SESSION_COOKIE];
+  const oldSession = oldRaw ? verifySession(oldRaw) : null;
+  if (oldSession && !isSessionRevoked(oldSession.sessionId)) detachPlayer(oldSession.sessionId);
   const sessionId = crypto.randomUUID();
   const token = signSession({ nickname: body.value!.nickname, sessionId });
   const cookie = [
@@ -208,6 +222,11 @@ app.post('/api/login', (req, res) => {
 // 登出：清掉 cookie，並在伺服端作廢 session、釋放座位、移交主持、切斷該 session 連線。
 // V16 修正：舊版只清 cookie，已登出的主持人座位／暱稱仍被占用，房間被殭屍主持人卡住。
 app.post('/api/logout', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (isCrossSiteRequest(req.headers)) {
+    res.status(403).json({ code: 'CROSS_SITE', message: '跨站請求已拒絕' });
+    return;
+  }
   const raw = parseCookie(req.headers.cookie)[SESSION_COOKIE];
   const session = raw ? verifySession(raw) : null;
   if (session) detachPlayer(session.sessionId);
@@ -330,6 +349,7 @@ io.use((socket, next) => {
   if (session) {
     socket.data.sessionId = session.sessionId;
     socket.data.nickname = session.nickname;
+    socket.data.sessionExp = session.exp;
   }
   connLimiter.middleware(socket, (err) => {
     if (err) {
@@ -895,6 +915,7 @@ function detachPlayer(playerId: string): void {
     if (sock.data.sessionId === playerId || sock.data.playerId === playerId) {
       sock.data.playerId = undefined;
       sock.data.sessionId = undefined;
+      sock.data.sessionExp = undefined;
       sock.data.nickname = undefined;
       sock.disconnect(true);
     }
@@ -1079,11 +1100,29 @@ io.on('connection', (socket) => {
       reject('INVALID_INPUT', '暱稱不得超過 20 字');
       return;
     }
+    // EP：長連線跨過 JWT 效期（12 小時）後再 join，不可憑 handshake 當下
+    // 的舊驗證無限 resume；過期就清掉身分，走 NO_SESSION 回登入頁。
+    if (socket.data.sessionId && socket.data.sessionExp !== undefined
+      && Math.floor(Date.now() / 1000) >= socket.data.sessionExp) {
+      socket.data.sessionId = undefined;
+      socket.data.sessionExp = undefined;
+      socket.data.nickname = undefined;
+      socket.data.authenticated = false;
+    }
     if (socket.data.sessionId && socket.data.nickname) {
       accept(socket.data.sessionId, socket.data.nickname, true);
       return;
     }
     if (typeof payload?.password === 'string') {
+      // EP：舊協定 join 原本繞過 validatePayload——密碼長度無上限（整包
+      // buffer 拿去 hash）、暱稱不合法還默默變「玩家」。比照 /api/login
+      // 的邊界：密碼 ≤64、暱稱必須合法，否則 INVALID_INPUT 不記失敗次數。
+      const checked = validatePayload('join', payload);
+      const nickname = sanitizeNickname(payload.nickname);
+      if (!checked.ok || !nickname) {
+        reject('INVALID_INPUT', checked.reason ?? '暱稱不合法（1..20 字、不可含控制字元）');
+        return;
+      }
       const limIp = getClientIpFromSocket(socket);
       if (isBanned(limIp)) {
         socket.disconnect(true);
@@ -1100,7 +1139,6 @@ io.on('connection', (socket) => {
         return;
       }
       clearFailedLogins(limIp);
-      const nickname = sanitizeNickname(payload.nickname) ?? '玩家';
       const sessionId = crypto.randomUUID();
       accept(sessionId, nickname, false);
       return;

@@ -65,6 +65,8 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
           value={nickname}
           maxLength={MAX_NICKNAME}
           autoComplete="nickname"
+          autoCapitalize="off"
+          autoCorrect="off"
           enterKeyHint="next"
           spellCheck={false}
           placeholder="你的暱稱"
@@ -90,6 +92,9 @@ export default function Entry({ errorMsg, busy, onSubmit, muteButton }: Props) {
           value={password}
           maxLength={MAX_PASSWORD_INPUT}
           autoComplete="current-password"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
           enterKeyHint="go"
           onCompositionStart={ime.onCompositionStart}
           onCompositionEnd={ime.onCompositionEnd}

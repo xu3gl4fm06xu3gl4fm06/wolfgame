@@ -31,7 +31,7 @@ export const DEFAULT_THEME = 'ink-moon';
 export const SEASONAL_THEME: 'christmas' | null = 'christmas';
 
 export const CHRISTMAS_THEME: ThemeDef = {
-  id: 'christmas', name: '聖誕限定', mode: 'dark', swatches: ['#0a2418', '#17402a', '#d43a2a'],
+  id: 'christmas', name: '聖誕', mode: 'dark', swatches: ['#0a2418', '#17402a', '#d43a2a'],
 };
 
 export function isChristmasSeason(): boolean {

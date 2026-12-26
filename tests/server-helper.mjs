@@ -59,7 +59,10 @@ export function spawnTestServer({ env = {}, timeoutMs = 30000 } = {}) {
   return new Promise((resolve, reject) => {
     const proc = spawn(process.execPath, [SERVER], {
       cwd: ROOT,
-      env: { ...process.env, NODE_ENV: 'development', ...env, PORT: '0' },
+      // EP：伺服器預設不再信任 X-Forwarded-For（非 Render 環境 fail-closed）；
+      // 整合測試靠假 IP 隔離連線數/封鎖計數，明確宣告 render 模式，
+      // 各測試檔仍可用 env 覆寫。
+      env: { ...process.env, NODE_ENV: 'development', TRUST_PROXY: 'render', ...env, PORT: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let log = '';

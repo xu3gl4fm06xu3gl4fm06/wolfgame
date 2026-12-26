@@ -378,7 +378,7 @@ export default function RoleAvatar({ roleId, size = 56, title }: Props) {
             <circle cx="14" cy="34" r="2.6" fill="var(--xmas-snow)" />
             <circle cx="84" cy="44" r="2.6" fill="var(--xmas-snow)" />
             <circle cx="78" cy="18" r="2.2" fill="var(--xmas-snow)" />
-            <SantaHat transform="translate(38 22) rotate(-16) scale(0.62)" />
+            <SantaHat transform="translate(38 28) rotate(-16) scale(0.58)" />
             <Scarf transform="translate(48 86) scale(0.9)" />
           </>
         )}

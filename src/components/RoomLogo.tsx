@@ -51,7 +51,7 @@ export default function RoomLogo({ size = 88, className }: Props) {
           <>
             {/* V42 聖誕版：雪地、骰子戴聖誕帽、冬青果 */}
             <path d="M0 128 L0 112 Q32 100 64 110 Q96 120 128 108 L128 128 Z" fill="var(--xmas-snow)" />
-            <SantaHat transform="translate(58 34) rotate(-14) scale(0.92)" />
+            <SantaHat transform="translate(58 42) rotate(-14) scale(0.85)" />
             <circle cx="102" cy="96" r="5" fill="var(--xmas-red-bright)" />
             <circle cx="112" cy="102" r="4.4" fill="var(--xmas-red-bright)" />
             <path d="M104 88 Q114 80 120 88 Q112 94 104 88 Z" fill="var(--xmas-pine-light)" />

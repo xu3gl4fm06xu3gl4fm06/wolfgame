@@ -727,7 +727,7 @@ npm run audit          # npm audit --omit=dev
 
 完整清單見 `docs/phase4-security.md`。重點：
 
-- **IP 信任**：`TRUST_PROXY`（render／cloudflare／none），預設只取 `X-Forwarded-For` 最右邊一跳；
+- **IP 信任**：`TRUST_PROXY`（render／cloudflare／none），render 模式只取 `X-Forwarded-For` 最右邊一跳；未設定時僅在 Render 環境（`RENDER` 注入）預設 render、其餘預設 none 不信標頭（EP）；
   客戶端自帶標頭不能再繞過永久封鎖或封鎖別人。
 - **死者不能行動**：夜間技能入口與狀態機雙重檢查 `alive`。
 - **女巫跨夜**：用過解藥後毒藥仍可用；同夜雙用改由「每夜只能提交一次」擋下；空刀夜不消耗解藥。

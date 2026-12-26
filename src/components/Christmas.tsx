@@ -11,7 +11,7 @@ const FLAKES = Array.from({ length: 42 }, (_, i) => ({
   duration: 9 + ((i * 13) % 9),
   delay: -((i * 17) % 14),
   drift: ((i * 29) % 41) - 20,
-  opacity: 0.45 + ((i * 11) % 5) * 0.12,
+  opacity: 0.32 + ((i * 11) % 5) * 0.09,
 }));
 
 export const Snowfall = memo(function Snowfall() {

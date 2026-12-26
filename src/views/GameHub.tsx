@@ -49,9 +49,9 @@ function UndercoverScene() {
         {isChristmasSeason() && (
           <>
             <path d="M0 130 L0 116 Q100 104 200 114 Q300 124 400 112 L400 130 Z" fill="var(--xmas-snow)" />
-            <SantaHat transform="translate(112 34) rotate(-12) scale(0.72)" />
-            <SantaHat transform="translate(204 20) rotate(10) scale(0.8)" />
-            <SantaHat transform="translate(292 34) rotate(-8) scale(0.72)" />
+            <SantaHat transform="translate(112 40) rotate(-12) scale(0.72)" />
+            <SantaHat transform="translate(204 40) rotate(10) scale(0.75)" />
+            <SantaHat transform="translate(292 40) rotate(-8) scale(0.72)" />
             <circle cx="52" cy="40" r="3" fill="var(--xmas-snow)" />
             <circle cx="352" cy="30" r="3" fill="var(--xmas-snow)" />
           </>

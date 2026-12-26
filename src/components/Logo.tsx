@@ -63,7 +63,7 @@ export default function Logo({ size = 88, className }: Props) {
           <>
             {/* V42 聖誕版：狼頭戴聖誕帽、金星、雪點 */}
             <path d="M64 2 L67 10 L75 10 L69 15 L71 23 L64 18 L57 23 L59 15 L53 10 L61 10 Z" fill="var(--xmas-gold)" />
-            <SantaHat transform="translate(88 30) rotate(18) scale(0.78)" />
+            <SantaHat transform="translate(88 36) rotate(18) scale(0.72)" />
             <circle cx="18" cy="92" r="3.2" fill="var(--xmas-snow)" />
             <circle cx="112" cy="86" r="3.2" fill="var(--xmas-snow)" />
             <circle cx="26" cy="108" r="2.6" fill="var(--xmas-snow)" />
