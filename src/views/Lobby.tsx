@@ -156,11 +156,13 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
         {seatedPlayers.map((s) => {
           const isMe = s.playerId === self.playerId;
           return (
-            <div key={s.index} className={cls('player-chip', isMe && 'is-me', s.ready && 'is-ready')}>
+            <div key={s.index} className={cls('player-chip', isMe && 'is-me', s.ready && 'is-ready', !s.online && !s.isAi && 'is-offline')}>
               <span className="player-chip-avatar"><PlayerAvatar size={40} seed={s.index} /><span className="player-chip-seat">{s.index}</span></span>
               <span className="player-chip-name">{s.nickname ?? '玩家'}</span>
               <span className="player-chip-flag">
-                {(s.isHost || s.isAi) && <span>{s.isHost ? '主持' : 'AI'}</span>}
+                {s.isHost && <span>主持</span>}
+                {s.isAi && <span>AI</span>}
+                {!s.online && !s.isAi && <span>離線</span>}
                 <span>{s.ready ? '已準備' : '未準備'}</span>
               </span>
               {iAmHost && !isMe && !frozen && (

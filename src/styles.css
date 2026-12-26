@@ -3032,3 +3032,47 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
   .action-dock .night-panel { max-height: 34dvh; }
   .dock-over .reveal-list { max-height: 28dvh; }
 }
+
+/* CI 小遊戲手機 UX：決策不被棋盤擠出畫面、可投頭像亮起、頂欄不換行 */
+.chatroom-head.mini-head { flex-wrap: nowrap; }
+.chatroom-head.mini-head .chatroom-status > span { flex: 1 1 auto; min-width: 0; }
+.player-chip.is-pickable { background: color-mix(in srgb, var(--primary) 42%, var(--panel)); color: var(--ink); box-shadow: inset 0 0 0 3px var(--primary); }
+.player-chip.is-active { background: color-mix(in srgb, var(--warn) 38%, var(--panel)); box-shadow: inset 0 0 0 3px var(--warn); }
+.player-chip.is-me.is-active, .player-chip.is-me.is-pickable { box-shadow: inset 0 0 0 3px var(--warn); }
+.action-dock .btn:disabled { opacity: .48; }
+.dock-actions .dock-prompt { flex: 1 1 170px; min-width: 0; }
+.mp-speed-row .btn { flex: 1 1 0; min-height: 46px; white-space: normal; }
+.mp-rank { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; flex: 1 1 100%; }
+.mp-rank li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border-radius: 10px; background: var(--panel); color: var(--ink); font-weight: 800; }
+.mp-rank .mp-rank-me { background: var(--primary); color: var(--on-primary); }
+@media (max-height: 700px) {
+  .chatroom-lights .chatroom-lights-svg, .chatroom-lights svg { height: 16px; }
+  .player-strip { padding-top: 6px; }
+  .player-chip { padding-top: 5px; padding-bottom: 5px; }
+  .player-chip-avatar { width: 34px; height: 34px; }
+}
+
+/* CJ 重連/斷線 UX：斷線橫幅（非紅字錯誤）、離線座位變淡但標籤仍可讀 */
+.conn-banner-live {
+  display: flex; align-items: center; justify-content: center; gap: var(--space-3);
+  flex-wrap: wrap; text-align: center;
+  background: var(--warn); color: light-dark(#fff, #241c05);
+}
+.conn-banner-text { min-width: 0; }
+.conn-retry { flex: none; min-height: 40px; }
+.player-chip.is-offline .player-chip-avatar { opacity: .45; filter: grayscale(.7); }
+.player-chip.is-offline .player-chip-name { opacity: .65; }
+.dock-main-actions .mp-build-btn { flex: 1 1 44%; min-height: 46px; white-space: normal; font-size: .95rem; }
+.mp-rank li > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-rank li > span:last-child { flex: none; white-space: nowrap; }
+@media (max-width: 560px) {
+  .player-chip-flag { font-size: .6rem; white-space: nowrap; }
+}
+@media (max-width: 400px) {
+  .chatroom-head.mini-head { gap: 4px; padding: 7px 6px; }
+  .chatroom-head.mini-head .view-head-actions { gap: 4px; }
+  .chatroom-head.mini-head .btn-small { padding: 7px 6px; font-size: .8rem; }
+  .chatroom-head.mini-head .icon-btn { width: 30px; height: 30px; }
+  .chatroom-head.mini-head .chatroom-status { gap: 4px; font-size: .78rem; }
+  .chatroom-head.mini-head .chatroom-status strong { font-size: .92rem; }
+}

@@ -204,6 +204,10 @@ export class GamesManager {
       const room = game === 'undercover' ? this.uc : this.mp;
       const seat = this.seatOf(room, pid);
       if (!seat) continue;
+      // CJ：對局中從離線回來才公告接回；本來就在線的刷新不洗版。
+      if (!seat.online && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
+        this.announce(room, `${seat.nickname} 已重新連線，接回座位。`);
+      }
       seat.online = true;
       if (game === 'undercover') { this.broadcastUc(); this.driveUc(); }
       else { this.broadcastMp(); this.driveMp(); }
@@ -248,6 +252,9 @@ export class GamesManager {
     const max = game === 'undercover' ? UC_MAX : MP_MAX;
     const existing = this.seatOf(room, pid);
     if (existing) {
+      if (!existing.online && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
+        this.announce(room, `${nickname} 已重新連線，接回座位。`);
+      }
       existing.online = true;
       existing.nickname = nickname;
       // 回到自己的座位也要維持互斥：釋放狼人殺等待座位、離開另一款等待座位，
@@ -414,13 +421,19 @@ export class GamesManager {
   }
 
   /** 登出/斷線：等待中離座，對局中標離線由 AI 代打。 */
-  onDetach(pid: string): void {
+  onDetach(pid: string, explicit = false): void {
     for (const game of ['undercover', 'monopoly'] as const) {
       const room = game === 'undercover' ? this.uc : this.mp;
       const seat = this.seatOf(room, pid);
       if (!seat) continue;
       if (room.phase === 'WAITING' || room.phase === 'GAME_OVER') this.removeSeat(room, pid);
-      else { seat.online = false; this.ensureHost(room); }
+      else {
+        // CJ：斷線/登出要公告座位保留＋AI 代打；已離線不重複洗版。
+        if (seat.online) this.announce(room, explicit
+          ? `${seat.nickname} 離開，座位保留，暫由 AI 代打。`
+          : `${seat.nickname} 連線中斷，座位保留，暫由 AI 代打。`);
+        seat.online = false; this.ensureHost(room);
+      }
       if (game === 'undercover') { this.broadcastUc(); this.driveUc(); }
       else { this.broadcastMp(); this.driveMp(); }
     }

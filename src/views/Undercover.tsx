@@ -73,6 +73,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
         pickable={(s) => voting && !iVoted && alive.has(state.selfId) && alive.has(s.playerId)
           && s.playerId !== state.selfId
           && (state.phase !== 'PK_VOTE' || state.pkCandidates.includes(s.playerId))}
+        activeIds={state.currentSpeakerId ? new Set([state.currentSpeakerId]) : undefined}
         isHost={isHost}
         canKick={state.phase === 'WAITING'}
         onKick={(s) => typedSocket.emit('uc_kick', { playerId: s.playerId }, ack)}
@@ -84,7 +85,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
       >
         {error && <p className="hint-bad">{error}</p>}
         {state.myWord && state.phase !== 'GAME_OVER' && (
-          <p className="mini-myword">你的詞：<strong>{state.myWord}</strong>（不可直接說出來）</p>
+          <p className="mini-myword">{myTurn ? '輪到你描述！' : ''}你的詞：<strong>{state.myWord}</strong>（不可直接說出來）</p>
         )}
         {state.phase === 'WAITING' && (
           <>
@@ -123,7 +124,8 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
             <p className="dock-prompt">
               {!alive.has(state.selfId) ? '你已出局，看大家投票。'
                 : iVoted ? `已投票，等其他人（${state.votedIds.length}/${state.aliveIds.length}）。`
-                : '點上方頭像投你懷疑的臥底，或棄票。'}
+                : state.phase === 'PK_VOTE' ? '平票 PK：點上方亮起的頭像投他，或棄票。'
+                : `點上方亮起的頭像投你懷疑的臥底，或棄票。${state.aliveIds.length > 5 ? '（頭像列可左右滑）' : ''}`}
             </p>
             {alive.has(state.selfId) && !iVoted && (
               <button type="button" className="btn btn-ghost"
@@ -135,6 +137,7 @@ export default function Undercover({ state, onBackToHub, onLeave, muteButton }: 
           <div className="dock-actions dock-main-actions">
             <p className="dock-prompt">
               {state.winner === 'civilian' ? '平民獲勝！' : '臥底獲勝！'}
+              {state.finalReveal && ` 臥底是 ${state.finalReveal.undercoverIds.map((id) => state.seats.find((x) => x.playerId === id)?.nickname ?? '玩家').join('、')}。`}
               {state.finalReveal && ` 平民詞「${state.finalReveal.civilianWord}」、臥底詞「${state.finalReveal.undercoverWord}」。`}
             </p>
             {isHost && (

@@ -33,6 +33,7 @@ import Entry from './views/Entry.js';
 import LazyDocOverlay from './components/LazyDocOverlay.js';
 import ThemePicker from './components/ThemePicker.js';
 import BgmControl from './components/BgmControl.js';
+import ConnectionBanner from './components/ConnectionBanner.js';
 import { Snowfall } from './components/Christmas.js';
 import Lobby from './views/Lobby.js';
 import Game from './views/Game.js';
@@ -75,6 +76,9 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<ChatMessage | null>(null);
   const [connected, setConnected] = useState(socket.connected);
+  // CJ：重連次數與瀏覽器離線狀態，供斷線橫幅顯示（不是一般錯誤）。
+  const [connAttempt, setConnAttempt] = useState(0);
+  const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
   const [authPhase, setAuthPhase] = useState<AuthPhase>('idle');
   // 進房後（或 room_closed/kicked/leave 後）遞增，強制重掛 Entry，讓表單回到空白。
   const [entryKey, setEntryKey] = useState(0);
@@ -112,6 +116,10 @@ export default function App() {
   const intentionalDisconnectRef = useRef(false);
   // 登入成功後若原本已連線：先 disconnect，等收到 disconnect 事件再 connect。
   const pendingReconnectRef = useRef(false);
+  // CJ：曾在已加入狀態下斷線 → 重連成功時提示「已重新連線」。
+  const wasDisconnectedRef = useRef(false);
+  // CJ：主持移交偵測（上一位主持 playerId；undefined=尚未看過，不提示）。
+  const prevHostRef = useRef<{ wolf?: string | null; undercover?: string | null; monopoly?: string | null }>({});
 
   const setAuth = useCallback((phase: AuthPhase) => {
     authPhaseRef.current = phase;
@@ -129,6 +137,8 @@ export default function App() {
     (message: string) => {
       intentionalDisconnectRef.current = true;
       pendingReconnectRef.current = false;
+      wasDisconnectedRef.current = false;
+      prevHostRef.current = {};
       joinedRef.current = false;
       setJoined(false);
       stateRef.current = null;
@@ -260,13 +270,17 @@ export default function App() {
         socket.connect();
         return;
       }
-      // 只有已進房（idle + joined）且非主動斷線時才提示；loggingIn/joining 一律不顯示、不重設表單。
+      // CJ：斷線提示改走 ConnectionBanner（由 !connected 衍生），不再塞進紅字錯誤。
+      // 只有已進房（idle + joined）且非主動斷線才算「斷線待重連」；loggingIn/joining 不標記。
       if (authPhaseRef.current === 'idle' && !intentionalDisconnectRef.current && joinedRef.current) {
-        setErrorMsg('連線已中斷，正在重新連線…');
+        wasDisconnectedRef.current = true;
       }
     };
 
     const onConnectError = (err: Error) => {
+      // CJ：已加入後的重連失敗不要蓋掉重連橫幅、也不要把登入狀態打回 idle；
+      // 橫幅會顯示第幾次嘗試。未加入（登入中／登入頁）才顯示錯誤訊息。
+      if (joinedRef.current && authPhaseRef.current === 'idle') return;
       setAuth('idle');
       setErrorMsg(connectErrorMessage(err));
       // 欄位由 Entry 自己管理，這裡不清空。
@@ -278,6 +292,17 @@ export default function App() {
       setJoined(true);
       setErrorMsg(null);
       setAuth('idle');
+      setConnAttempt(0);
+      // CJ：斷線後重連成功要講一聲；對局中座位是接回原座位。
+      if (wasDisconnectedRef.current) {
+        wasDisconnectedRef.current = false;
+        const inGame = stateRef.current !== null && stateRef.current.phase !== 'WAITING'
+          && stateRef.current.phase !== 'GAME_OVER';
+        showToast({
+          channel: 'system_log', senderId: null, nickname: '系統',
+          text: inGame ? '已重新連線，座位已接回' : '已重新連線', ts: Date.now(),
+        });
+      }
       // view 由緊接的 state_update 決定。
     };
 
@@ -306,7 +331,30 @@ export default function App() {
       // 欄位保留：不遞增 entryKey，Entry 不清空輸入。
     };
 
+    // CJ：主持移交原本完全靜默（只有頭像小字變「主持」），新主持常不知道輪到自己。
+    // 偵測主持 playerId 變化並 toast；首次看到主持不提示，關房/被踢會清 ref 避免誤報。
+    const checkHostTransfer = (
+      game: 'wolf' | 'undercover' | 'monopoly',
+      seats: { playerId: string | null; nickname: string | null; isHost: boolean }[],
+      selfId: string,
+      notify: boolean,
+    ) => {
+      const host = seats.find((x) => x.isHost && x.playerId !== null);
+      const prev = prevHostRef.current[game];
+      if (notify && host && prev !== undefined && prev !== null && prev !== host.playerId && joinedRef.current) {
+        showToast({
+          channel: 'system_log', senderId: null, nickname: '系統',
+          text: host.playerId === selfId
+            ? '主持已移交給你，現在由你主持'
+            : `主持已移交給 ${host.nickname ?? '其他玩家'}`,
+          ts: Date.now(),
+        });
+      }
+      if (host) prevHostRef.current[game] = host.playerId;
+    };
+
     const applyState = (p: PublicState) => {
+      checkHostTransfer('wolf', p.seats, p.self.playerId, p.seats.some((x) => x.playerId === p.self.playerId));
       stateRef.current = p;
       setState(p);
       // 正在誰是臥底/大富翁畫面時，狼人殺狀態不把人拉走。
@@ -363,6 +411,7 @@ export default function App() {
     const onRoomClosed = (p: RoomClosedPayload) => {
       if (p.reason === 'idle_reset') { resetToEntry(p.message || '房間閒置過久已自動清空，請重新登入'); return; }
       // 關房只關狼人殺層：保留登入，所有人回遊戲選擇頁。
+      prevHostRef.current.wolf = undefined;
       enteredWolfRef.current = false; setEnteredWolf(false);
       autoSeatedRef.current = false; autoReadyRef.current = false;
       setView('hub');
@@ -371,6 +420,7 @@ export default function App() {
 
     const onKicked = (p: KickedPayload) => {
       // 被踢出狼人殺大廳：保留登入，回遊戲選擇頁。
+      prevHostRef.current.wolf = undefined;
       enteredWolfRef.current = false; setEnteredWolf(false);
       autoSeatedRef.current = false; autoReadyRef.current = false;
       setView('hub');
@@ -394,11 +444,13 @@ export default function App() {
       if (typeof p.stateSeq === 'number') ucSeqRef.current = p.stateSeq;
       ucRef.current = p;
       setUcState(p);
+      checkHostTransfer('undercover', p.seats, p.selfId, p.seats.some((x) => x.playerId === p.selfId));
     };
     const onMpState = (p: MpPublicState) => {
       if (typeof p.stateSeq === 'number') mpSeqRef.current = p.stateSeq;
       mpRef.current = p;
       setMpState(p);
+      checkHostTransfer('monopoly', p.seats, p.selfId, p.seats.some((x) => x.playerId === p.selfId));
     };
     const onUcStatePatch = (patch: UcStatePatch) => {
       const cur = ucRef.current;
@@ -412,6 +464,7 @@ export default function App() {
       const next = { ...cur, ...patch.fields, messages, stateSeq: patch.seq };
       ucRef.current = next;
       setUcState(next);
+      checkHostTransfer('undercover', next.seats, next.selfId, next.seats.some((x) => x.playerId === next.selfId));
     };
     const onMpStatePatch = (patch: MpStatePatch) => {
       const cur = mpRef.current;
@@ -425,12 +478,15 @@ export default function App() {
       const next = { ...cur, ...patch.fields, messages, stateSeq: patch.seq };
       mpRef.current = next;
       setMpState(next);
+      checkHostTransfer('monopoly', next.seats, next.selfId, next.seats.some((x) => x.playerId === next.selfId));
     };
     const onMiniClosed = (p: { game: 'undercover' | 'monopoly'; message: string }) => {
+      prevHostRef.current[p.game] = undefined;
       if (viewRef.current === p.game) setView('hub');
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message, ts: Date.now() });
     };
     const onMiniKicked = (p: { game: 'undercover' | 'monopoly'; message: string }) => {
+      prevHostRef.current[p.game] = undefined;
       if (viewRef.current === p.game) setView('hub');
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message, ts: Date.now() });
     };
@@ -550,6 +606,25 @@ export default function App() {
     };
   }, [showToast, setAuth, resetToEntry]);
 
+  // CJ：重連次數（Socket.IO manager 事件）與瀏覽器離線/恢復。
+  // 網路恢復時主動 connect，不等退避計時慢慢爬。
+  useEffect(() => {
+    const onAttempt = (n: number) => setConnAttempt(n);
+    socket.io.on('reconnect_attempt', onAttempt);
+    const onOnline = () => {
+      setBrowserOnline(true);
+      if (!socket.connected) socket.connect();
+    };
+    const onOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      socket.io.off('reconnect_attempt', onAttempt);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
   // 15.6 保活：僅 WAITING 且已連線時每 10 分鐘 emit heartbeat；遊戲中不送。
   useEffect(() => {
     if (!connected || stateRef.current?.phase !== 'WAITING') return;
@@ -655,10 +730,26 @@ export default function App() {
     );
   }
 
+  // CJ：座位保留說明照實際規則講：對局中保留＋AI 接管；等待大廳斷線座位會釋放（V17 補號）。
+  const inMiniGame = (view === 'undercover' && ucState !== null && ucState.phase !== 'WAITING' && ucState.phase !== 'GAME_OVER')
+    || (view === 'monopoly' && mpState !== null && mpState.phase !== 'WAITING' && mpState.phase !== 'GAME_OVER');
+  const seatNote = (view === 'game' || inMiniGame)
+    ? '座位保留，AI 接管中'
+    : '大廳座位可能已釋放，重連後重新入座';
+
   return (
     <div className="app-root">
       <Snowfall />
+      {!connected && joined && (
+        <ConnectionBanner
+          status={browserOnline ? 'reconnecting' : 'offline'}
+          attempt={connAttempt}
+          seatNote={seatNote}
+          onRetry={() => { if (!socket.connected) socket.connect(); }}
+        />
+      )}
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
+      {renderToast}
       <div className="view-slot">
         {view === 'hub' ? (
           <GameHub

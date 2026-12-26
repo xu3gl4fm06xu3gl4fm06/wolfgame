@@ -20,6 +20,8 @@ interface Props {
   onPickSeat?: (seat: MiniSeat) => void;
   pickable?: (seat: MiniSeat) => boolean;
   pickedId?: string | null;
+  /** 目前行動者（描述中/回合中）頭像亮起。 */
+  activeIds?: Set<string>;
   isHost: boolean;
   canKick: boolean;
   onKick: (seat: MiniSeat) => void;
@@ -39,7 +41,7 @@ function formatClock(ts: number): string {
 export default function MiniShell(props: Props) {
   const {
     title, subtitle, seats, selfId, messages, flagOf, deadIds, onPickSeat,
-    pickable, pickedId, isHost, canKick, onKick, onBackToHub, onLeave,
+    pickable, pickedId, activeIds, isHost, canKick, onKick, onBackToHub, onLeave,
     onCloseRoom, onShowManual, muteButton, children,
   } = props;
   const { ref, onScroll, hasNew, scrollToBottom } = useFeedScroll(messages, selfId);
@@ -83,13 +85,15 @@ export default function MiniShell(props: Props) {
               </span>
               <span className="player-chip-name">{s.nickname}</span>
               <span className="player-chip-flag">
-                {(s.isHost || s.isAi || !s.online) && <span>{s.isHost ? '主持' : s.isAi ? 'AI' : '離線'}</span>}
+                {s.isHost && <span>主持</span>}
+                {s.isAi && <span>AI</span>}
+                {!s.online && !s.isAi && <span>離線</span>}
                 {flag && <span>{flag}</span>}
               </span>
             </>
           );
           return (
-            <div key={s.playerId} className={cls('player-chip', isMe && 'is-me', deadIds?.has(s.playerId) && 'is-dead', pickedId === s.playerId && 'mini-picked')}>
+            <div key={s.playerId} className={cls('player-chip', isMe && 'is-me', deadIds?.has(s.playerId) && 'is-dead', pickedId === s.playerId && 'mini-picked', canPick && 'is-pickable', activeIds?.has(s.playerId) && 'is-active', !s.online && !s.isAi && 'is-offline')}>
               {canPick ? (
                 <button type="button" className="mini-chip-btn" onClick={() => onPickSeat(s)} aria-label={`選擇 ${s.index} 號 ${s.nickname}${flag ? `，${flag}` : ''}${deadIds?.has(s.playerId) ? '，已出局' : ''}`}>{chip}</button>
               ) : chip}

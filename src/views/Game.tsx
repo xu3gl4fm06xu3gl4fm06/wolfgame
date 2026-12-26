@@ -311,8 +311,8 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
               data-pid={pid}
               disabled={!selectable}
               onClick={() => stripClick(pid)}
-              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}，${phase === 'LAST_WORDS' && speaking ? '遺言中' : phase === 'EXILE_PK' && state.pkCandidates.includes(pid) ? 'PK 候選' : s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}${isMe ? '，你自己' : ''}${selectable ? '，點選' : ''}`}
-              className={cls('player-chip', isMe && 'is-me', s.alive === false && 'is-dead', s.aiTakeover && 'is-ai-takeover',
+              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}，${phase === 'LAST_WORDS' && speaking ? '遺言中' : phase === 'EXILE_PK' && state.pkCandidates.includes(pid) ? 'PK 候選' : s.aiTakeover ? 'AI 接管，座位保留' : s.alive === false ? '出局' : !s.online && !s.isAi ? '離線，座位保留' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}${isMe ? '，你自己' : ''}${selectable ? '，點選' : ''}`}
+              className={cls('player-chip', isMe && 'is-me', s.alive === false && 'is-dead', s.aiTakeover && 'is-ai-takeover', !s.online && !s.isAi && 'is-offline',
                 speaking && 'is-speaking', selectable && 'is-selectable', skillTarget === pid && 'is-picked',
                 phase === 'EXILE_PK' && state.pkCandidates.includes(pid) && 'is-pk-candidate')}
             >
@@ -321,7 +321,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
               <span className="player-chip-flag">
                 {phase === 'LAST_WORDS' && speaking ? '遺言中'
                   : phase === 'EXILE_PK' && state.pkCandidates.includes(pid) ? 'PK 候選'
-                  : s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}
+                  : s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : !s.online && !s.isAi ? '離線' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}
               </span>
             </button>
           );

@@ -25,7 +25,7 @@ import { createBanStore, isValidIp } from './banStore.js';
 import {
   getState, resetState, findSeatByPlayerId, findSeatByNickname, seatedPlayers,
   livingPlayers, nicknameOf, pushMessage, canStartGame, cloneConfig, releaseSeat,
-  ensureOnlineHost, remapPlayerId, compactSeatsAfterExit,
+  ensureOnlineHost, remapPlayerId, compactSeatsAfterExit, pushSystemLog,
 } from './state.js';
 import { createBroadcaster } from './broadcast.js';
 import { geminiKeyCount, generateAiText } from './gemini.js';
@@ -866,6 +866,8 @@ function detachPlayer(playerId: string): void {
       seat.presence = 'hub';
       seat.aiTakeover = true;
       cancelSpeakerGrace(playerId);
+      // CJ：講清楚是離開、座位保留、AI 接管，不要讓其他人猜他去哪了。
+      pushSystemLog(state, `${seat.nickname ?? '有位玩家'} 離開，座位保留，暫由 AI 接管。`);
     }
   }
   revokeSession(playerId);
@@ -880,7 +882,7 @@ function detachPlayer(playerId: string): void {
       sock.disconnect(true);
     }
   });
-  games.onDetach(playerId);
+  games.onDetach(playerId, true);
   broadcaster.broadcast();
   maybeScheduleIdle();
   if (seat?.aiTakeover) driveAi(state.phase);
@@ -896,9 +898,14 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
   // 1. 既有 session resume
   const seat = findSeatByPlayerId(state, playerId);
   if (seat) {
+    // CJ：對局中從離線/AI 接管狀態回來才公告接回；一般刷新（本來就在線）不洗版。
+    const wasTakenOver = seat.aiTakeover === true || !seat.online;
     seat.nickname = nickname;
     seat.online = true;
     seat.aiTakeover = false; // V17：本人回來，AI 接管結束
+    if (wasTakenOver && state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
+      pushSystemLog(state, `${nickname} 已重新連線，接回座位。`);
+    }
 
     finishAttach(state, playerId, socketId);
     return { ok: true };
@@ -943,11 +950,15 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
       // V16：遊戲內引用（發言隊列／投票／夜間行動…）改寫到新 session，避免流程卡死。
       remapPlayerId(state, oldPlayerId, playerId);
     }
+    const wasTakenOver = sameNick.aiTakeover === true;
     sameNick.playerId = playerId;
     sameNick.nickname = nickname;
     sameNick.online = true;
     sameNick.presence = 'hub';
     sameNick.aiTakeover = false; // V17：本人同暱稱接回，AI 接管結束
+    if (wasTakenOver && state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
+      pushSystemLog(state, `${nickname} 已重新連線，接回座位。`);
+    }
 
     // 等待大廳接管：若已有其他在線真人，主持已移交給在線者，不搶回；
     // 無其他在線者（例如主持人登出後自己回來）則保留主持。遊戲中保留原主持身分，
@@ -1860,10 +1871,13 @@ io.on('connection', (socket) => {
       games.onDetach(playerId);
       if (seat && state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
         // V17：遊戲進行中突然消失，帳號/座位留著，由 AI 操控並標示。
+        const wasOnline = seat.online;
         seat.online = false;
         seat.aiTakeover = true;
         ensureOnlineHost(state);
         cancelSpeakerGrace(playerId);
+        // CJ：斷線要公告（座位保留＋AI 接管），重複斷線事件不重複洗版。
+        if (wasOnline) pushSystemLog(state, `${seat.nickname ?? '有位玩家'} 連線中斷，座位保留，暫由 AI 接管。`);
         driveAi(state.phase);
       }
     }

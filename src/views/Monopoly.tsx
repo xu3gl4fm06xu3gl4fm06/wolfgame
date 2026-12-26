@@ -77,7 +77,7 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
     ? `${state.seats.length}/6 人・${state.speed === 'quick' ? '速戰' : '標準'}`
     : state.phase === 'GAME_OVER'
       ? '對局結束'
-      : `回合 ${Math.min(state.turnCount + 1, state.turnLimit)}/${state.turnLimit}・${current?.nickname ?? ''} 的回合`;
+      : `${Math.min(state.turnCount + 1, state.turnLimit)}/${state.turnLimit} 回合・${current?.nickname ?? ''}`;
 
   return (
     <>
@@ -95,6 +95,7 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
           if (p.bankrupt) return '破產';
           return `${p.money} 元${p.inJail ? '・監獄' : ''}`;
         }}
+        activeIds={state.phase === 'PLAYING' && state.currentPlayerId ? new Set([state.currentPlayerId]) : undefined}
         isHost={isHost}
         canKick={state.phase === 'WAITING'}
         onKick={(s) => typedSocket.emit('mp_kick', { playerId: s.playerId }, ack)}
@@ -116,6 +117,106 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
             {myPlayer && <span className="mp-my-money">現金 {myPlayer.money} 元</span>}
           </div>
         )}
+        {state.phase === 'WAITING' && (
+          <>
+            <p className="dock-prompt">{state.startBlockReason ?? '人數與準備都符合，可以開局。'}</p>
+            {isHost && (
+              <div className="dock-actions mp-speed-row">
+                <button type="button" className={cls('btn', state.speed === 'quick' ? 'btn-primary' : 'btn-ghost')}
+                  onClick={() => typedSocket.emit('mp_set_speed', { speed: 'quick' })}>速戰（8000 元・60 回合）</button>
+                <button type="button" className={cls('btn', state.speed === 'standard' ? 'btn-primary' : 'btn-ghost')}
+                  onClick={() => typedSocket.emit('mp_set_speed', { speed: 'standard' })}>標準（15000 元・150 回合）</button>
+              </div>
+            )}
+            <div className="dock-actions dock-main-actions">
+              <button type="button" className={me?.ready ? 'btn btn-ghost' : 'btn btn-primary'}
+                onClick={() => typedSocket.emit('mp_ready', { ready: !me?.ready })}>
+                {me?.ready ? '取消準備' : '準備'}
+              </button>
+              {isHost && (
+                <>
+                  <button type="button" className="btn" onClick={() => typedSocket.emit('mp_fill_ai', ack)}>AI 補位</button>
+                  <button type="button" className="btn btn-ghost" onClick={() => typedSocket.emit('mp_clear_ai', ack)}>移除 AI</button>
+                  <button type="button" className="btn btn-primary" disabled={!state.canStart}
+                    onClick={() => typedSocket.emit('mp_start', ack)}>開局</button>
+                </>
+              )}
+            </div>
+          </>
+        )}
+
+        {state.phase === 'PLAYING' && (
+          myTurn ? (
+            <div className="dock-actions dock-main-actions">
+              {state.pending === 'roll' && (
+                <button type="button" className="btn btn-primary mp-roll-btn"
+                  onClick={() => typedSocket.emit('mp_roll', ack)}>擲骰子</button>
+              )}
+              {state.pending === 'jail' && (
+                <>
+                  <p className="dock-prompt">你在監獄（已蹲 {myPlayer?.jailTurns ?? 0} 回合，蹲滿三回合強制付費出獄），選一個出獄方式：{(myPlayer?.money ?? 0) < 500 ? '現金不足 500 元，付保釋會自動變賣房子／地產。' : ''}</p>
+                  <button type="button" className="btn btn-primary"
+                    onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'pay' }, ack)}>付 500 元保釋</button>
+                  {(myPlayer?.jailFreeCards ?? 0) > 0 && (
+                    <button type="button" className="btn"
+                      onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'card' }, ack)}>用出獄卡（{myPlayer!.jailFreeCards} 張）</button>
+                  )}
+                  <button type="button" className="btn btn-ghost"
+                    onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'roll' }, ack)}>擲雙骰碰運氣</button>
+                </>
+              )}
+              {state.pending === 'buy' && pendingTile && (
+                <>
+                  <p className="dock-prompt">
+                    「{pendingTile.name}」{pendingTile.group ? `（${MP_GROUP_NAMES[pendingTile.group]}色組）` : ''}售價 {pendingTile.price} 元（你現金 {myPlayer?.money ?? 0} 元），買嗎？
+                  </p>
+                  <button type="button" className="btn btn-primary"
+                    onClick={() => typedSocket.emit('mp_buy', { buy: true }, ack)}>買下</button>
+                  <button type="button" className="btn btn-ghost"
+                    onClick={() => typedSocket.emit('mp_buy', { buy: false }, ack)}>不買</button>
+                </>
+              )}
+              {state.pending === 'build' && (
+                <>
+                  <p className="dock-prompt">{buildable.length > 0 ? '可以蓋房（可連蓋多棟），好了就結束回合。' : '這一回合到這裡，結束回合吧。'}</p>
+                  {buildable.map((t) => (
+                    <button key={t.index} type="button" className="btn mp-build-btn"
+                      onClick={() => typedSocket.emit('mp_build', { tileIndex: t.index }, ack)}>
+                      在「{t.name}」蓋房（{t.houseCost} 元）
+                    </button>
+                  ))}
+                  <button type="button" className="btn btn-primary"
+                    onClick={() => typedSocket.emit('mp_end_turn', ack)}>結束回合</button>
+                </>
+              )}
+            </div>
+          ) : (
+            <p className="dock-prompt">等 {current?.nickname ?? '玩家'} 行動…</p>
+          )
+        )}
+
+        {state.phase === 'GAME_OVER' && (
+          <div className="dock-actions dock-main-actions">
+            <p className="dock-prompt">
+              {state.winnerId ? `${names.get(state.winnerId) ?? '玩家'} 獲勝！` : '平手。'}
+            </p>
+            {isHost && (
+              <button type="button" className="btn btn-primary" onClick={() => typedSocket.emit('mp_reset', ack)}>回大廳再開一局</button>
+            )}
+            <ol className="mp-rank">
+              {[...state.players]
+                .map((p) => ({ p, worth: p.money + MP_BOARD.reduce((sum, t) => sum + (state.owners[t.index] === p.playerId ? (t.price ?? 0) + (state.houses[t.index] ?? 0) * (t.houseCost ?? 0) : 0), 0) }))
+                .sort((a, b) => Number(a.p.bankrupt) - Number(b.p.bankrupt) || b.worth - a.worth)
+                .map(({ p, worth }, i) => (
+                  <li key={p.playerId} className={p.playerId === state.selfId ? 'mp-rank-me' : undefined}>
+                    <span>{i + 1}. {names.get(p.playerId) ?? '玩家'}{p.bankrupt ? '（破產）' : ''}</span>
+                    <span>總資產 {worth} 元</span>
+                  </li>
+                ))}
+            </ol>
+          </div>
+        )}
+
         {state.phase !== 'WAITING' && showBoard && (
           <div className="mp-board" role="img" aria-label={`大富翁棋盤。${state.players.filter((p) => !p.bankrupt).map((p) => `${names.get(p.playerId) ?? '玩家'}在${MP_BOARD[p.position].name}，現金 ${p.money} 元${p.inJail ? '，在監獄' : ''}`).join('；')}${pendingTile ? `。待處理：${pendingTile.name}` : ''}`}>
             {MP_BOARD.map((tile) => {
@@ -151,94 +252,6 @@ export default function Monopoly({ state, onBackToHub, onLeave, muteButton }: Pr
               <span>{state.speed === 'quick' ? '速戰模式' : '標準模式'}</span>
               {current && state.phase === 'PLAYING' && <span>{current.nickname} 的回合</span>}
             </div>
-          </div>
-        )}
-
-        {state.phase === 'WAITING' && (
-          <>
-            <p className="dock-prompt">{state.startBlockReason ?? '人數與準備都符合，可以開局。'}</p>
-            {isHost && (
-              <div className="dock-actions">
-                <button type="button" className={cls('btn', state.speed === 'quick' ? 'btn-primary' : 'btn-ghost')}
-                  onClick={() => typedSocket.emit('mp_set_speed', { speed: 'quick' })}>速戰（8000 元・60 回合）</button>
-                <button type="button" className={cls('btn', state.speed === 'standard' ? 'btn-primary' : 'btn-ghost')}
-                  onClick={() => typedSocket.emit('mp_set_speed', { speed: 'standard' })}>標準（15000 元・150 回合）</button>
-              </div>
-            )}
-            <div className="dock-actions dock-main-actions">
-              <button type="button" className={me?.ready ? 'btn btn-ghost' : 'btn btn-primary'}
-                onClick={() => typedSocket.emit('mp_ready', { ready: !me?.ready })}>
-                {me?.ready ? '取消準備' : '準備'}
-              </button>
-              {isHost && (
-                <>
-                  <button type="button" className="btn" onClick={() => typedSocket.emit('mp_fill_ai', ack)}>AI 補位</button>
-                  <button type="button" className="btn btn-ghost" onClick={() => typedSocket.emit('mp_clear_ai', ack)}>移除 AI</button>
-                  <button type="button" className="btn btn-primary" disabled={!state.canStart}
-                    onClick={() => typedSocket.emit('mp_start', ack)}>開局</button>
-                </>
-              )}
-            </div>
-          </>
-        )}
-
-        {state.phase === 'PLAYING' && (
-          myTurn ? (
-            <div className="dock-actions dock-main-actions">
-              {state.pending === 'roll' && (
-                <button type="button" className="btn btn-primary mp-roll-btn"
-                  onClick={() => typedSocket.emit('mp_roll', ack)}>擲骰子</button>
-              )}
-              {state.pending === 'jail' && (
-                <>
-                  <p className="dock-prompt">你在監獄，選一個出獄方式：</p>
-                  <button type="button" className="btn btn-primary"
-                    onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'pay' }, ack)}>付 500 元保釋</button>
-                  {(myPlayer?.jailFreeCards ?? 0) > 0 && (
-                    <button type="button" className="btn"
-                      onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'card' }, ack)}>用出獄卡（{myPlayer!.jailFreeCards} 張）</button>
-                  )}
-                  <button type="button" className="btn btn-ghost"
-                    onClick={() => typedSocket.emit('mp_jail_choice', { choice: 'roll' }, ack)}>擲雙骰碰運氣</button>
-                </>
-              )}
-              {state.pending === 'buy' && pendingTile && (
-                <>
-                  <p className="dock-prompt">
-                    「{pendingTile.name}」{pendingTile.group ? `（${MP_GROUP_NAMES[pendingTile.group]}色組）` : ''}售價 {pendingTile.price} 元，買嗎？
-                  </p>
-                  <button type="button" className="btn btn-primary"
-                    onClick={() => typedSocket.emit('mp_buy', { buy: true }, ack)}>買下</button>
-                  <button type="button" className="btn btn-ghost"
-                    onClick={() => typedSocket.emit('mp_buy', { buy: false }, ack)}>不買</button>
-                </>
-              )}
-              {state.pending === 'build' && (
-                <>
-                  {buildable.map((t) => (
-                    <button key={t.index} type="button" className="btn"
-                      onClick={() => typedSocket.emit('mp_build', { tileIndex: t.index }, ack)}>
-                      在「{t.name}」蓋房（{t.houseCost} 元）
-                    </button>
-                  ))}
-                  <button type="button" className="btn btn-primary"
-                    onClick={() => typedSocket.emit('mp_end_turn', ack)}>結束回合</button>
-                </>
-              )}
-            </div>
-          ) : (
-            <p className="dock-prompt">等 {current?.nickname ?? '玩家'} 行動…</p>
-          )
-        )}
-
-        {state.phase === 'GAME_OVER' && (
-          <div className="dock-actions dock-main-actions">
-            <p className="dock-prompt">
-              {state.winnerId ? `${names.get(state.winnerId) ?? '玩家'} 獲勝！` : '平手。'}
-            </p>
-            {isHost && (
-              <button type="button" className="btn btn-primary" onClick={() => typedSocket.emit('mp_reset', ack)}>回大廳再開一局</button>
-            )}
           </div>
         )}
 
