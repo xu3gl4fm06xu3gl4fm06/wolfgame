@@ -660,7 +660,7 @@ test('案例 11 主持人換座位：主持 sit 到別的空位後 isHost 仍為
 // ---------------------------------------------------------------------------
 // 案例 12：主持人離線後可由在座者 claim_host 接手（Bug 8）
 // ---------------------------------------------------------------------------
-test('案例 12 主持人離線接手：主持 offline 後另一在座者 claim_host 成功（Bug 8）', async (t) => {
+test('案例 12/CV 主持人斷線：座位寬限保留、主持自動移交在線者（Bug 8）', async (t) => {
   if (!PW) { t.skip('TEST_PASSWORD 未設定，整合測試略過'); return; }
   const { proc, base } = await startServer();
   const conns = [];
@@ -671,14 +671,14 @@ test('案例 12 主持人離線接手：主持 offline 後另一在座者 claim_
     const other = made.find((c) => c !== host);
     const hostPid = host.state.self.playerId;
     host.socket.close();
-    // V17：大廳主持下線直接退出，主持自動傳給後一位，不需 claim_host
-    const exited = await waitFor(
-      () => !other.state?.seats.some((s) => s.playerId === hostPid),
+    // CV：大廳主持斷線座位寬限保留（離線），主持自動移交在線者，不需 claim_host
+    const held = await waitFor(
+      () => other.state?.seats.some((s) => s.playerId === hostPid && s.online === false),
       2500,
     );
-    assert.equal(exited, true, '主持大廳下線應直接退出');
+    assert.equal(held, true, '主持大廳斷線座位應寬限保留並標離線');
     const tookOver = await waitFor(() => other.state?.self?.isHost === true, 2500);
-    assert.equal(tookOver, true, '主持應自動傳給後一位');
+    assert.equal(tookOver, true, '主持應自動移交在線真人');
   } finally {
     cleanup(proc, conns);
   }

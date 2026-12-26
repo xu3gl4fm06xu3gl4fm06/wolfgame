@@ -116,26 +116,36 @@ test('V17-1 版權聲明只在遊戲選擇頁面最下面，遊戲裡不放，�
   }
 });
 
-test('V17-2 大廳主持下線：直接退出、後面號碼往前補齊、主持傳給後一位', async (t) => {
+test('V17-2/CV 大廳主持斷線：座位寬限保留不補號、主持立刻移交、回來接回原座位不搶主持', async (t) => {
   if (!PW) { t.skip('TEST_PASSWORD 未設定'); return; }
   const { proc, base } = await startServer();
   const conns = [];
   try {
     const made = await seatPlayers(base, ['甲主持', '乙玩家', '丙玩家', '丁玩家'], '198.51.130', conns);
     const host = hostOf(made) || made[0];
+    const hostPid = host.state.self.playerId;
     const others = made.filter((c) => c !== host);
     host.socket.close();
-    const ok = await waitFor(() => others.every((c) => {
+    // CV：寬限內座位保留（離線標記）、號碼不動，主持立刻移交在線真人
+    const held = await waitFor(() => others.every((c) => {
       const seated = c.state?.seats.filter((s) => s.playerId) ?? [];
-      return seated.length === 3 && seated.map((s) => s.index).join(',') === '1,2,3';
+      const hostSeat = seated.find((x) => x.playerId === hostPid);
+      return seated.length === 4 && hostSeat?.online === false && hostSeat?.index === 1;
     }), 3000);
-    assert.equal(ok, true, '下線後座位應連續補號 1,2,3');
-    // 主持傳給後一位（原 2 號乙玩家，補號後 1 號）
+    assert.equal(held, true, '寬限內主持座位應保留在 1 號並標離線');
     const yi = made[1];
     await waitFor(() => yi.state?.self?.isHost === true, 2000);
-    assert.equal(yi.state?.self?.isHost, true, '主持應傳給後一位替補玩家');
-    assert.equal(yi.state?.self?.seatIndex, 1, '乙玩家號碼往前補到 1');
-    assert.equal(made[3].state?.self?.seatIndex, 3, '丁玩家補到 3');
+    assert.equal(yi.state?.self?.isHost, true, '主持應立刻移交在線真人');
+    assert.equal(yi.state?.self?.seatIndex, 2, '寬限內不補號，乙仍 2 號');
+    assert.equal(made[3].state?.self?.seatIndex, 4, '丁仍 4 號');
+    // 寬限內同 cookie 回來：接回原座位、在線恢復、不搶回主持
+    const back = await open(base, host.cookie, host.ip);
+    conns.push(back);
+    await joinRoom(back);
+    assert.ok(back.joined, '寬限內應可回來');
+    await waitFor(() => back.state?.self?.seatIndex === 1, 2000);
+    assert.equal(back.state?.self?.seatIndex, 1, '接回原 1 號座位');
+    assert.equal(back.state?.self?.isHost, false, '主持已移交，回來不搶回');
   } finally { cleanup(proc, conns); }
 });
 

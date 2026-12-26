@@ -715,22 +715,34 @@ function clearSeatTtl(playerId: string): void {
   if (t) { clearTimeout(t); seatTtlTimers.delete(playerId); }
 }
 
-/** WAITING／GAME_OVER 且該座位 offline 時排 TTL 釋放；遊戲進行中斷線保留座位供重連。 */
-function scheduleSeatTtl(playerId: string, phase: Phase): void {
-  clearSeatTtl(playerId as string);
-  if (phase !== 'WAITING' && phase !== 'GAME_OVER') return;
+/**
+ * CV：等待／結算短暫斷線座位寬限到期釋放。
+ * - 到期仍 offline 且仍在 WAITING／GAME_OVER：釋座＋後面號碼往前補齊＋主持移交
+ *   （compactSeatsAfterExit 一併處理；主持多半已在斷線當下移交，這裡兜底）。
+ * - 到期時對局進行中（對局中斷線、或寬限內被開進局的異常路徑）：不釋座，
+ *   重排一輪，等回到 WAITING／GAME_OVER 再釋，避免離線座位永遠殘留大廳。
+ * - 本人寬限內回來：finishAttach／同暱稱接回會 clearSeatTtl，不會誤釋。
+ */
+function scheduleSeatTtl(playerId: string): void {
+  clearSeatTtl(playerId);
   const seat = findSeatByPlayerId(getState(), playerId);
-  if (!seat || seat.online) return;
+  if (!seat || seat.online || seat.isAi === true) return;
   const timer = setTimeout(() => {
    try {
     seatTtlTimers.delete(playerId);
     const s = getState();
     const target = findSeatByPlayerId(s, playerId);
     if (!target || target.online) return;
+    if (s.phase !== 'WAITING' && s.phase !== 'GAME_OVER') {
+      scheduleSeatTtl(playerId); // 對局中保留座位，下一輪再檢查
+      return;
+    }
+    const { index, isHost, nickname } = target;
     releaseSeat(target);
+    compactSeatsAfterExit(s, index, isHost);
     ensureOnlineHost(s);
-    socketIds.delete(playerId);
-    clearSeatTtl(playerId as string);
+    if (!hasLiveSocket(playerId)) socketIds.delete(playerId);
+    pushSystemLog(s, `${nickname ?? '有位玩家'} 離線逾時，座位已釋放。`);
     broadcaster.broadcast();
     maybeScheduleIdle();
    } catch (err) { logError('seat-ttl-timer', err); }
@@ -872,7 +884,10 @@ function detachPlayer(playerId: string): void {
   }
   revokeSession(playerId);
   socketIds.delete(playerId);
-  clearSeatTtl(playerId as string);
+  // CV：大廳明確離開已釋座清計時；對局中保留座位則排 TTL，
+  // 回到等待／結算後仍離線就釋放，不殘留殭屍座位（同暱稱寬限內仍可接回）。
+  if (seat?.aiTakeover) scheduleSeatTtl(playerId);
+  else clearSeatTtl(playerId);
   ensureOnlineHost(state, true); // 明確登出／離開：遊戲中也移交主持
   io.sockets.sockets.forEach((sock) => {
     if (sock.data.sessionId === playerId || sock.data.playerId === playerId) {
@@ -903,7 +918,7 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
     seat.nickname = nickname;
     seat.online = true;
     seat.aiTakeover = false; // V17：本人回來，AI 接管結束
-    if (wasTakenOver && state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
+    if (wasTakenOver) { // CV：等待寬限內回來也公告接回原座位（與斷線公告成對）
       pushSystemLog(state, `${nickname} 已重新連線，接回座位。`);
     }
 
@@ -950,20 +965,20 @@ function attachSeat(playerId: string, nickname: string, socketId: string): Attac
       // V16：遊戲內引用（發言隊列／投票／夜間行動…）改寫到新 session，避免流程卡死。
       remapPlayerId(state, oldPlayerId, playerId);
     }
-    const wasTakenOver = sameNick.aiTakeover === true;
+    const wasTakenOver = true; // 同暱稱接回必是離線座位（等待寬限／對局 AI 接管），公告接回
     sameNick.playerId = playerId;
     sameNick.nickname = nickname;
     sameNick.online = true;
     sameNick.presence = 'hub';
     sameNick.aiTakeover = false; // V17：本人同暱稱接回，AI 接管結束
-    if (wasTakenOver && state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
+    if (wasTakenOver) { // CV：等待寬限內回來也公告接回原座位（與斷線公告成對）
       pushSystemLog(state, `${nickname} 已重新連線，接回座位。`);
     }
 
     // 等待大廳接管：若已有其他在線真人，主持已移交給在線者，不搶回；
     // 無其他在線者（例如主持人登出後自己回來）則保留主持。遊戲中保留原主持身分，
     // 但 finishAttach 的 ensureOnlineHost 會在主持離線時已先移交給在線者。
-    if (state.phase === 'WAITING'
+    if ((state.phase === 'WAITING' || state.phase === 'GAME_OVER')
       && seatedPlayers(state).some((x) => x !== sameNick && x.online && x.isAi !== true)) {
       sameNick.isHost = false;
     }
@@ -1350,7 +1365,7 @@ io.on('connection', (socket) => {
     if (!me) { socket.emit('error', { code: 'NOT_SEATED', message: '尚未入座' }); return; }
     // CO：比照誰是臥底/大富翁僅主持人可重開。舊版任一入座者（甚至出局者）
     // 按「再來一局」就立刻清掉全場結算名單與聊天，別人還沒看完就沒了。
-    // 主持人斷線時 GAME_OVER 會釋座並移交主持（disconnect/ensureOnlineHost），不會卡死。
+    // 主持人斷線時 GAME_OVER 座位寬限保留、主持立刻移交在線者，不會卡死。
     if (!me.isHost) { socket.emit('error', { code: 'NOT_HOST', message: '僅主持人可回大廳再開一局' }); return; }
     resetAiMemory(); // 回到大廳：清空 AI 推理記憶
     engine.apply({ type: 'RESET_GAME' });
@@ -1864,13 +1879,20 @@ io.on('connection', (socket) => {
       }
       const seat = findSeatByPlayerId(state, playerId);
       if (seat && (state.phase === 'WAITING' || state.phase === 'GAME_OVER')) {
-        // V17：等待大廳突然下線（斷線/關分頁）直接退出，後面號碼往前補齊，
-        // 主持權限傳給後一位替補上來的玩家。不再等 TTL。
-        const { index, isHost } = seat;
-        releaseSeat(seat);
-        compactSeatsAfterExit(state, index, isHost);
-        socketIds.delete(playerId);
-        clearSeatTtl(playerId as string);
+        // CV：等待／結算短暫斷線保留座位寬限（WAITING_SEAT_TTL_MS，預設 30 秒），
+        // 重新整理／切 App／網路閃斷回來接回原座位號碼，不再一斷線就被補號擠掉。
+        // 配合主持移交：主持斷線立刻交給在線真人（ensureOnlineHost），大廳不卡；
+        // 原主持寬限內回來不搶回（已有在線主持時），無人在線才保留原主持。
+        // 清 ready：離線座位不能被開進局（canStart 查真人 ready），回來要重新準備；
+        // 主持不等寬限也可直接踢離線座位。明確離開／登出走 detachPlayer，仍立即釋座。
+        const wasOnline = seat.online;
+        seat.online = false;
+        seat.ready = false;
+        ensureOnlineHost(state);
+        scheduleSeatTtl(playerId);
+        if (wasOnline) {
+          pushSystemLog(state, `${seat.nickname ?? '有位玩家'} 連線中斷，座位保留 ${Math.round(WAITING_SEAT_TTL_MS / 1000)} 秒。`);
+        }
       }
       games.onDetach(playerId);
       if (seat && state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {
@@ -1879,6 +1901,7 @@ io.on('connection', (socket) => {
         seat.online = false;
         seat.aiTakeover = true;
         ensureOnlineHost(state);
+        scheduleSeatTtl(playerId); // CV：對局中只重排檢查，回到大廳仍離線才釋座
         cancelSpeakerGrace(playerId);
         // CJ：斷線要公告（座位保留＋AI 接管），重複斷線事件不重複洗版。
         if (wasOnline) pushSystemLog(state, `${seat.nickname ?? '有位玩家'} 連線中斷，座位保留，暫由 AI 接管。`);

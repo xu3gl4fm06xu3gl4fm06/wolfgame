@@ -12,7 +12,8 @@ import RoleCard from '../components/RoleCard.js';
 import RoleAvatar from '../components/RoleAvatar.js';
 import NightPanel from '../components/NightPanel.js';
 import SmallNightPanel from '../components/SmallNightPanel.js';
-import { IconWarning, PlayerAvatar } from '../components/Icons.js';
+import { IconBook, IconWarning, PlayerAvatar } from '../components/Icons.js';
+import LazyDocOverlay from '../components/LazyDocOverlay.js';
 import { useFeedScroll } from '../useFeedScroll.js';
 import { chatInputProps, useImeGuard, useQueuedSend } from '../inputUx.js';
 
@@ -48,6 +49,9 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   const [ghostError, setGhostError] = useState<string | null>(null);
   const [ghostOpen, setGhostOpen] = useState(true);
   const [showRole, setShowRole] = useState(false);
+  // CU：對局中也能開說明書（頂欄圖示鈕，與大廳／小遊戲同款；overlay 關閉後回原畫面，
+  // 發言輸入等本地狀態都在 Game 內、不因開說明書遺失）。
+  const [showManual, setShowManual] = useState(false);
   const [resetSent, setResetSent] = useState(false); // CO 再來一局連點鎖
   // 換 phaseToken 時清空輸入與各種「已送出」鎖（發言可多則，故不在此鎖發言）。
   useEffect(() => {
@@ -295,12 +299,14 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
           {!isGameOver && <span className="chatroom-count"><Countdown deadline={state.deadline} /></span>}
           {state.mode === 'small' && <span>輕量模式</span>}
         </div>
-        <button type="button" className={cls('role-chip', isDead && 'role-chip-dead')} onClick={() => setShowRole((v) => !v)} aria-expanded={showRole}>
+        <button type="button" className={cls('role-chip', isDead && 'role-chip-dead')} onClick={() => setShowRole((v) => !v)} aria-expanded={showRole}
+          aria-label={`你的身分：${self.role ? ROLE_BY_ID[self.role].name : '未公開'}${isDead ? '，已出局' : ''}，點看角色卡`}>
           <RoleAvatar roleId={self.role} size={26} />
           <span>{self.role ? ROLE_BY_ID[self.role].name : '身分'}{state.mode === 'small' && !isGameOver && self.role ? '・初始牌' : ''}{isDead ? '・出局' : ''}</span>
         </button>
         <div className="view-head-actions">
           {muteButton}
+          <button type="button" className="icon-btn manual-btn manual-btn-ingame" title="遊玩說明" aria-label="遊玩說明" onClick={() => setShowManual(true)}><IconBook size={19} /></button>
           {self.isHost && (
             <button type="button" className="btn btn-danger btn-small" onClick={confirmClose}>關房</button>
           )}
@@ -597,6 +603,8 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
           </div>
         )}
       </div>
+
+      {showManual && <LazyDocOverlay title="遊戲說明書" load={() => import('../content/manual.md?raw')} onClose={() => setShowManual(false)} />}
     </div>
   );
 }

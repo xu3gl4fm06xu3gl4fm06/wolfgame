@@ -52,8 +52,11 @@ function envMs(key: string, fallback: number): number {
 
 /** 沒有任何已入座玩家在線滿此時間 → 清空房間與登入狀態。 */
 export const IDLE_RESET_MS = envMs('IDLE_RESET_MS', 20 * 60 * 1000);
-/** WAITING 階段玩家斷線後保留座位供重新整理的時間。 */
-export const WAITING_SEAT_TTL_MS = envMs('WAITING_SEAT_TTL_MS', 2 * 60 * 1000);
+/** CV：等待／結算階段短暫斷線保留座位的寬限（重新整理、切 App、網路閃斷）。
+ *  預設 30 秒：夠重連回原座位，又不會久佔座位卡住開局（斷線即清 ready，
+ *  主持可踢離線座位不等寬限）。明確離開／登出不套用，立即釋座。
+ *  對局中斷線不套用（座位保留供接回，AI 接管）。 */
+export const WAITING_SEAT_TTL_MS = envMs('WAITING_SEAT_TTL_MS', 30 * 1000);
 
 // 角色註冊表。全部角色已解鎖（第二階段規則見 docs/phase2-rules.md、第三階段見 docs/phase3-rules.md）。
 // 注意：nightOrder 僅為註冊展示用；實際夜間行動歸屬由 server/roleHandlers.ts 的 roleCanAct 判定。

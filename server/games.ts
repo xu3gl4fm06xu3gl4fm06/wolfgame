@@ -18,6 +18,7 @@ import {
   type MpRoom,
 } from './monopoly.js';
 import { MP_BOARD, MP_GROUPS, MP_GROUP_NAMES, MP_JAIL_FINE, mpRent } from '../shared/monopolyBoard.js';
+import { WAITING_SEAT_TTL_MS } from '../shared/constants.js';
 
 export interface GamesDeps {
   io: Server;
@@ -49,6 +50,41 @@ export class GamesManager {
   private mpToken = 0;
   private mpBuildsThisTurn = 0;
   private lastChatAt = new Map<string, number>(); // V46：小遊戲聊天節流（每玩家 1 秒）
+  // CV：等待／結算短暫斷線座位寬限計時器，key = `${game}:${playerId}`。
+  private seatGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  private graceKey(game: 'undercover' | 'monopoly', pid: string): string { return `${game}:${pid}`; }
+  private cancelSeatGrace(game: 'undercover' | 'monopoly', pid: string): void {
+    const t = this.seatGraceTimers.get(this.graceKey(game, pid));
+    if (t) { clearTimeout(t); this.seatGraceTimers.delete(this.graceKey(game, pid)); }
+  }
+  /**
+   * CV：寬限到期仍離線且在等待／結算才釋座（補號＋主持移交由 removeSeat/reindex 處理）；
+   * 對局中到期只重排一輪，回到大廳仍離線才釋放，不殘留殭屍座位。
+   * 本人回來（onReconnect／enter 既有座位）會取消計時，不誤釋。
+   */
+  private scheduleSeatGrace(game: 'undercover' | 'monopoly', pid: string): void {
+    this.cancelSeatGrace(game, pid);
+    const room = game === 'undercover' ? this.uc : this.mp;
+    const seat = this.seatOf(room, pid);
+    if (!seat || seat.online || seat.isAi) return;
+    const timer = setTimeout(() => {
+      this.seatGraceTimers.delete(this.graceKey(game, pid));
+      const cur = game === 'undercover' ? this.uc : this.mp;
+      const target = this.seatOf(cur, pid);
+      if (!target || target.online) return;
+      if (cur.phase !== 'WAITING' && cur.phase !== 'GAME_OVER') {
+        this.scheduleSeatGrace(game, pid);
+        return;
+      }
+      const nick = target.nickname;
+      this.removeSeat(cur, pid);
+      // removeSeat 可能已把房間重置為全新（只剩 AI）；有真人還在才公告。
+      if (cur.seats.some((x) => !x.isAi)) this.announce(cur, `${nick} 離線逾時，座位已釋放。`);
+      if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
+    }, WAITING_SEAT_TTL_MS);
+    this.seatGraceTimers.set(this.graceKey(game, pid), timer);
+  }
 
   constructor(private deps: GamesDeps) {}
 
@@ -162,6 +198,14 @@ export class GamesManager {
   /** 同暱稱接回：把小遊戲內所有 playerId 引用改寫到新 session，比照狼人殺 remap。 */
   remapPlayerId(oldId: string, newId: string): void {
     if (oldId === newId) return;
+    // CV：同暱稱接回換 session，寬限計時跟著換 key（onReconnect 隨後會取消）。
+    for (const game of ['undercover', 'monopoly'] as const) {
+      const t = this.seatGraceTimers.get(this.graceKey(game, oldId));
+      if (t) {
+        this.seatGraceTimers.delete(this.graceKey(game, oldId));
+        this.seatGraceTimers.set(this.graceKey(game, newId), t);
+      }
+    }
     const remapRecord = <T,>(rec: Record<string, T>): void => {
       if (oldId in rec) { rec[newId] = rec[oldId]!; delete rec[oldId]; }
     };
@@ -204,11 +248,14 @@ export class GamesManager {
       const room = game === 'undercover' ? this.uc : this.mp;
       const seat = this.seatOf(room, pid);
       if (!seat) continue;
-      // CJ：對局中從離線回來才公告接回；本來就在線的刷新不洗版。
-      if (!seat.online && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
+      // CJ/CV：從離線回來公告接回（對局 AI 代打／等待寬限皆然）；本來就在線的刷新不洗版。
+      if (!seat.online) {
         this.announce(room, `${seat.nickname} 已重新連線，接回座位。`);
       }
       seat.online = true;
+      this.cancelSeatGrace(game, pid);
+      // CV：主持已移交給在線者就不搶回；現任主持也離線時，ensureHost 交給在線真人（可能是本人）。
+      this.ensureHost(room);
       if (game === 'undercover') { this.broadcastUc(); this.driveUc(); }
       else { this.broadcastMp(); this.driveMp(); }
     }
@@ -237,6 +284,7 @@ export class GamesManager {
   }
 
   private removeSeat(room: UcRoom | MpRoom, pid: string): void {
+    this.cancelSeatGrace(room === this.uc ? 'undercover' : 'monopoly', pid);
     room.seats = room.seats.filter((s) => s.playerId !== pid);
     if (room.seats.every((s) => s.isAi)) {
       // 沒真人了：清掉 AI、回等待，避免殭屍房。
@@ -252,10 +300,12 @@ export class GamesManager {
     const max = game === 'undercover' ? UC_MAX : MP_MAX;
     const existing = this.seatOf(room, pid);
     if (existing) {
-      if (!existing.online && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
+      if (!existing.online) {
         this.announce(room, `${nickname} 已重新連線，接回座位。`);
       }
       existing.online = true;
+      this.cancelSeatGrace(game, pid);
+      this.ensureHost(room); // CV：主持已移交不搶回；現任主持離線才交給在線真人
       existing.nickname = nickname;
       // 回到自己的座位也要維持互斥：釋放狼人殺等待座位、離開另一款等待座位，
       // 避免重連自動入座狼人殺後同時佔兩邊（另一款對局中則不動它）。
@@ -363,6 +413,7 @@ export class GamesManager {
     const me = this.seatOf(room, pid);
     if (!me?.isHost) return err('僅主持人可關閉房間');
     const humans = room.seats.filter((s) => !s.isAi).map((s) => s.playerId);
+    for (const hid of humans) this.cancelSeatGrace(game, hid);
     if (game === 'undercover') { this.uc = createUcRoom(); this.ucToken += 1; }
     else { this.mp = createMpRoom(); this.mpToken += 1; }
     for (const hid of humans) {
@@ -420,19 +471,34 @@ export class GamesManager {
     if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
   }
 
-  /** 登出/斷線：等待中離座，對局中標離線由 AI 代打。 */
+  /**
+   * 登出/斷線：
+   * - 明確登出（explicit）等待／結算立即離座；對局中標離線由 AI 代打。
+   * - CV 短暫斷線（非 explicit）等待／結算保留座位寬限：標離線、清 ready
+   *   （離線座位不能被開進局）、主持立刻移交在線真人、原主持回來不搶回；
+   *   寬限到期仍離線才釋座補號。主持也可直接踢離線座位不等寬限。
+   */
   onDetach(pid: string, explicit = false): void {
     for (const game of ['undercover', 'monopoly'] as const) {
       const room = game === 'undercover' ? this.uc : this.mp;
       const seat = this.seatOf(room, pid);
       if (!seat) continue;
-      if (room.phase === 'WAITING' || room.phase === 'GAME_OVER') this.removeSeat(room, pid);
-      else {
+      if ((room.phase === 'WAITING' || room.phase === 'GAME_OVER') && explicit) this.removeSeat(room, pid);
+      else if (room.phase === 'WAITING' || room.phase === 'GAME_OVER') {
+        if (seat.online) {
+          this.announce(room, `${seat.nickname} 連線中斷，座位保留 ${Math.round(WAITING_SEAT_TTL_MS / 1000)} 秒。`);
+        }
+        seat.online = false;
+        seat.ready = false;
+        this.ensureHost(room);
+        this.scheduleSeatGrace(game, pid);
+      } else {
         // CJ：斷線/登出要公告座位保留＋AI 代打；已離線不重複洗版。
         if (seat.online) this.announce(room, explicit
           ? `${seat.nickname} 離開，座位保留，暫由 AI 代打。`
           : `${seat.nickname} 連線中斷，座位保留，暫由 AI 代打。`);
         seat.online = false; this.ensureHost(room);
+        this.scheduleSeatGrace(game, pid); // CV：對局中只重排檢查，回到大廳仍離線才釋座
       }
       if (game === 'undercover') { this.broadcastUc(); this.driveUc(); }
       else { this.broadcastMp(); this.driveMp(); }
@@ -440,6 +506,8 @@ export class GamesManager {
   }
 
   resetAll(): void {
+    for (const t of this.seatGraceTimers.values()) clearTimeout(t);
+    this.seatGraceTimers.clear();
     this.uc = createUcRoom();
     this.mp = createMpRoom();
     this.ucToken += 1;

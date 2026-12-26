@@ -155,9 +155,10 @@ test('V16-2 主持斷線：主持立刻移交在線者，同暱稱新登入接�
     conns.push(back);
     await joinRoom(back);
     assert.ok(back.joined, `同暱稱接回應成功（${JSON.stringify(back.joinFailed)}）`);
-    // V17：大廳下線直接退出並補號，重登是新座位（排在最後），不再保留原座位
+    // CV：大廳斷線座位寬限保留，同暱稱寬限內接回原座位；主持已移交不搶回
     await waitFor(() => back.state?.self?.seatIndex != null, 2500);
-    assert.equal(back.state?.self?.seatIndex, 3, '大廳下線退出後重登應排在最後');
+    assert.equal(back.state?.self?.seatIndex, hostSeat, '寬限內同暱稱應接回原座位');
+    assert.equal(back.state?.self?.isHost, false, '主持已移交在線者，回來不搶回');
   } finally { cleanup(proc, conns); }
 });
 

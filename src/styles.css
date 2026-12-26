@@ -2612,6 +2612,8 @@ button.player-chip:disabled { opacity: 1; cursor: default; }
   .chatroom-head .manual-btn { display: none; }
   /* 小遊戲說明書只有頂欄入口，手機也要按得到（狼人殺大廳另有說明按鈕）。 */
   .chatroom-head.mini-head .manual-btn { display: inline-flex; }
+  /* CU：狼人殺對局中同理只有頂欄入口，手機也要按得到（大廳那顆維持隱藏、走設定裡的入口）。 */
+  .chatroom-head .manual-btn-ingame { display: inline-flex; }
   .chatroom-status { gap: 5px; font-size: .82rem; }
   .chatroom-status strong { font-size: .98rem; white-space: nowrap; }
   .role-chip { padding: 3px 8px 3px 3px; font-size: .82rem; gap: 5px; }
@@ -3090,3 +3092,31 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
 .dock-over .reveal-row { min-height: 40px; }
 .dock-over .small-final-center .reveal-row { min-height: 36px; padding: 4px 8px; }
 .dock-over .small-final-center svg { width: 20px; height: 20px; }
+
+/* CU 對局中說明書入口：頂欄多一顆書本鈕後，手機版改單列不換行，
+   狀態改兩行小字（階段一行、輪次＋倒數一行，資訊不丟），不吃訊息流高度。
+   極窄寬（或非聖誕季主題鈕回來＋主持）才收起角色名文字（頭像＋aria-label 還在）。 */
+@media (max-width: 560px) {
+  .view-game .chatroom-head { flex-wrap: nowrap; }
+  .view-game .chatroom-status {
+    flex: 1 1 0; min-width: 0; flex-wrap: wrap;
+    row-gap: 0; column-gap: 6px; align-items: baseline;
+  }
+  .view-game .chatroom-status strong {
+    flex: 1 1 100%; min-width: 0; font-size: .94rem;
+    overflow: hidden; text-overflow: ellipsis;
+  }
+  .view-game .chatroom-status > span { font-size: .78rem; }
+}
+@media (max-width: 430px) {
+  .view-game .chatroom-head:has(.theme-btn) .role-chip span { display: none; }
+  .view-game .chatroom-head:has(.theme-btn) .role-chip { padding: 3px; }
+}
+@media (max-width: 340px) {
+  .view-game .role-chip span { display: none; }
+  .view-game .role-chip { padding: 3px; }
+  .view-game .chatroom-status { column-gap: 4px; }
+  .view-game .chatroom-status > span { font-size: .72rem; }
+  /* 320＋主題鈕＋關房最擠組合：收輪次那截，保階段＋倒數兩行不變三行。 */
+  .view-game .chatroom-head:has(.theme-btn) .chatroom-status > span:first-of-type { display: none; }
+}
