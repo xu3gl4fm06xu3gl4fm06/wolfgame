@@ -350,16 +350,20 @@ function isConfigOk(c: unknown): boolean {
   if (c.soulSwap !== undefined && typeof c.soulSwap !== 'boolean') return false;
   // V4：mode／smallTopic 允許省略（舊前端快取），有帶就必須合法。
   if (c.mode !== undefined && c.mode !== 'standard' && c.mode !== 'small') return false;
-  if (c.smallTopic !== undefined && (typeof c.smallTopic !== 'string' || c.smallTopic.length > MAX_SMALL_TOPIC)) return false;
+  // DB：討論題目比照暱稱擋控制字元／bidi／零寬，避免公告與題目顯示偽造。
+  if (c.smallTopic !== undefined && (typeof c.smallTopic !== 'string' || c.smallTopic.length > MAX_SMALL_TOPIC
+    || /[\u0000-\u001F\u007F\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/.test(c.smallTopic))) return false;
+  // DB：秒數一律整數（UI 本來就 trunc）。舊版接受 0.5 秒這類小數，
+  // 倒數顯示與實際 deadline 對不起來，也繞過「至少 1 秒」的下限語意。
   if (c.smallDiscussSeconds !== undefined
-    && (typeof c.smallDiscussSeconds !== 'number' || !Number.isFinite(c.smallDiscussSeconds)
-      || c.smallDiscussSeconds < 60 || c.smallDiscussSeconds > 600)) return false;
+    && (!Number.isInteger(c.smallDiscussSeconds)
+      || (c.smallDiscussSeconds as number) < 60 || (c.smallDiscussSeconds as number) > 600)) return false;
   // v3：speechSeconds 允許 0（不限時，DAY_SPEECH 不設 timer）；其餘秒數維持 1..3600，避免卡局。
   const speech = c.speechSeconds;
-  if (typeof speech !== 'number' || !Number.isFinite(speech) || speech < 0 || speech > 3600) return false;
+  if (!Number.isInteger(speech) || (speech as number) < 0 || (speech as number) > 3600) return false;
   for (const k of ['voteSeconds', 'nightSeconds', 'lastWordsSeconds']) {
     const n = c[k];
-    if (typeof n !== 'number' || !Number.isFinite(n) || n < 1 || n > 3600) return false;
+    if (!Number.isInteger(n) || (n as number) < 1 || (n as number) > 3600) return false;
   }
   return true;
 }

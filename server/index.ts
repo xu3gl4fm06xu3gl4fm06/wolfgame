@@ -1248,12 +1248,14 @@ io.on('connection', (socket) => {
       return;
     }
     const targetSessionId = targetId; // 座位 playerId 即該玩家的 sessionId
-    const { index: kickIndex, isHost: kickWasHost } = target;
+    const { index: kickIndex, isHost: kickWasHost, nickname: kickNick } = target;
     releaseSeat(target);
     if (state.phase === 'WAITING' || state.phase === 'GAME_OVER') compactSeatsAfterExit(state, kickIndex, kickWasHost);
     else ensureOnlineHost(state);
     clearSeatTtl(targetId);
 
+    // DB：留在大廳的人也要知道誰被移出（比照小遊戲公告），不然座位默默消失。
+    pushSystemLog(state, `${kickNick ?? '有位玩家'} 被主持人移出大廳。`);
     // V35 層級：被踢出狼人殺大廳，保留登入與連線，回遊戲選擇頁。
     const kickedMsg = '你已被主持人移出狼人殺大廳';
     io.sockets.sockets.forEach((s, id) => {
@@ -1338,6 +1340,8 @@ io.on('connection', (socket) => {
     cfg.mode = cfg.mode === 'small' ? 'small' : 'standard';
     cfg.smallTopic = typeof cfg.smallTopic === 'string' ? cfg.smallTopic.slice(0, MAX_SMALL_TOPIC) : '';
     cfg.smallDiscussSeconds = clampSmallDiscussSeconds(cfg.smallDiscussSeconds);
+    // DB：與現行草稿完全相同就不重廣播（連點／重送不放大流量）。
+    if (JSON.stringify(cfg) === JSON.stringify(state.configDraft)) return;
     state.configDraft = cfg;
     broadcaster.broadcast();
   }));
@@ -1665,7 +1669,9 @@ io.on('connection', (socket) => {
       if (state.phase !== 'WAITING') return { code: 'PHASE_NOT_ALLOWED', message: '僅等待大廳可指定替補村民' };
       if (!findSeatByPlayerId(state, data.playerId)) return { code: 'INVALID_TARGET', message: '請選擇一位已入座玩家' };
       return null;
-    }, ({ data }) => {
+    }, ({ state, data }) => {
+      // DB：重複指定同一人是 no-op，不重廣播。
+      if (state.substituteId === data.playerId) return;
       // GameEvent 的 playerId 是「被指定者」。
       engine.apply({ type: 'DESIGNATE_SUBSTITUTE', playerId: data.playerId });
     });

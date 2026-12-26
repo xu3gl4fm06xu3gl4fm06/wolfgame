@@ -18,7 +18,7 @@ import {
   AI_PERSONAS, personaById, personaFallbackVoice, personaToneText, personaWeightsFor,
 } from './aiPersonas.js';
 import { extractJsonObject, generateAiText } from './gemini.js';
-import { seatedPlayers, livingPlayers, nicknameOf } from './state.js';
+import { seatedPlayers, livingPlayers, nicknameOf, releaseSeat, compactSeatsAfterExit } from './state.js';
 import { roleCanAct } from './roleHandlers.js';
 import { safeLogToken } from './logging.js';
 
@@ -75,22 +75,19 @@ export function fillWithAi(state: RoomState, personaIds: string[], maxSeats: num
   return added;
 }
 
-/** 移除所有 AI 座位（只清 AI，不動真人）。 */
+/** 移除所有 AI 座位（只清 AI，不動真人）。
+ *  DB：舊版逐格手清漏了 isHost／aiTakeover，且不補號——AI 在中間被移除後
+ *  座位留洞、編號不連續（踢人／離座都會補號，唯獨移除 AI 不會），
+ *  替補標記若指向被移除的 AI 也殘留。改走 releaseSeat＋compact 統一清理。 */
 export function clearAiSeats(state: RoomState): number {
   let removed = 0;
   for (const seat of state.seats) {
     if (isAiPlayer(seat.playerId)) {
-      seat.playerId = null;
-      seat.nickname = null;
-      seat.online = false;
-      seat.ready = false;
-      seat.isAi = false;
-      seat.presence = 'hub';
-      seat.role = null;
-      seat.alive = null;
+      releaseSeat(seat);
       removed += 1;
     }
   }
+  if (removed > 0) compactSeatsAfterExit(state, 1, false);
   return removed;
 }
 
@@ -127,6 +124,8 @@ interface AiMemory {
   strategiesUsed: string[];
   /** V20：模型自己寫的私有筆記（判斷／計畫／假跳內容），下次決策時餵回去。 */
   notes: string;
+  /** DA：已計入懷疑/保人的來源（target|neg/pos → sender 集合），同人重複喊不疊加雪球。 */
+  sentimentSources: Map<string, Set<string>>;
 }
 
 const aiMemory = new Map<string, AiMemory>();
@@ -147,7 +146,7 @@ function memOf(playerId: string): AiMemory {
   if (!m) {
     m = {
       said: [], suspicion: new Map(), processedKeys: new Set(), lastVote: null, intendedVote: null,
-      lastStance: null, fakeClaim: null, strategiesUsed: [], notes: '',
+      lastStance: null, fakeClaim: null, strategiesUsed: [], notes: '', sentimentSources: new Map(),
     };
     aiMemory.set(playerId, m);
   }
@@ -200,17 +199,62 @@ function mentionsSeat(text: string, seat: Seat): boolean {
 }
 
 /**
- * 讀公開發言更新懷疑分數：
- * - 有人被指出可疑 → 提高對他的懷疑；
- * - 有人指出「我」可疑 → 提高對發言者的懷疑（反擊）；
- * - 有人幫某人說話 → 稍微降低對該人的懷疑。
- * 完全只用公開訊息，不碰私有資訊。
+ * DA：逐子句、逐座位判斷指控/保人。
+ * 舊版整則訊息只判一次 neg/pos：「5 號不是狼，但 6 號很可疑」會把 6 號當被保、
+ * 「你覺得 5 號是狼嗎？」把提問者當指控者、引述別人的「6 號是狼」也算發言者指控。
+ * 這裡先剝掉引述、切子句，再依每個座位提及後到下一個座位前的文字判斷；
+ * 提問/假設子句不算表態。只用公開文字，不碰私有資訊。
+ */
+function seatSentiments(
+  state: RoomState, senderId: string, text: string,
+): Map<string, Set<'neg' | 'pos'>> {
+  const out = new Map<string, Set<'neg' | 'pos'>>();
+  const unquoted = text.replace(/「[^」]*」/g, ' ').replace(/『[^』]*』/g, ' ');
+  const clauses = unquoted.split(/(?<=[，。；;！!？?])|但(?:是)?|可是|不過|然而/);
+  for (const clause of clauses) {
+    if (!clause.trim()) continue;
+    const isQuestion = /[？?]/.test(clause);
+    if (isQuestion && /(你覺得|你認為|你說|是不是|還是你)/.test(clause)
+      && !/我(覺得|認為|投|票)/.test(clause)) continue;
+    if (/^\s*(如果|假如|要是|假設)/.test(clause)) continue;
+    const mentions: { seat: Seat; at: number }[] = [];
+    for (const seat of state.seats) {
+      if (!seat.playerId || seat.playerId === senderId) continue;
+      let at = -1;
+      const m = clause.match(new RegExp(`${seat.index}\\s*號`));
+      if (m?.index !== undefined) at = m.index;
+      if (seat.nickname) {
+        const ni = clause.indexOf(seat.nickname);
+        if (ni >= 0 && (at < 0 || ni < at)) at = ni;
+      }
+      if (at >= 0) mentions.push({ seat, at });
+    }
+    mentions.sort((a, b) => a.at - b.at);
+    mentions.forEach(({ seat, at }, i) => {
+      const seg = clause.slice(i === 0 ? 0 : at, mentions[i + 1]?.at ?? clause.length);
+      const explicitPos = /不是狼|不像狼|是好人|查過.*好人|沒問題|清白/.test(seg);
+      const hardNeg = /(可疑|心虛|矛盾|說謊|不信|帶風向|硬拗|護航|投他|投她|票他|票她|出他|出她|有問題|不太對|不單純|(?<!不)是狼|查到.*狼)/.test(seg);
+      let kind: 'neg' | 'pos' | null = null;
+      if (explicitPos && !hardNeg) kind = 'pos';
+      else if (hardNeg || NEG_WORDS.some((w) => seg.includes(w))) kind = 'neg';
+      else if (POS_WORDS.some((w) => seg.includes(w))) kind = 'pos';
+      if (!kind) return;
+      const set = out.get(seat.playerId!) ?? new Set<'neg' | 'pos'>();
+      set.add(kind);
+      out.set(seat.playerId!, set);
+    });
+  }
+  return out;
+}
+
+/**
+ * 讀公開發言更新懷疑分數（DA 改邊際遞減）：
+ * 第一個指控者影響最大，後續跟喊的人影響遞減；同一人重複喊幾乎不疊加。
+ * 舊版每則指控 +2，同一個人喊五次就 +10，備援等於被單一帶風向者牽著走。
  */
 function updateSuspicion(state: RoomState, meId: string): void {
   const m = memOf(meId);
   const msgs = state.messages.filter((x) => x.channel === 'public_speech' && x.senderId !== null);
-  // 用訊息鍵值而非「第幾則」追蹤：聊天被清空或超過上限截斷後，
-  // 新訊息不會因為總數變少就被永久跳過。
   const seenCount = new Map<string, number>();
   const keyed = msgs.map((msg) => {
     const base = `${msg.ts}|${msg.senderId}|${msg.text}`;
@@ -225,24 +269,31 @@ function updateSuspicion(state: RoomState, meId: string): void {
   const fresh = keyed.filter((x) => !m.processedKeys.has(x.key)).map((x) => x.msg);
   for (const x of keyed) m.processedKeys.add(x.key);
   if (fresh.length === 0) return;
-  const alive = livingPlayers(state);
+  const negDelta = [1.2, 0.5, 0.25, 0.1];
+  const posDelta = [-0.8, -0.3, -0.15, -0.05];
   for (const msg of fresh) {
     const sender = msg.senderId!;
     if (sender === meId) continue;
-    const text = msg.text;
-    const negated = /不是狼|不像狼|沒問題|是好人|查過.*好人/.test(text);
-    const neg = !negated && NEG_WORDS.some((w) => text.includes(w));
-    const pos = negated || POS_WORDS.some((w) => text.includes(w));
-    if (!neg && !pos) continue;
-    for (const seat of alive) {
-      const pid = seat.playerId!;
-      if (pid === sender) continue;
-      if (!mentionsSeat(text, seat)) continue;
-      if (neg) {
-        bump(m, pid, 2);
-        if (pid === meId) bump(m, sender, 2.5); // 被針對 → 懷疑對方
-      } else {
-        bump(m, pid, -1.2);
+    for (const [pid, kinds] of seatSentiments(state, sender, msg.text)) {
+      for (const kind of kinds) {
+        const key = `${pid}|${kind}`;
+        const sources = m.sentimentSources.get(key) ?? new Set<string>();
+        const repeat = sources.has(sender);
+        const nth = sources.size;
+        sources.add(sender);
+        m.sentimentSources.set(key, sources);
+        if (kind === 'neg') {
+          bump(m, pid, repeat ? 0.1 : (negDelta[nth] ?? 0.05));
+          if (pid === meId) {
+            const rKey = `${sender}|retaliate`;
+            const rSources = m.sentimentSources.get(rKey) ?? new Set<string>();
+            bump(m, sender, rSources.has(meId) ? 0.1 : 1.2);
+            rSources.add(meId);
+            m.sentimentSources.set(rKey, rSources);
+          }
+        } else {
+          bump(m, pid, repeat ? -0.05 : (posDelta[nth] ?? -0.02));
+        }
       }
     }
   }
@@ -456,6 +507,8 @@ const STRATEGY_RULES = [
   '長度看情況：有時一句短話（15～30 字）就好，有時 2～3 句講清楚；不要每輪都一樣長。',
   '不要自報座號、不要說「第幾次表態」、不要把證據清單逐條唸出來；挑最關鍵的一點講，像真人接話。',
   '別人都在投同一人時不要無腦跟票：沒有自己的理由就說不確定、問別的問題或盤第二嫌疑人。',
+  '引用別人原話時只能逐字引用公開對話裡真的出現過的片段，並用「」標出、講明是幾號說的；自己歸納的說法不要加引號假裝是原話，更不要編造別人沒說過的話、票或查驗。',
+  '立場要連貫：延續你上一輪公開表態與實際投票；要改投別人，必須在發言裡指出是哪個新證據讓你改，不要無聲翻盤，也不要為了跟風改票。',
 ].join('\n');
 
 /** 去掉標點與空白，用來比對是否重複。 */
@@ -514,13 +567,8 @@ function publicScores(state: RoomState): Map<string, { accused: number; claimedG
     if (msg.channel !== 'public_speech' || !msg.senderId) continue;
     get(msg.senderId).spoke += 1;
     if (/我是(預言家|女巫|守衛|獵人|騎士|獄卒)|我查到.+是狼|查驗.+是狼/.test(msg.text)) get(msg.senderId).claimedGod = true;
-    const negated = /不是狼|不像狼|是好人|查過.*好人/.test(msg.text);
-    if (!negated && NEG_WORDS.some((w) => msg.text.includes(w))) {
-      for (const seat of state.seats) {
-        if (seat.playerId && seat.playerId !== msg.senderId && mentionsSeat(msg.text, seat)) {
-          get(seat.playerId).accused += 1;
-        }
-      }
+    for (const [pid, kinds] of seatSentiments(state, msg.senderId, msg.text)) {
+      if (kinds.has('neg')) get(pid).accused += 1;
     }
   }
   return out;
@@ -811,7 +859,7 @@ function planConfidence(state: RoomState, tb: Belief | null | undefined, strateg
   const score = tb?.score ?? 0;
   if (tb?.contradiction || score >= 7) return 'high';
   if (state.round <= 1 && speeches < 8) return 'low';
-  if (score >= 3.5 || (tb?.accusedBy.length ?? 0) >= 2) return 'medium';
+  if (score >= 3.5) return 'medium'; // DA：只有多人指控（風向）不升確定程度
   return speeches < 5 ? 'low' : 'medium';
 }
 
@@ -863,18 +911,10 @@ function buildCognition(state: RoomState, meId: string): Map<string, Belief> {
     const claim = msg.text.match(CLAIM_RE);
     if (claim) sender.claimedRole = claim[1] ?? '查驗者';
 
-    const negated = /不是狼|不像狼|是好人|查過.*好人/.test(msg.text);
-    const neg = !negated && NEG_WORDS.some((x) => msg.text.includes(x));
-    const pos = negated || POS_WORDS.some((x) => msg.text.includes(x));
-    for (const seat of state.seats) {
-      if (!seat.playerId || seat.playerId === msg.senderId) continue;
-      if (!mentionsSeat(msg.text, seat)) continue;
-      const b = get(seat.playerId);
-      if (neg) {
-        if (!b.accusedBy.includes(msg.senderId)) b.accusedBy.push(msg.senderId);
-      } else if (pos) {
-        if (!b.defendedBy.includes(msg.senderId)) b.defendedBy.push(msg.senderId);
-      }
+    for (const [pid, kinds] of seatSentiments(state, msg.senderId, msg.text)) {
+      const b = get(pid);
+      if (kinds.has('neg') && !b.accusedBy.includes(msg.senderId)) b.accusedBy.push(msg.senderId);
+      if (kinds.has('pos') && !b.defendedBy.includes(msg.senderId)) b.defendedBy.push(msg.senderId);
     }
   }
 
@@ -915,7 +955,7 @@ function buildCognition(state: RoomState, meId: string): Map<string, Belief> {
     const accusers = b.accusedBy.filter((id) => id !== meId);
     if (accusers.length > 0) {
       score += (2.2 + Math.max(0, accusers.length - 1) * 0.7) * w.skepticism;
-      reasons.push(`被 ${accusers.map((id) => seatLabel(state, id)).join('、')} 公開指控`);
+      reasons.push(`被 ${accusers.map((id) => seatLabel(state, id)).join('、')} 公開指控（指控本身只是風向、不是證據）`);
     }
     if (b.defendedBy.length > 0) {
       score -= b.defendedBy.length * 1.1;
@@ -1012,6 +1052,13 @@ function beliefTarget(
   return top.seat;
 }
 
+/** DA：立場理由優先用自己的證據（矛盾/票型/對跳），只有風向時明說缺證據。 */
+function stanceReasonOf(tb: Belief | null | undefined): string | null {
+  if (!tb) return null;
+  const own = tb.reasons.find((r) => !r.includes('公開指控'));
+  return own ?? (tb.reasons.length > 0 ? '目前只有別人指控的風向、還缺自己的證據' : null);
+}
+
 /** 發言前計畫：策略＋證據＋質疑＋預期投票。只在伺服器內部。 */
 function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan {
   updateSuspicion(state, meId);
@@ -1033,7 +1080,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
       evidence.push(`${seatLabel(state, target.playerId!)} 上一輪票投了 ${tb.votesCast.at(-1)} 號`);
     }
     const accusers = tb.accusedBy.filter((id) => id !== meId);
-    if (accusers.length > 0) evidence.push(`已被 ${accusers.map((id) => seatLabel(state, id)).join('、')} 指控`);
+    if (accusers.length > 0) evidence.push(`場上風向是 ${accusers.map((id) => seatLabel(state, id)).join('、')} 在指控他（要看他們的理由、不要直接跟）`);
     if (tb.claimedRole) evidence.push(`公開跳${tb.claimedRole}卻還沒給出可驗證的資訊`);
     if (tb.defendedBy.length > 0) {
       evidence.push(`一直被 ${tb.defendedBy.map((id) => seatLabel(state, id)).join('、')} 保著`);
@@ -1056,7 +1103,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
           `${askerSeat.index} 號，你這樣問我，你票要放哪？`,
         ][(askerSeat.index + state.round) % 3] : null,
       stanceTargetId: target.playerId,
-      stanceReason: tb?.reasons[0] ?? '公開資訊最對不上',
+      stanceReason: stanceReasonOf(tb) ?? '公開資訊最對不上',
     };
   }
   // 2) 預言家查到狼 → 揭露帶票；查到好人 → 保人並轉火
@@ -1081,7 +1128,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
         strategy: 'protect', confidence: planConfidence(state, tb, 'protect'), targetId: target.playerId,
         evidence: [`${seatLabel(state, goodHit.targetId)} 我查過是好人`, ...evidence.slice(0, 2)],
         question: target ? `${target.index} 號，你推 ${seatLabel(state, goodHit.targetId)} 的理由是什麼？` : null,
-        stanceTargetId: target.playerId, stanceReason: tb?.reasons[0] ?? '排除查過的好人後最可疑',
+        stanceTargetId: target.playerId, stanceReason: stanceReasonOf(tb) ?? '排除查過的好人後最可疑',
       };
     }
   }
@@ -1116,7 +1163,7 @@ function planSpeech(state: RoomState, meId: string, role: RoleId | null): AiPlan
           ][(target.index + state.round + meId.length) % 5])
       : null,
     stanceTargetId: target?.playerId ?? null,
-    stanceReason: tb?.reasons[0] ?? '目前公開資訊裡最不合理',
+    stanceReason: stanceReasonOf(tb) ?? '目前只有風向、還缺自己的證據',
   };
 }
 
@@ -1564,9 +1611,13 @@ interface AiUsageStats {
   fallbacks: number;
   byType: Record<string, number>;
   fallbackReasons: Record<string, number>;
+  /** DA：發言品質（假引文/逐字重複）觸發的修正重呼叫次數。 */
+  qualityRetries: number;
+  /** DA：重呼叫後仍有假引文、程式剝掉引號的次數（不走備援）。 */
+  qualityRepairs: number;
 }
 
-const aiUsage: AiUsageStats = { calls: 0, modelCalls: 0, fallbacks: 0, byType: {}, fallbackReasons: {} };
+const aiUsage: AiUsageStats = { calls: 0, modelCalls: 0, fallbacks: 0, byType: {}, fallbackReasons: {}, qualityRetries: 0, qualityRepairs: 0 };
 
 export function getAiUsageStats(): AiUsageStats {
   return {
@@ -1575,6 +1626,8 @@ export function getAiUsageStats(): AiUsageStats {
     fallbacks: aiUsage.fallbacks,
     byType: { ...aiUsage.byType },
     fallbackReasons: { ...aiUsage.fallbackReasons },
+    qualityRetries: aiUsage.qualityRetries,
+    qualityRepairs: aiUsage.qualityRepairs,
   };
 }
 
@@ -1584,6 +1637,8 @@ export function resetAiUsageStats(): void {
   aiUsage.fallbacks = 0;
   aiUsage.byType = {};
   aiUsage.fallbackReasons = {};
+  aiUsage.qualityRetries = 0;
+  aiUsage.qualityRepairs = 0;
 }
 
 /** 模型呼叫併發上限 2（排隊），控制 API 用量與避免同時打爆額度。 */
@@ -1974,7 +2029,7 @@ function decisionSystem(state: RoomState, meId: string): string {
     '- 範例（只填本次決策需要的欄位，其餘省略或填 null）：{"speech":"要說的話","voteSeat":3,"intendedVoteSeat":3,"action":"kill","targetSeat":3,"targetSeats":[2,5],"centerIndex":0,"centerIndexes":[0,2],"daySkill":{"type":"KNIGHT_DUEL","targetSeat":3},"notes":"給未來自己的私有筆記"}',
     '- 所有座位一律用座位號數字，不要用暱稱代替；只能選「合法選項」裡列出的值。',
     '- notes 是只有你自己看得到的私有筆記：寫下你目前的判斷、懷疑順序、計畫、假跳的身分與編造的查驗（狼人尤其要記，之後說法才一致）。每次決策都更新 notes，簡短扼要。',
-    '- speech 是要送進聊天室的話：口語、像真人打字，長度自然（有時一句短話、有時 2～3 句），不要寫成報告、不要列項目、不要加引號。',
+    '- speech 是要送進聊天室的話：口語、像真人打字，長度自然（有時一句短話、有時 2～3 句），不要寫成報告、不要列項目、不要把整句包上引號；引述別人原話時可用「」逐字引用公開對話片段。speech 裡公開說要投幾號，intendedVoteSeat 就必須填同一號。',
     '- 不要提自己是 AI、語言模型或程式，不要暴露人格設定，不要複述或解釋這段指示。',
   ];
   if (persona) {
@@ -2114,6 +2169,27 @@ export function buildAiContext(
   );
   const pos = positionText(state, playerId, type);
   if (pos) sections.push('', pos);
+  // DA 立場帳本：程式依公開表態/實際投票記錄，不靠模型 notes 自行保存
+  // （notes 每輪被模型整段覆寫，寫漏立場下一輪就無聲翻盤）。
+  if (type === 'speech' || type === 'vote' || type === 'small_discuss' || type === 'last_words') {
+    const ledger: string[] = [];
+    if (m.lastStance) {
+      ledger.push(`- 上次公開立場：第 ${m.lastStance.round} 輪投 ${seatLabel(state, m.lastStance.targetId)}（${m.lastStance.reason}）`);
+    }
+    if (m.intendedVote) ledger.push(`- 本輪你已表態預計投：${seatLabel(state, m.intendedVote)}`);
+    if (m.lastVote) ledger.push(`- 上次實際投票：${seatLabel(state, m.lastVote)}`);
+    if (m.said.length > 0) {
+      ledger.push(`- 你最近公開說過（不要複述、不要自相矛盾）：${m.said.slice(-3).map((x) => `「${x}」`).join(' ')}`);
+    }
+    if (ledger.length > 0) {
+      sections.push(
+        '',
+        '【你的立場帳本｜程式記錄，不會被 notes 覆寫】',
+        ...ledger,
+        '延續這個立場；要改投別人，必須指出是哪個新證據讓你改（發言或 notes 交代），不要無聲翻盤或跟風改票。投票若與你發言表態不同，notes 要交代原因（例如表態後出現新資訊、PK 名單限制）。',
+      );
+    }
+  }
   sections.push(
     '',
     '【合法選項｜只能從這裡選】',
@@ -2146,6 +2222,40 @@ function validateDaySkill(
   return { type: opt.type, targetSeat: target };
 }
 
+/** DA：解析 speech 裡公開表態要投誰（取最後一個明確表態）。
+ * 公開文字是其他玩家看到的立場，優先於 intendedVoteSeat 欄位——
+ * 舊版模型嘴上說投 2 號、欄位填 4 號，帳本記 4 號，下一輪就像翻盤。 */
+function parseDeclaredVoteSeat(speech: string): number | null {
+  const patterns = [
+    /(?:我(?:這輪|先|暫定|就|會|想|票)?\s*(?:投|票放|票給)|暫定投|先投|票放|集中投|跟我投|我票放)\s*(\d+)\s*號/g,
+    /(?:^|[，。；：])\s*投\s*(\d+)\s*號/g,
+  ];
+  let found: { seat: number; at: number } | null = null;
+  for (const re of patterns) {
+    for (const m of speech.matchAll(re)) {
+      const at = m.index ?? 0;
+      if (/(不|別|不要|沒)$/.test(speech.slice(Math.max(0, at - 2), at))) continue;
+      if (!found || at >= found.at) found = { seat: Number(m[1]), at };
+    }
+  }
+  return found?.seat ?? null;
+}
+
+/** DA：speech 裡用「」『』引述、但公開對話從未出現過的片段（編造引文）。 */
+function fabricatedQuotes(state: RoomState, speech: string): string[] {
+  const norm = (t: string) => t.replace(/[\s，。！？、,.!?「」『』：:；;（）()～~]/g, '');
+  const publicTexts = state.messages
+    .filter((m) => m.channel === 'public_speech')
+    .map((m) => norm(m.text));
+  const out: string[] = [];
+  for (const m of speech.matchAll(/「([^」]+)」|『([^』]+)』/g)) {
+    const q = (m[1] ?? m[2] ?? '').trim();
+    if (norm(q).length < 4) continue;
+    if (!publicTexts.some((t) => t.includes(norm(q)))) out.push(q);
+  }
+  return out;
+}
+
 /** 驗證並正規化模型決策；不合法回 null（呼叫端走 fallback，不重呼叫模型）。 */
 function validateDecision(
   state: RoomState, meId: string, type: AiDecisionType, raw: Record<string, unknown>,
@@ -2153,7 +2263,8 @@ function validateDecision(
   if (type === 'speech' || type === 'last_words') {
     const speech = cleanSpeech(raw.speech);
     if (!speech) return null;
-    const intended = asSeatNumber(raw.intendedVoteSeat);
+    const declared = parseDeclaredVoteSeat(speech);
+    const intended = declared ?? asSeatNumber(raw.intendedVoteSeat);
     const intendedOk = intended !== undefined && intended !== null
       && aliveOtherSeats(state, meId).some((x) => x.index === intended);
     return {
@@ -2168,7 +2279,11 @@ function validateDecision(
     const speech = cleanSpeech(raw.speech);
     if (typeof raw.speech === 'string' && raw.speech.trim() === '') return { source: 'model', speech: null };
     if (!speech) return null;
-    return { source: 'model', speech };
+    const declared = parseDeclaredVoteSeat(speech);
+    const intended = declared ?? asSeatNumber(raw.intendedVoteSeat);
+    const intendedOk = intended !== undefined && intended !== null
+      && aliveOtherSeats(state, meId).some((x) => x.index === intended);
+    return { source: 'model', speech, intendedVoteSeat: intendedOk ? intended : null };
   }
   if (type === 'vote') {
     if (!('voteSeat' in raw)) return null;
@@ -2365,6 +2480,32 @@ function recordFallback(type: AiDecisionType, reason: string): void {
   console.warn(`[ai] fallback type=${safeLogToken(type)} reason=${safeLogToken(reason)}`);
 }
 
+/** DA：把決策寫進立場帳本（模型與備援共用；notes 覆寫不影響帳本）。 */
+function recordDecisionStance(
+  state: RoomState, playerId: string, type: AiDecisionType, decision: AiDecision,
+): void {
+  const m = memOf(playerId);
+  if (type === 'speech' || type === 'small_discuss') {
+    const target = decision.intendedVoteSeat != null
+      ? seatByIndex(state, decision.intendedVoteSeat)?.playerId ?? null : null;
+    m.intendedVote = target;
+    if (target) {
+      const declared = decision.speech ? parseDeclaredVoteSeat(decision.speech) : null;
+      m.lastStance = {
+        targetId: target, round: state.round,
+        reason: declared != null ? '公開發言表態' : '發言時預計投票',
+      };
+    }
+  }
+  if (type === 'vote') {
+    const target = decision.voteSeat != null
+      ? seatByIndex(state, decision.voteSeat)?.playerId ?? null : null;
+    m.lastVote = target;
+    if (target) m.lastStance = { targetId: target, round: state.round, reason: '實際投票' };
+    m.intendedVote = null;
+  }
+}
+
 /**
 * V20 統一 AI 決策：永遠回傳可用決策。
 * 模型成功且回傳合法 → source:'model'；失敗／不合法 → 舊 fallback，
@@ -2383,71 +2524,93 @@ export async function aiDecide(
   const opts = speechLike
     ? { maxOutputTokens: 1536, thinkingBudget: 256 }
     : { maxOutputTokens: 1024, thinkingBudget: 128 };
+  const m = memOf(playerId);
 
-  let rawText: string | null = null;
-  let modelError = false;
-  try {
-    rawText = await withAiSemaphore(async () => {
-      aiUsage.modelCalls += 1;
-      const { system, user } = buildAiContext(state, playerId, type);
-      if (aiModelForTest) return aiModelForTest(system, user, opts);
-      return generateAiText(system, user, { ...opts, json: true });
-    });
-  } catch {
-    modelError = true;
-  }
+  const callModel = async (correction?: string): Promise<string | null> => withAiSemaphore(async () => {
+    aiUsage.modelCalls += 1;
+    const { system, user } = buildAiContext(state, playerId, type);
+    const fullUser = correction ? `${user}\n\n${correction}` : user;
+    if (aiModelForTest) return aiModelForTest(system, fullUser, opts);
+    return generateAiText(system, fullUser, { ...opts, json: true });
+  });
 
   const doFallback = (reason: string): AiDecision => {
     recordFallback(type, reason);
+    let decision: AiDecision;
     try {
-      return fallbackDecision(state, playerId, type);
+      decision = fallbackDecision(state, playerId, type);
     } catch {
-      return minimalDecision(type, playerId);
+      decision = minimalDecision(type, playerId);
     }
+    recordDecisionStance(state, playerId, type, decision);
+    return decision;
   };
 
-  if (modelError) return doFallback('model_error');
-  if (!rawText) return doFallback('no_model');
-  let raw = parseDecisionJson(rawText);
-  if (!raw) {
-    // 模型偶爾輸出非 JSON 或被截斷：重呼叫一次，明確要求短 JSON。
-    try {
-      const retryText = await withAiSemaphore(async () => {
-        aiUsage.modelCalls += 1;
-        const { system, user } = buildAiContext(state, playerId, type);
-        if (aiModelForTest) return aiModelForTest(system, user, opts);
-        return generateAiText(system, `${user}\n\n注意：上次輸出不是合法 JSON。這次只輸出一個 JSON 物件，notes 限 50 字內，不要任何其他文字。`, { ...opts, json: true });
-      });
-      if (retryText) raw = parseDecisionJson(retryText);
-    } catch { /* 走備援 */ }
-  }
-  if (!raw) return doFallback('parse_error');
-  let decision: AiDecision | null = null;
+  let rawText: string | null = null;
   try {
-    decision = validateDecision(state, playerId, type, raw);
+    rawText = await callModel();
   } catch {
-    decision = null;
+    return doFallback('model_error');
   }
-  if (!decision) return doFallback('invalid_decision');
+  if (!rawText) return doFallback('no_model');
+
+  // 最多兩次嘗試：第一次 parse 失敗或發言品質不合格（假引文/逐字重複）時
+  // 帶修正指示重呼叫一次；不合法決策不重呼叫（舊行為）。
+  let decision: AiDecision | null = null;
+  let raw: Record<string, unknown> | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    raw = parseDecisionJson(rawText);
+    if (!raw) {
+      if (attempt === 0) {
+        try {
+          rawText = await callModel('注意：上次輸出不是合法 JSON。這次只輸出一個 JSON 物件，notes 限 50 字內，不要任何其他文字。');
+        } catch { rawText = null; }
+        if (rawText) continue;
+      }
+      return doFallback('parse_error');
+    }
+    try {
+      decision = validateDecision(state, playerId, type, raw);
+    } catch {
+      decision = null;
+    }
+    if (!decision) return doFallback('invalid_decision');
+    if (!decision.speech) break;
+    const fake = fabricatedQuotes(state, decision.speech);
+    const exactRepeat = m.said.some((x) => normalizeLine(x) === normalizeLine(decision!.speech!))
+      || globalRecentLines.some((x) => normalizeLine(x) === normalizeLine(decision!.speech!));
+    if (fake.length === 0 && !exactRepeat) break;
+    if (attempt === 0) {
+      aiUsage.qualityRetries += 1;
+      const why = fake.length > 0
+        ? `你剛才的發言引述了公開對話裡不存在的話：${fake.map((q) => `「${q}」`).join('、')}。引述只能逐字引用公開對話真的出現過的片段；自己歸納就不要加引號。`
+        : '你剛才的發言與你或場上最近說過的話逐字重複。立場可以延續，但要換新的證據或角度，不要複述。';
+      let retryText: string | null = null;
+      try {
+        retryText = await callModel(`注意：${why}請重新輸出同一個決策的 JSON：立場與投票意向維持不變（除非你指出新證據），只修正發言內容。`);
+      } catch { retryText = null; }
+      if (retryText) { rawText = retryText; continue; }
+      // 重呼叫失敗：保留原決策，假引文在下面剝引號處理，不整則走備援。
+      break;
+    }
+    // 第二次仍有假引文：剝掉假引文的引號（降格為歸納說法），計入 qualityRepairs。
+    if (fake.length > 0) {
+      let speech = decision.speech;
+      for (const q of fake) speech = speech.split(`「${q}」`).join(q).split(`『${q}』`).join(q);
+      decision = { ...decision, speech };
+      aiUsage.qualityRepairs += 1;
+    }
+    break;
+  }
+  if (!decision || !raw) return doFallback('parse_error');
 
   // 模型私有筆記：截斷 400 字存 per-player，下次決策餵回去。
-  const m = memOf(playerId);
   if (typeof raw.notes === 'string' && raw.notes.trim()) {
     m.notes = raw.notes.trim().slice(0, 400);
     decision.notes = m.notes;
   }
   if (decision.speech) remember(m, decision.speech);
-  if (type === 'speech') {
-    m.intendedVote = decision.intendedVoteSeat != null
-      ? seatByIndex(state, decision.intendedVoteSeat)?.playerId ?? null
-      : null;
-  }
-  if (type === 'vote') {
-    m.lastVote = decision.voteSeat != null
-      ? seatByIndex(state, decision.voteSeat)?.playerId ?? null
-      : null;
-    m.intendedVote = null;
-  }
+  recordDecisionStance(state, playerId, type, decision);
   return decision;
 }
 

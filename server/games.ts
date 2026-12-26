@@ -359,6 +359,8 @@ export class GamesManager {
     const me = this.seatOf(room, pid);
     if (!me?.isHost) return err('僅主持人可加 AI');
     if (room.phase !== 'WAITING') return err('對局進行中不能加 AI');
+    // DB：已滿座再按補位是 no-op，回錯誤而不是假裝成功＋洗一則「AI 已補位」公告。
+    if (room.seats.length >= max) return err('座位已滿，沒有可加入的 AI');
     const used = new Set(room.seats.filter((s) => s.isAi).map((s) => s.playerId));
     // BX：補位起點隨機輪替。舊版永遠從名單頭補，大富翁上限 6 人時
     // 永遠是前 6 位 persona，我妻善逸／艾連·葉卡／成振宇永遠進不了大富翁。
@@ -384,6 +386,8 @@ export class GamesManager {
     const me = this.seatOf(room, pid);
     if (!me?.isHost) return err('僅主持人可移除 AI');
     if (room.phase !== 'WAITING') return err('對局進行中不能移除 AI');
+    // DB：沒有 AI 時回錯誤（比照狼人殺 clear_ai），不假裝成功重廣播。
+    if (!room.seats.some((s) => s.isAi)) return err('目前沒有 AI 座位');
     room.seats = room.seats.filter((s) => !s.isAi);
     this.reindex(room);
     if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
@@ -748,6 +752,8 @@ export class GamesManager {
     const me = this.seatOf(this.mp, pid);
     if (!me?.isHost || this.mp.phase !== 'WAITING') return;
     if (speed !== 'quick' && speed !== 'standard') return;
+    // DB：點已選中的模式不重複公告／廣播（舊版連點就洗系統訊息）。
+    if (this.mp.speed === speed) return;
     this.mp.speed = speed;
     this.announce(this.mp, `主持人設定為${speed === 'quick' ? '速戰模式（起始 8000 元、60 回合結算）' : '標準模式（起始 15000 元、150 回合結算）'}。`);
     this.broadcastMp();

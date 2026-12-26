@@ -410,19 +410,28 @@ export default function App() {
 
     const onRoomClosed = (p: RoomClosedPayload) => {
       if (p.reason === 'idle_reset') { resetToEntry(p.message || '房間閒置過久已自動清空，請重新登入'); return; }
-      // 關房只關狼人殺層：保留登入，所有人回遊戲選擇頁。
+      // 關房只關狼人殺層：保留登入，狼人殺層的人回遊戲選擇頁。
+      // DB：room_closed 是全域廣播，正在誰是臥底／大富翁的人不被拉走、
+      // 也不跳與自己無關的 toast（比照 mini_closed 的 view 守衛）；
+      // 只清狼人殺層的本地旗標。沒進狼人殺層（hub）同樣不跳 toast。
+      const inWolf = viewRef.current === 'lobby' || viewRef.current === 'game';
       prevHostRef.current.wolf = undefined;
       enteredWolfRef.current = false; setEnteredWolf(false);
       autoSeatedRef.current = false; autoReadyRef.current = false;
+      if (!inWolf) return;
       setView('hub');
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message || '狼人殺房間已關閉', ts: Date.now() });
     };
 
     const onKicked = (p: KickedPayload) => {
       // 被踢出狼人殺大廳：保留登入，回遊戲選擇頁。
+      // DB：多分頁時另一分頁可能正在小遊戲，該分頁不被拉走（座位已釋放，
+      // 回 hub 時狀態會校準）；只有狼人殺層畫面才切回選擇頁。
+      const inWolf = viewRef.current === 'lobby' || viewRef.current === 'game';
       prevHostRef.current.wolf = undefined;
       enteredWolfRef.current = false; setEnteredWolf(false);
       autoSeatedRef.current = false; autoReadyRef.current = false;
+      if (!inWolf) return;
       setView('hub');
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message || '你已被主持人移出狼人殺大廳', ts: Date.now() });
     };

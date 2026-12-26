@@ -194,6 +194,9 @@ export function compactSeatsAfterExit(s: RoomState, exitedIndex: number, exitedW
     for (const seat of s.seats) seat.isHost = false;
     if (newHost) newHost.isHost = true;
   }
+  // DB：替補標記指向的人已離座（被踢／離開／逾時／移除 AI）就清掉，
+  // 否則大廳會顯示殘留標記、甚至把已離開者的 playerId 當暱稱秀出來。
+  if (s.substituteId && !seated.some((x) => x.playerId === s.substituteId)) s.substituteId = null;
   const snapshot = seated.map((x) => ({ ...x }));
   s.seats.forEach((seat, i) => {
     const src = snapshot[i];
@@ -357,6 +360,9 @@ export function pushMessage(s: RoomState, m: ChatMessage): void {
 // ---------------------------------------------------------------------------
 
 export function canStartGame(s: RoomState): { ok: boolean; reason: string | null } {
+  // DB：對局中／結算 canStart 一律 false（比照小遊戲）。舊版只查人數與 ready，
+  // 對局中 ready 仍為 true，主持人重送 start_game 會先清 AI 記憶才被 transition 擋下。
+  if (s.phase !== 'WAITING') return { ok: false, reason: '遊戲進行中' };
   const players = seatedPlayers(s);
   const n = players.length;
 
@@ -744,10 +750,27 @@ export function clearNightForNewRound(s: RoomState): void {
   // 注意：seerHistory 為跨輪累積，這裡不清（僅開新局／RESET_GAME 清空）。
 }
 
-/** 開局時把主持人草稿快照為不可改的 config。 */
+/** 開局時把主持人草稿快照為不可改的 config。
+ *  DB：只複製 GameConfig 白名單欄位。舊版 structuredClone 整包，
+ *  主持人自製封包夾帶的任意額外欄位（可近 socket 上限大小）會被存進
+ *  configDraft 並廣播給所有人、每次進房全量再送一次。 */
 export function cloneConfig(cfg: RoomState['config']): RoomState['config'] {
   if (!cfg) return null;
-  return structuredClone(cfg);
+  return {
+    roles: cfg.roles.map((r) => ({ roleId: r.roleId, count: r.count })),
+    winCondition: cfg.winCondition,
+    sheriffEnabled: cfg.sheriffEnabled,
+    speechSeconds: cfg.speechSeconds,
+    voteSeconds: cfg.voteSeconds,
+    nightSeconds: cfg.nightSeconds,
+    guardWitchConflict: cfg.guardWitchConflict,
+    advanceWhenAllReady: cfg.advanceWhenAllReady,
+    lastWordsSeconds: cfg.lastWordsSeconds,
+    soulSwap: cfg.soulSwap,
+    mode: cfg.mode,
+    smallTopic: cfg.smallTopic,
+    smallDiscussSeconds: cfg.smallDiscussSeconds,
+  };
 }
 
 /** GAME_OVER 公開用：全員 playerId → RoleId（含出局者）。 */

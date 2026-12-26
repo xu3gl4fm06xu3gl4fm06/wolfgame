@@ -67,7 +67,9 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
   }, [showSettings]);
 
   const seatIndexByPlayerId = new Map(seatedPlayers.map((s) => [s.playerId as string, s.index]));
-  const lobbyMessages = state.messages.filter((m) => m.channel === 'lobby_chat');
+  // DB：大廳訊息流也要顯示系統公告（斷線保留座位／被踢／離線逾時釋座），
+  // 舊版只濾 lobby_chat，這些公告寫了卻沒人看得到，座位默默消失。
+  const lobbyMessages = state.messages.filter((m) => m.channel === 'lobby_chat' || m.channel === 'system_log');
   const { ref: chatRef, onScroll: onFeedScroll, hasNew, scrollToBottom } = useFeedScroll(lobbyMessages, self.playerId);
 
 
@@ -181,6 +183,14 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
         {lobbyMessages.length === 0 ? (
           <p className="log-empty">尚無聊天訊息，打聲招呼吧。開局後聊天會清空。</p>
         ) : lobbyMessages.map((m, i) => {
+          if (m.channel === 'system_log') {
+            return (
+              <div className="feed-system" key={`${m.ts}-${i}`}>
+                <span>{m.text}</span>
+                <time>{formatClock(m.ts)}</time>
+              </div>
+            );
+          }
           const mine = m.senderId === self.playerId;
           return (
             <div className={cls('feed-row', mine && 'feed-mine')} key={`${m.ts}-${i}`}>
