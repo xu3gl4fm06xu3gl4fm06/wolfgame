@@ -224,8 +224,30 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
   );
   // 發言訊息自動捲到最新（傳完訊息不必自己往下滑）。
   const { ref: chatRef, onScroll: onFeedScroll, hasNew, scrollToBottom } = useFeedScroll(chatMessages, self.playerId);
+  // CC：玩家列橫滑時，PK 候選／當前發言者可能整排在畫面外（10 人局候選在 9、10 號時
+  // 可選玩家一個都看不到）。進階段時把玩家列捲到該玩家，不捲整頁。
+  const stripRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const focusId = phase === 'EXILE_PK' ? state.pkCandidates[0]
+      : SPEECH_PHASES.includes(phase) ? state.currentSpeakerId : null;
+    if (!focusId) return;
+    const chip = strip.querySelector<HTMLElement>(`[data-pid="${focusId}"]`);
+    if (!chip) return;
+    const target = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+    strip.scrollTo({ left: Math.max(0, target), behavior: 'smooth' });
+    // 只在進階段（phaseToken 變）時捲一次，玩家自己滑開後不搶回去。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.phaseToken]);
 
-  const canVoteNow = VOTE_PHASES.includes(phase) && !isDead && self.seatIndex !== null && votedToken !== state.phaseToken;
+  const iAmIdiotRevealed = state.idiotRevealed[self.playerId] === true;
+  const canVoteNow = VOTE_PHASES.includes(phase) && !isDead && !iAmIdiotRevealed && self.seatIndex !== null && votedToken !== state.phaseToken;
+  // 投票分母與伺服端 allActionsSubmitted 一致：存活且未翻牌白痴。
+  const eligibleVoters = state.seats.filter(
+    (x) => x.playerId !== null && x.alive !== false && !state.idiotRevealed[x.playerId],
+  ).length;
+  const stripScrollable = state.seats.filter((x) => x.playerId !== null).length > 6;
   const canShootNow = phase === 'HUNTER_SHOOT' && iAmHunterShooter && shotToken !== state.phaseToken;
   const canSkillPick = (privateInfo.canDuel || privateInfo.canSilence || privateInfo.canExplode) && !skillLocked;
   const stripSelectable = (pid: string, alive: boolean | null) =>
@@ -237,15 +259,19 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
     else if (canShootNow && pid !== self.playerId) hunterShoot(pid);
     else if (canSkillPick && pid !== self.playerId) setSkillTarget(pid);
   };
+  const pkNames = state.pkCandidates.map((pid) => seatLabelOf(pid)).join('、');
   const dockPrompt = isGameOver ? winnerLabel(state.winner)
     : phase === 'SMALL_NIGHT' ? (privateInfo.smallCanAct ? '輪到你夜間行動' : '夜晚行動中，等待其他玩家')
     : phase === 'SMALL_DISCUSS' ? '自由討論中，大家都可以發言'
+    : phase === 'LAST_WORDS' && speechActive ? '輪到你發表遺言'
+    : phase === 'LAST_WORDS' ? `等 ${state.currentSpeakerNickname ?? nameOf(state.currentSpeakerId)} 發表遺言`
     : speechActive ? '輪到你發言'
     : SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? nameOf(state.currentSpeakerId)} 發言`
-    : canVoteNow ? (phase === 'EXILE_PK' ? '點上方玩家投 PK 票' : '點上方玩家投票放逐')
-    : VOTE_PHASES.includes(phase) ? (isDead ? '你已出局，無法投票' : votedToken === state.phaseToken ? '已送出投票，等待開票' : '投票中…')
+    : canVoteNow && phase === 'EXILE_PK' ? `PK 候選：${pkNames}。點上方玩家投 PK 票（點了就送出）`
+    : canVoteNow ? '點上方玩家投票放逐'
+    : VOTE_PHASES.includes(phase) ? (isDead ? '你已出局，無法投票' : iAmIdiotRevealed ? '你已翻牌，失去投票權' : votedToken === state.phaseToken ? '已送出投票，等待開票' : '投票中…')
     : canShootNow ? '點上方玩家帶走他，或不帶人'
-    : NIGHT_PHASES.includes(phase) ? PHASE_LABELS[phase]
+    : NIGHT_PHASES.includes(phase) ? (privateInfo.canActNight ? '輪到你夜間行動' : '夜晚行動中，等待其他玩家')
     : '等待上帝推進流程…';
 
   return (
@@ -272,7 +298,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
       <LightString className="chatroom-lights" />
 
       {/* 玩家頭像列：清楚可點，投票／開槍／技能直接點人 */}
-      <div className="player-strip" role="group" aria-label="玩家列表">
+      <div className="player-strip" role="group" aria-label="玩家列表" ref={stripRef}>
         {state.seats.filter((s) => s.playerId !== null).map((s) => {
           const pid = s.playerId as string;
           const isMe = pid === self.playerId;
@@ -282,16 +308,20 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
             <button
               type="button"
               key={s.index}
+              data-pid={pid}
               disabled={!selectable}
               onClick={() => stripClick(pid)}
-              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}，${s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}${isMe ? '，你自己' : ''}${selectable ? '，點選' : ''}`}
+              aria-label={`${s.index} 號 ${s.nickname ?? '玩家'}，${phase === 'LAST_WORDS' && speaking ? '遺言中' : phase === 'EXILE_PK' && state.pkCandidates.includes(pid) ? 'PK 候選' : s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}${isMe ? '，你自己' : ''}${selectable ? '，點選' : ''}`}
               className={cls('player-chip', isMe && 'is-me', s.alive === false && 'is-dead', s.aiTakeover && 'is-ai-takeover',
-                speaking && 'is-speaking', selectable && 'is-selectable', skillTarget === pid && 'is-picked')}
+                speaking && 'is-speaking', selectable && 'is-selectable', skillTarget === pid && 'is-picked',
+                phase === 'EXILE_PK' && state.pkCandidates.includes(pid) && 'is-pk-candidate')}
             >
               <span className="player-chip-avatar"><PlayerAvatar size={40} seed={s.index} /><span className="player-chip-seat">{s.index}</span></span>
               <span className="player-chip-name">{s.nickname ?? '玩家'}</span>
               <span className="player-chip-flag">
-                {s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : state.lastWordsQueue.includes(pid) ? '被投票' : '存活'}
+                {phase === 'LAST_WORDS' && speaking ? '遺言中'
+                  : phase === 'EXILE_PK' && state.pkCandidates.includes(pid) ? 'PK 候選'
+                  : s.aiTakeover ? 'AI 接管' : s.alive === false ? '出局' : speaking ? '發言中' : s.isHost ? '主持' : '存活'}
               </span>
             </button>
           );
@@ -360,9 +390,9 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
         <p className={cls('dock-prompt', speechActive && 'dock-prompt-hot')}>
           {dockPrompt}
           {(SPEECH_PHASES.includes(phase) || VOTE_PHASES.includes(phase) || phase === 'SMALL_NIGHT' || phase === 'SMALL_DISCUSS') && !isGameOver && (
-            <span className="dock-count">剩餘 <Countdown deadline={state.deadline} /></span>
+            <span className="dock-count">{state.deadline === 0 ? <Countdown deadline={state.deadline} /> : <>剩餘 <Countdown deadline={state.deadline} /></>}</span>
           )}
-          {VOTE_PHASES.includes(phase) && <span className="dock-count">已投票 {state.votedCount} 人</span>}
+          {VOTE_PHASES.includes(phase) && <span className="dock-count">已投票 {state.votedCount}/{eligibleVoters} 人</span>}
         </p>
 
         {NIGHT_PHASES.includes(phase) && phase !== 'SMALL_NIGHT' && (
@@ -445,11 +475,13 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
         {canVoteNow && (
           <div className="dock-actions">
             <button type="button" className="btn btn-ghost" onClick={() => vote(null)}>棄票</button>
+            <span className="dock-hint">點玩家就送出，不能改票{stripScrollable ? '・玩家列可左右滑' : ''}</span>
           </div>
         )}
         {canShootNow && (
           <div className="dock-actions">
             <button type="button" className="btn btn-ghost" onClick={() => hunterShoot(null)}>不帶人</button>
+            <span className="dock-hint">點玩家就開槍{stripScrollable ? '・玩家列可左右滑' : ''}</span>
           </div>
         )}
         {phase === 'HUNTER_SHOOT' && !iAmHunterShooter && <p className="dock-hint">等待玩家開槍。</p>}
@@ -503,14 +535,14 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
         {speechActive ? (
           <form className="chat-form composer" onSubmit={speak}>
             <input className="text-input" type="text" value={speechText} maxLength={MAX_MESSAGE}
-              placeholder="輸入發言，可連續多則…" aria-label="你的發言" {...chatInputProps}
+              placeholder={phase === 'LAST_WORDS' ? '輸入遺言，可連續多則…' : '輸入發言，可連續多則…'} aria-label={phase === 'LAST_WORDS' ? '你的遺言' : '你的發言'} {...chatInputProps}
               onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onKeyDown={ime.onKeyDown}
               onChange={(e) => setSpeechText(e.target.value)} autoFocus />
             {speechText.length >= MAX_MESSAGE * 0.8 && (
               <span className="char-count" aria-live="polite">{speechText.length}/{MAX_MESSAGE}</span>
             )}
             <button type="submit" className="btn btn-primary" disabled={speechText.trim().length === 0}>送出</button>
-            <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>結束發言</button>
+            <button type="button" className="btn btn-ghost" disabled={endLocked} onClick={endSpeech}>{phase === 'LAST_WORDS' ? '結束遺言' : '結束發言'}</button>
           </form>
         ) : discussActive ? (
           <form className="chat-form composer" onSubmit={speak}>
@@ -531,7 +563,7 @@ export default function Game({ state, onCloseRoom, onBackToHub, muteButton }: Pr
         ) : !isGameOver ? (
           <div className="chat-form composer composer-idle">
             <input className="text-input" type="text" disabled readOnly aria-label="目前不能發言"
-              placeholder={phase === 'SMALL_NIGHT' ? '夜晚行動中…' : SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發言中…` : '行動階段，用上方玩家列或操作區'} />
+              placeholder={phase === 'SMALL_NIGHT' || NIGHT_PHASES.includes(phase) ? '夜晚行動中…' : phase === 'LAST_WORDS' ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發表遺言中…` : SPEECH_PHASES.includes(phase) ? `等 ${state.currentSpeakerNickname ?? '其他玩家'} 發言中…` : '行動階段，用上方玩家列或操作區'} />
             <button type="button" className="btn" disabled>送出</button>
           </div>
         ) : null}

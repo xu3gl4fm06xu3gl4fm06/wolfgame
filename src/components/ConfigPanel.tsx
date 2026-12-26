@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ROLE_DEFS, PRESET_QUICK_5, PRESET_STANDARD_9, PRESET_FUN_9, DEFAULT_CONFIG, MAX_SMALL_TOPIC,
+  MIN_PLAYERS, MAX_PLAYERS,
   SMALL_ONLY_ROLE_IDS, SMALL_DISCUSS_OPTIONS, clampSmallDiscussSeconds, smallDeckFor, ROLE_BY_ID,
 } from '../../shared/constants.js';
 import type { GameConfig, RoleCount } from '../../shared/types.js';
 import { CAMP_LABELS } from '../labels.js';
-import { cls, countOf, setRoleCount, totalOf, withRoles, wolfGoodRatio } from '../helpers.js';
+import { cls, countOf, roleMaxCount, sanitizeRoleCounts, setRoleCount, totalOf, withRoles, wolfGoodRatio } from '../helpers.js';
 import { IconClose, IconMinus, IconPlus, IconWarning } from './Icons.js';
 
 const STORAGE_KEY = 'wolfgame.customPresets.v1';
@@ -31,13 +32,23 @@ function loadSaved(): SavedPreset[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (p): p is SavedPreset =>
-        typeof p === 'object' &&
-        p !== null &&
-        typeof (p as SavedPreset).name === 'string' &&
-        Array.isArray((p as SavedPreset).roles),
-    );
+    // 逐筆清理：壞條目（未知角色、0／負數／超上限數量、重複列）直接丟掉，
+    // ts 重複時往後挪，避免 React key 撞號、刪一筆連帶刪掉另一筆。
+    const usedTs = new Set<number>();
+    const out: SavedPreset[] = [];
+    for (const item of parsed) {
+      if (typeof item !== 'object' || item === null) continue;
+      const rec = item as Partial<SavedPreset>;
+      if (typeof rec.name !== 'string' || !rec.name.trim()) continue;
+      const roles = sanitizeRoleCounts(rec.roles);
+      if (roles.length === 0) continue;
+      let ts = typeof rec.ts === 'number' && Number.isFinite(rec.ts) ? Math.trunc(rec.ts) : out.length + 1;
+      while (usedTs.has(ts)) ts += 1;
+      usedTs.add(ts);
+      out.push({ name: rec.name.slice(0, 40), roles, ts });
+      if (out.length >= 8) break;
+    }
+    return out;
   } catch {
     return [];
   }
@@ -58,8 +69,27 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
   const diff = total - seatedCount;
   const ratio = useMemo(() => wolfGoodRatio(roles), [roles]);
   const [saved, setSaved] = useState<SavedPreset[]>(() => loadSaved());
+  const [presetMsg, setPresetMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const disabled = frozen || readOnly;
   const small = configDraft.mode === 'small';
+
+  // 發言秒數／討論題目用本地草稿：受控值直接綁伺服器廣播時，
+  // 清空欄位會立刻被寫回 0、注音組字與快速打字會被舊廣播覆蓋。
+  const [speechDraft, setSpeechDraft] = useState(() => String(configDraft.speechSeconds));
+  const speechFocused = useRef(false);
+  useEffect(() => {
+    if (!speechFocused.current) setSpeechDraft(String(configDraft.speechSeconds));
+  }, [configDraft.speechSeconds]);
+  const [topicDraft, setTopicDraft] = useState(() => configDraft.smallTopic);
+  const topicFocused = useRef(false);
+  const topicComposing = useRef(false);
+  const topicTimer = useRef<number | undefined>(undefined);
+  const configRef = useRef(configDraft);
+  configRef.current = configDraft;
+  useEffect(() => {
+    if (!topicFocused.current && !topicComposing.current) setTopicDraft(configDraft.smallTopic);
+  }, [configDraft.smallTopic]);
+  useEffect(() => () => window.clearTimeout(topicTimer.current), []);
 
   const emit = (next: RoleCount[]) => onChange(withRoles(next, configDraft));
 
@@ -70,26 +100,69 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
 
   const applyPreset = (preset: RoleCount[]) => {
     if (disabled) return;
-    emit(preset.map((r) => ({ roleId: r.roleId, count: r.count })));
+    const clean = sanitizeRoleCounts(preset);
+    if (clean.length === 0) {
+      setPresetMsg({ ok: false, text: '這個預設的角色資料已失效，沒有套用。' });
+      return;
+    }
+    setPresetMsg(null);
+    emit(clean);
   };
 
   const changeSpeechSeconds = (raw: string) => {
     if (disabled) return;
+    setSpeechDraft(raw);
+    if (raw.trim() === '') return; // 先讓主持人清空重打，離開欄位才定案
     const n = Number(raw);
-    const v = Number.isFinite(n) ? Math.min(3600, Math.max(0, Math.trunc(n))) : 0;
-    onChange({ ...configDraft, speechSeconds: v });
+    if (!Number.isFinite(n)) return;
+    onChange({ ...configDraft, speechSeconds: Math.min(3600, Math.max(0, Math.trunc(n))) });
   };
 
-  const savePreset = () => {
+  const commitSpeechSeconds = () => {
+    speechFocused.current = false;
+    const n = Number(speechDraft);
+    const v = speechDraft.trim() !== '' && Number.isFinite(n)
+      ? Math.min(3600, Math.max(0, Math.trunc(n)))
+      : 0;
+    setSpeechDraft(String(v));
+    if (!disabled && v !== configDraft.speechSeconds) onChange({ ...configDraft, speechSeconds: v });
+  };
+
+  const emitTopic = (text: string) => {
+    const base = configRef.current;
+    if (text !== base.smallTopic) onChange({ ...base, smallTopic: text.slice(0, MAX_SMALL_TOPIC) });
+  };
+
+  const changeTopic = (raw: string) => {
     if (disabled) return;
+    const text = raw.slice(0, MAX_SMALL_TOPIC);
+    setTopicDraft(text);
+    if (topicComposing.current) return; // 組字中不送，等選字完成
+    window.clearTimeout(topicTimer.current);
+    topicTimer.current = window.setTimeout(() => emitTopic(text), 400);
+  };
+
+  const saveable = total >= MIN_PLAYERS && total <= MAX_PLAYERS && ratio.wolves > 0 && ratio.good > 0;
+  const savePreset = () => {
+    if (disabled || !saveable) return;
+    // 同人數存多次時名稱要分得出來，ts 也要唯一（同毫秒連按不撞 key）。
+    const baseName = `自訂 ${total} 人・${ratio.wolves} 狼`;
+    let name = baseName;
+    for (let i = 2; saved.some((p) => p.name === name); i += 1) name = `${baseName} (${i})`;
+    let ts = Date.now();
+    while (saved.some((p) => p.ts === ts)) ts += 1;
     const next: SavedPreset = {
-      name: `自訂 ${total} 人`,
-      roles: roles.map((r) => ({ roleId: r.roleId, count: r.count })),
-      ts: Date.now(),
+      name,
+      roles: sanitizeRoleCounts(roles),
+      ts,
     };
     const updated = [next, ...saved].slice(0, 8);
     setSaved(updated);
     persist(updated);
+    setPresetMsg({
+      ok: true,
+      text: saved.length >= 8 ? `已儲存「${name}」（預設已滿 8 個，最舊的已移除）` : `已儲存「${name}」`,
+    });
   };
 
   const removeSaved = (ts: number) => {
@@ -98,7 +171,8 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
     persist(updated);
   };
 
-  const selectedIds = new Set(roles.map((r) => r.roleId));
+  const visibleRoles = roles.filter((r) => r.count > 0);
+  const selectedIds = new Set(visibleRoles.map((r) => r.roleId));
   // 輕量模式牌組組成（依目前入座人數夾進 3～6 顯示；開局以實際人數為準）。
   const smallDeckText = (() => {
     const n = Math.min(6, Math.max(3, seatedCount));
@@ -147,8 +221,8 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           </p>
         ) : (
           <p className="mini-desc">
-            派對模式保留完整夜間流程與全部角色，<strong>最少 5 人</strong>；真人不足 5 人時請用下方 AI 面板補位，
-            或改選輕量模式。
+            派對模式保留完整夜間流程與全部角色，<strong>最少 5 人</strong>；
+            {readOnly ? '真人不足 5 人時主持人會用 AI 補位，或改選輕量模式。' : '真人不足 5 人時請用下方 AI 面板補位，或改選輕量模式。'}
           </p>
         )}
       </div>
@@ -161,14 +235,28 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
             className="text-input"
             type="text"
             maxLength={MAX_SMALL_TOPIC}
-            value={configDraft.smallTopic}
+            value={topicDraft}
             placeholder="例：今天最想吐槽的一件事"
             enterKeyHint="done"
             autoComplete="off"
             spellCheck={false}
-            onChange={(e) => onChange({ ...configDraft, smallTopic: e.target.value.slice(0, MAX_SMALL_TOPIC) })}
+            onFocus={() => { topicFocused.current = true; }}
+            onCompositionStart={() => { topicComposing.current = true; }}
+            onCompositionEnd={(e) => {
+              topicComposing.current = false;
+              changeTopic(e.currentTarget.value);
+            }}
+            onChange={(e) => changeTopic(e.target.value)}
+            onBlur={(e) => {
+              topicFocused.current = false;
+              window.clearTimeout(topicTimer.current);
+              if (!disabled) emitTopic(e.currentTarget.value.slice(0, MAX_SMALL_TOPIC));
+            }}
             disabled={disabled}
           />
+          {topicDraft.length >= MAX_SMALL_TOPIC * 0.8 && (
+            <span className="mini-desc" aria-live="polite">{topicDraft.length}/{MAX_SMALL_TOPIC} 字</span>
+          )}
           <p className="mini-desc">
             天亮自由討論時的話題（選填）；留空也可以，大家直接盤身分。
           </p>
@@ -199,11 +287,13 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
           enterKeyHint="done"
           min={0}
           max={3600}
-          value={configDraft.speechSeconds}
+          value={speechDraft}
+          onFocus={() => { speechFocused.current = true; }}
           onChange={(e) => changeSpeechSeconds(e.target.value)}
+          onBlur={commitSpeechSeconds}
           disabled={disabled}
         />
-        <p className="mini-desc">0 代表不限秒數，由發言者按「結束發言」立即換人。</p>
+        <p className="mini-desc">0 代表不限秒數，由發言者按「結束發言」立即換人；可填 0～3600，超過會自動改成 3600。</p>
       </div>
       )}
 
@@ -236,6 +326,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
 
       {!small && (
       <>
+      {!readOnly && (
       <div className="config-presets">
         <button type="button" className="btn btn-small" disabled={disabled} onClick={() => applyPreset(PRESET_QUICK_5)}>
           載入快速 5 人（1狼1預言家3民）
@@ -249,12 +340,18 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
         <button type="button" className="btn btn-small" disabled={disabled} onClick={() => emit(DEFAULT_CONFIG.roles)}>
           還原預設
         </button>
-        <button type="button" className="btn btn-small btn-ghost" disabled={disabled} onClick={savePreset}>
+        <button type="button" className="btn btn-small btn-ghost" disabled={disabled || !saveable} onClick={savePreset}
+          title={saveable ? undefined : `配置須為 ${MIN_PLAYERS}～${MAX_PLAYERS} 張且至少 1 狼、1 非狼才能儲存`}>
           儲存為預設
         </button>
       </div>
+      )}
+      {!readOnly && !saveable && (
+        <p className="mini-desc">目前配置還不能儲存為預設：須為 {MIN_PLAYERS}～{MAX_PLAYERS} 張，且至少 1 狼、1 名非狼。</p>
+      )}
+      {presetMsg && <p className={presetMsg.ok ? 'hint-ok' : 'hint-bad'} aria-live="polite">{presetMsg.text}</p>}
 
-      {saved.length > 0 && (
+      {!readOnly && saved.length > 0 && (
         <div className="saved-presets">
           <span className="mini-label">我的預設</span>
           {saved.map((p) => (
@@ -271,6 +368,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
       )}
 
       <div className="config-columns">
+        {!readOnly && (
         <div className="role-library">
           <h3 className="mini-title">角色庫</h3>
           <ul className="role-list">
@@ -288,29 +386,33 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                   <button
                     type="button"
                     className="btn btn-tiny"
-                    disabled={disabled || phase2 || added}
-                    aria-label={phase2 ? `${def.name}尚未開放` : added ? `${def.name}已加入` : `加入${def.name}`}
+                    disabled={disabled || phase2 || added || total >= MAX_PLAYERS}
+                    aria-label={phase2 ? `${def.name}尚未開放` : added ? `${def.name}已加入` : total >= MAX_PLAYERS ? `配置已滿 ${MAX_PLAYERS} 張，無法再加入${def.name}` : `加入${def.name}`}
                     onClick={() => emit(setRoleCount(roles, def.id, 1))}
                   >
-                    {phase2 ? '尚未開放' : added ? '已加入' : '加入'}
+                    {phase2 ? '尚未開放' : added ? '已加入' : total >= MAX_PLAYERS ? `已滿 ${MAX_PLAYERS} 張` : '加入'}
                   </button>
                 </li>
               );
             })}
           </ul>
         </div>
+        )}
 
         <div className="role-selected">
           <h3 className="mini-title">已選角色</h3>
-          {roles.length === 0 && <p className="muted">尚未選擇任何角色。</p>}
+          {visibleRoles.length === 0 && <p className="muted">尚未選擇任何角色。</p>}
           <ul className="selected-list">
-            {roles.map((r) => {
+            {visibleRoles.map((r) => {
               const def = ROLE_DEFS.find((d) => d.id === r.roleId);
-              const camp = def?.camp;
-              const max = camp === 'god' || camp === 'third' ? 2 : 10;
+              const max = roleMaxCount(r.roleId);
               return (
                 <li className="selected-item" key={r.roleId}>
                   <span className="selected-name">{def?.name ?? r.roleId}</span>
+                  {readOnly ? (
+                    <span className="stepper-value" role="status" aria-label={`${def?.name ?? r.roleId}目前 ${r.count} 張`}>×{r.count}</span>
+                  ) : (
+                  <>
                   <div className="stepper">
                     <button type="button" className="btn btn-tiny" disabled={disabled} onClick={() => adjust(r.roleId, -1)} aria-label={`減少${def?.name ?? r.roleId}`}>
                       <IconMinus size={14} />
@@ -319,7 +421,8 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                     <button
                       type="button"
                       className="btn btn-tiny"
-                      disabled={disabled || r.count >= max}
+                      disabled={disabled || r.count >= max || total >= MAX_PLAYERS}
+                      title={r.count >= max ? `${def?.name ?? r.roleId}最多 ${max} 張` : total >= MAX_PLAYERS ? `配置已滿 ${MAX_PLAYERS} 張` : undefined}
                       onClick={() => adjust(r.roleId, 1)}
                       aria-label={`增加${def?.name ?? r.roleId}`}
                     >
@@ -329,16 +432,22 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
                   <button type="button" className="btn btn-tiny btn-ghost" disabled={disabled} aria-label={`移除${def?.name ?? r.roleId}`} onClick={() => emit(setRoleCount(roles, r.roleId, 0))}>
                     移除
                   </button>
+                  </>
+                  )}
                 </li>
               );
             })}
           </ul>
 
-          <div className="config-total">
+          <div className="config-total" aria-live="polite">
             <span>
               配置總數 <strong>{total}</strong> ／ 入座 <strong>{seatedCount}</strong>
             </span>
-            {diff === 0 ? (
+            {total > MAX_PLAYERS ? (
+              <span className="hint-bad">配置超過上限 {MAX_PLAYERS} 張，先減 {total - MAX_PLAYERS} 張</span>
+            ) : total < MIN_PLAYERS ? (
+              <span className="hint-bad">派對模式至少 {MIN_PLAYERS} 張牌（目前 {total} 張）</span>
+            ) : diff === 0 ? (
               <span className="hint-ok">符合入座人數</span>
             ) : diff > 0 ? (
               <span className="hint-bad">還缺 {diff} 人入座</span>
@@ -347,7 +456,7 @@ export default function ConfigPanel({ configDraft, seatedCount, frozen, onChange
             )}
           </div>
 
-          <div className="config-ratio">
+          <div className="config-ratio" aria-live="polite">
             狼 {ratio.wolves} ・ 好人 {ratio.good}
             {ratio.warning && <p className="ratio-warning"><IconWarning size={15} /> {ratio.warning}</p>}
           </div>

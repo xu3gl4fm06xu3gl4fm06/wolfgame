@@ -39,7 +39,7 @@ test('A11Y-2 dialog 焦點管理：移入、Tab 困住、Esc、還原（說明�
 test('A11Y-3 聊天/發言輸入框都有 aria-label（不只 placeholder）', () => {
   const cases = [
     ['src/views/Lobby.tsx', 'aria-label="大廳聊天訊息"'],
-    ['src/views/Game.tsx', 'aria-label="你的發言"'],
+    ['src/views/Game.tsx', "'你的遺言' : '你的發言'"],
     ['src/views/Game.tsx', 'aria-label="自由討論訊息"'],
     ['src/views/Game.tsx', 'aria-label="出局玩家頻道訊息"'],
     ['src/views/Game.tsx', 'aria-label="幽靈私聊訊息"'],

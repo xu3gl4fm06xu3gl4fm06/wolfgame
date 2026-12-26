@@ -125,11 +125,13 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
     : smallMode
       ? `已入座 ${seated} 人（輕量模式限 3～6 人）`
       : `已入座 ${seated} 人／配置 ${configTotalNum} 張牌` +
-        (configTotalNum > seated
-          ? `，還缺 ${configTotalNum - seated} 人`
-          : seated > configTotalNum
-            ? `，還缺 ${seated - configTotalNum} 張牌`
-            : '');
+        (configTotalNum > 10
+          ? `，配置超過上限 10 張，先減 ${configTotalNum - 10} 張`
+          : configTotalNum > seated
+            ? `，還缺 ${configTotalNum - seated} 人`
+            : seated > configTotalNum
+              ? `，還缺 ${seated - configTotalNum} 張牌`
+              : '');
   const startHint = canStart ? '人數與準備都符合，可以開局。' : (state.startBlockReason ?? blockText);
 
   return (
@@ -223,20 +225,24 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
                 </section>
               </>
             ) : (
-              <section className="panel guest-info">
-                <header className="panel-head"><h2>本局規則</h2></header>
-                <p className="pane-hint">
-                  {smallMode ? '輕量模式：3～6 人，一夜行動（狼／預言家／強盜／搗蛋鬼）後自由討論，投票一次定勝負，另有 3 張中央牌。'
-                    : '派對模式：5～10 人，有完整夜晚流程與全部角色。'}
-                </p>
-                <p className="pane-hint">主持人正在設定角色，設定好後按「開局」。</p>
-                <button type="button" className="btn btn-block" onClick={() => setShowManual(true)}>打開遊玩說明</button>
-              </section>
+              <>
+                {/* 非主持人也要看得到本局板子再決定準備（唯讀，不含誰拿到什麼）。 */}
+                <ConfigPanel configDraft={state.configDraft} seatedCount={seated} frozen={frozen} onChange={changeConfig} readOnly />
+                <section className="panel guest-info">
+                  <header className="panel-head"><h2>本局規則</h2></header>
+                  <p className="pane-hint">
+                    {smallMode ? '輕量模式：3～6 人，一夜行動（狼／預言家／強盜／搗蛋鬼）後自由討論，投票一次定勝負，另有 3 張中央牌。'
+                      : '派對模式：5～10 人，有完整夜晚流程與全部角色。'}
+                  </p>
+                  <p className="pane-hint">主持人設定好後按「開局」；配置有變動時這裡會即時更新。</p>
+                  <button type="button" className="btn btn-block" onClick={() => setShowManual(true)}>打開遊玩說明</button>
+                </section>
+              </>
             )}
           </div>
         )}
 
-        <p className="dock-prompt">{blockText}</p>
+        <p className="dock-prompt" aria-live="polite">{blockText}</p>
         <div className="dock-actions dock-main-actions">
           {!mySeat ? (
             <button type="button" className="btn btn-primary" onClick={joinRoom} disabled={frozen}>加入房間</button>
@@ -247,13 +253,13 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
           )}
           <button type="button" ref={settingsBtnRef} className={cls('btn', showSettings && 'btn-target-active')} aria-expanded={showSettings}
             onClick={() => setShowSettings((v) => !v)}>
-            {iAmHost ? `設定（${configTotalNum} 張牌）` : '規則'} {showSettings ? '▾' : '▸'}
+            {iAmHost ? (smallMode ? '設定（輕量）' : `設定（${configTotalNum} 張牌）`) : '規則'} {showSettings ? '▾' : '▸'}
           </button>
           {iAmHost && (
             <button type="button" className="btn btn-primary btn-start" disabled={!canStart} onClick={startGame}>開局</button>
           )}
         </div>
-        {iAmHost && <p className="dock-hint">{startHint}</p>}
+        {iAmHost && <p className="dock-hint" aria-live="polite">{startHint}</p>}
 
         <form className="chat-form composer" onSubmit={sendLobbyChat}>
           <input className="text-input" type="text" value={lobbyText} maxLength={MAX_MESSAGE} aria-label="大廳聊天訊息"

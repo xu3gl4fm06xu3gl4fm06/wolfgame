@@ -198,7 +198,6 @@ export const PRESET_STANDARD_9: RoleCount[] = [
   { roleId: 'seer', count: 1 },
   { roleId: 'witch', count: 1 },
   { roleId: 'hunter', count: 1 },
-  { roleId: 'guard', count: 0 },
   { roleId: 'villager', count: 3 },
   // 3 狼 3 神（預言家/女巫/獵人）3 民
 ];
@@ -207,7 +206,6 @@ export const PRESET_FUN_9: RoleCount[] = [
   { roleId: 'seer', count: 2 },
   { roleId: 'witch', count: 1 },
   { roleId: 'hunter', count: 1 },
-  { roleId: 'guard', count: 0 },
   { roleId: 'villager', count: 2 },
   // 3 狼 4 神 2 民（雙預言家歡樂局）
 ];

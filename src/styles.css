@@ -3000,3 +3000,35 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
   background: var(--primary); color: var(--on-primary);
   font-size: 11px; font-weight: 800; line-height: 1.5; pointer-events: none;
 }
+
+/* ---- CC 投票/階段 UX 稽核（390x844＋360x640 實拍）----
+   1. 公告列在 10 人局＋多公告時高 131px，夜晚/結算把訊息流壓到 0-64px：
+      手機上限 84px 內捲，公告不刪、只收高。
+   2. PK 候選卡加實色標記（候選可能在玩家列畫面外，Game.tsx 另自動捲過去）。
+   3. 自己可選時保留 primary 底色（原本 is-selectable 蓋掉 is-me，看不出哪張是自己）。
+   4. 遺言者是出局者，原本 is-dead 半透明灰階蓋掉發言高亮；發言中不灰。
+   5. 夜晚確認鈕 sticky 在面板底部，目標格捲動時確認/空守永遠看得到。
+   6. 結算名單 180px 只看得到 3.5 列；放大到 34dvh，操作鈕 sticky 不被名單推走。 */
+@media (max-width: 560px) {
+  .flag-row { max-height: 84px; overflow-y: auto; overscroll-behavior: contain; }
+}
+.player-chip.is-pk-candidate { background: var(--warn); color: #241a02; }
+.player-chip.is-pk-candidate .player-chip-flag { color: #241a02; }
+.player-chip.is-me.is-selectable { background: var(--primary); color: var(--on-primary); box-shadow: inset 0 0 0 3px var(--warn); }
+.player-chip.is-me.is-selectable .player-chip-flag { color: var(--on-primary); }
+.player-chip.is-dead.is-speaking { opacity: 1; filter: none; }
+.action-dock .night-panel .night-actions {
+  position: sticky; bottom: -12px; z-index: 2;
+  background: var(--panel); padding: 8px 0 12px; margin-bottom: -12px;
+}
+.dock-over .reveal-list { max-height: 34dvh; }
+.dock-over .over-actions {
+  position: sticky; bottom: -12px; z-index: 2;
+  background: var(--panel); padding: 8px 0 12px; margin-bottom: -12px;
+}
+/* CC：矮螢幕（360x640）夜晚/結算訊息流被壓到 0，再收公告列與夜晚面板上限。 */
+@media (max-height: 700px) {
+  .flag-row { max-height: 54px; }
+  .action-dock .night-panel { max-height: 34dvh; }
+  .dock-over .reveal-list { max-height: 28dvh; }
+}

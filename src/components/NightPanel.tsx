@@ -270,7 +270,7 @@ export default function NightPanel({ state, onNightAction, onCupidLink }: Props)
             <span className="mini-label">當夜被刀者</span>
             <span>{privateInfo.witchVictimTonight ? nameOf(privateInfo.witchVictimTonight) : '今晚無人被刀'}</span>
           </div>
-          <p className="mini-desc">同夜僅能使用一種藥；已用過的藥不能再使用。</p>
+          <p className="mini-desc">同夜僅能使用一種藥；已用過的藥不能再使用。解藥／不用藥點了立即送出。</p>
           <div className="witch-actions">
             <button
               type="button"
@@ -289,7 +289,7 @@ export default function NightPanel({ state, onNightAction, onCupidLink }: Props)
               不用藥
             </button>
           </div>
-          <p className="mini-desc mini-desc-top">使用毒藥：點選要毒殺的玩家。</p>
+          <p className="mini-desc mini-desc-top">使用毒藥：點選要毒殺的玩家（點了立即使用，沒有確認步驟）。</p>
           <div className="target-grid">
             {living.map((s) =>
               targetButton(s.playerId as string, !privateInfo.witchHasPoison),
