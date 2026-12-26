@@ -6,6 +6,7 @@ import { transition, allActionsSubmitted, smallNightActors } from './game.js';
 import type { GameEvent } from './game.js';
 import { nightActors } from './roleHandlers.js';
 import { nicknameOf } from './state.js';
+import { logError } from './logging.js';
 
 export interface EngineDeps {
   getState: () => RoomState;
@@ -119,11 +120,16 @@ export class GodEngine {
     // 已在上頭 clearTimeout，確保 0 秒時不會殘留任何舊 timer。
     if (phase === 'WAITING' || phase === 'GAME_OVER' || waitMs <= 0 || unlimitedSpeech) return;
     this.timer = setTimeout(() => {
-      const cur = this.deps.getState();
-      // 舊 timer 回呼：phaseToken 或 phase 已變 → 丟棄，避免重放
-      if (cur.phaseToken !== this.token || cur.phase !== phase) return;
-      const ev = timeoutEvent(phase);
-      if (ev) this.apply(ev);
+      try {
+        const cur = this.deps.getState();
+        // 舊 timer 回呼：phaseToken 或 phase 已變 → 丟棄，避免重放
+        if (cur.phaseToken !== this.token || cur.phase !== phase) return;
+        const ev = timeoutEvent(phase);
+        if (ev) this.apply(ev);
+      } catch (err) {
+        // timer 例外若不攔會變 uncaughtException；記 stack 供定位，服務繼續。
+        logError(`engine-timer:${phase}`, err);
+      }
     }, waitMs);
   }
 

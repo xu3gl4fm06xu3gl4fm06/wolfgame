@@ -2953,3 +2953,35 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
    一般手機寬度下 max() 取原值，版面不變。 */
 .game-card-tag { max-width: max(calc(100% - 118px), 7em); }
 .role-chip { max-width: max(30vw, 7rem); }
+
+/* BR 尺寸矩陣修正（320/360/390/430＋橫向實拍）：
+   1. 頂欄副標 flex:none 在 320 寬長暱稱時溢出畫面右緣（大富翁回合列 r=340>320），
+      改可縮小省略；頂欄換行本身保留（200% 字體需要）。
+   2. 登入卡 flex 置中＋overflow 在矮視口（橫向 390 高）把 logo 切掉且捲不回去，
+      改 margin-block:auto，卡比視口高時從頂部開始捲。
+   3. 矮視口（橫向手機）：玩家列/頂欄/dock 佔滿高度、訊息流被壓到只剩半行被遮，
+      壓縮頭像列與 dock 上限，訊息流至少留得下完整一則。
+   4. 大富翁棋盤 29dvh 在 320x568 只剩 165px、格字擠成直排；dock 本身可捲且
+      輸入框 sticky，棋盤放大到 42dvh 不會遮住輸入框。 */
+.chatroom-status > span { flex: 0 1 auto; min-width: 0; }
+.entry-card { margin-block: auto; }
+@media (max-width: 560px) {
+  .mp-board { width: min(94vw, 42dvh); }
+}
+@media (max-height: 500px) {
+  .chatroom-head { padding: 4px 10px; }
+  .player-strip { padding: 4px 10px 2px; }
+  .player-chip { width: 60px; padding: 4px 2px 4px; gap: 0; }
+  .player-chip-avatar { width: 30px; height: 30px; }
+  .player-chip-name { font-size: .74rem; }
+  .player-chip-flag { font-size: .62rem; }
+  .feed { padding: 8px 12px 6px; gap: 6px; }
+  .action-dock { max-height: 50dvh; padding: 7px 10px calc(7px + env(safe-area-inset-bottom)); gap: 6px; }
+  .dock-main-actions .btn { min-height: 42px; }
+  .entry-wrap { padding: 12px 16px; justify-content: flex-start; }
+  .entry-card { padding: 16px 22px; }
+  .entry-logo { width: 56px; height: 56px; }
+  .game-scene-svg { height: 120px; }
+  .game-scene-soon .game-scene-svg { height: 90px; }
+  .mp-board { width: min(94vw, 58dvh); }
+}

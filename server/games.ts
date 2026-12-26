@@ -2,6 +2,7 @@
 // 層級比照狼人殺 V35：離開/關房/被踢只回遊戲選擇頁、保留登入。
 // 同時只能在一款遊戲：等待中進另一款自動離開前一款座位；對局中擋下並提示。
 import type { Server } from 'socket.io';
+import { guardAsync } from './logging.js';
 import type { MiniAck, MiniMessage, MiniSeat, MpPublicState, MpSpeed, UcPublicState } from '../shared/types.js';
 import { computeDiff, makeDiffCache, diffMsgKey, type DiffCache } from './stateDiff.js';
 import { AI_PERSONAS } from './aiPersonas.js';
@@ -532,7 +533,7 @@ export class GamesManager {
 
   driveUc(): void {
     const token = ++this.ucToken;
-    void (async () => {
+    guardAsync('uc-drive', (async () => {
       const room = this.uc;
       while (token === this.ucToken && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER') {
         // 全真人離線就暫停：AI 不空轉燒 API，本人回來 enter/onReconnect 會恢復驅動。
@@ -570,7 +571,7 @@ export class GamesManager {
           this.broadcastUc();
         }
       }
-    })();
+    })());
   }
 
   private ucPublicLog(room: UcRoom): string {
@@ -764,7 +765,7 @@ export class GamesManager {
 
   driveMp(): void {
     const token = ++this.mpToken;
-    void (async () => {
+    guardAsync('mp-drive', (async () => {
       const room = this.mp;
       while (token === this.mpToken && room.phase === 'PLAYING') {
         if (!this.anyHumanOnline(room)) return;
@@ -804,7 +805,7 @@ export class GamesManager {
         } else return;
         this.broadcastMp();
       }
-    })();
+    })());
   }
 
   private mpSituation(pid: string): string {

@@ -18,6 +18,7 @@ import { AI_PERSONAS, personaById } from './aiPersonas.js';
 import { extractJsonObject, generateAiText } from './gemini.js';
 import { seatedPlayers, livingPlayers, nicknameOf } from './state.js';
 import { roleCanAct } from './roleHandlers.js';
+import { safeLogToken } from './logging.js';
 
 const AI_PREFIX = 'ai:';
 
@@ -2362,7 +2363,7 @@ function recordFallback(type: AiDecisionType, reason: string): void {
   aiUsage.fallbacks += 1;
   aiUsage.fallbackReasons[reason] = (aiUsage.fallbackReasons[reason] ?? 0) + 1;
   // 只寫類型與原因，不寫任何私有資訊。
-  console.warn(`[ai] fallback type=${type} reason=${reason}`);
+  console.warn(`[ai] fallback type=${safeLogToken(type)} reason=${safeLogToken(reason)}`);
 }
 
 /**

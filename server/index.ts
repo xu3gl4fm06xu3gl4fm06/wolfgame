@@ -40,6 +40,7 @@ import { smallNightActors } from './game.js';
 import { GamesManager } from './games.js';
 import { compressedStatic } from './staticCompress.js';
 import { setHubCountsProvider } from './state.js';
+import { logError, logInfo, logWarn, guardAsync, sanitizeLogText } from './logging.js';
 
 interface SocketData {
   playerId?: string;
@@ -77,25 +78,27 @@ let banSaveQueued = false;
 function persistBan(): void {
   if (banSaveQueued) return;
   banSaveQueued = true;
-  void (async () => {
+  guardAsync('ban-store-save', (async () => {
     try {
       await banStore.save(bannedIpList());
     } catch (e) {
-      console.error('[bucktooth] 永久黑名單寫入失敗（記憶體封鎖仍生效）:', e instanceof Error ? e.message : String(e));
+      logError('ban-store-save', e); // 記憶體封鎖仍生效（fail-closed）
     } finally {
       banSaveQueued = false;
     }
-  })();
+  })());
 }
 
 // 啟動即載入外部永久名單，讓 Render Free 重啟後舊 Ban 依舊有效。
-void (async () => {
+// BQ：listen 前先等載入 settle（fetch 自帶 8 秒逾時），避免 health 已回 ok、
+// 流量已進來、但封鎖名單還沒載入的空窗；載入失敗仍啟動（降級），log 留 stack。
+const banLoadPromise = (async () => {
   try {
     const ips = await banStore.load();
     loadBannedIps(ips.filter(isValidIp));
-    if (ips.length) console.log(`[bucktooth] 已載入 ${ips.length} 筆永久黑名單`);
+    if (ips.length) logInfo('ban-store', `已載入 ${ips.length} 筆永久黑名單`);
   } catch (e) {
-    console.error('[bucktooth] 永久黑名單載入失敗（不誤放行既有封鎖）:', e instanceof Error ? e.message : String(e));
+    logError('ban-store-load', e); // 不誤放行既有記憶體封鎖
   }
 })();
 
@@ -221,7 +224,14 @@ app.post('/api/logout', (req, res) => {
   res.status(200).json({ ok: true });
 });
 
-app.get('/api/health', (_req, res) => { res.status(200).json({ ok: true }); });
+// 健康檢查（Render healthCheckPath）：極輕量、不查外部依賴、不洩漏內部狀態；
+// 只回 ok + uptime（方便從外部判斷是否一直重啟）。關機中回 503 讓平台停止導流。
+let shuttingDown = false;
+app.get('/api/health', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (shuttingDown) { res.status(503).json({ ok: false }); return; }
+  res.status(200).json({ ok: true, uptime_s: Math.floor(process.uptime()) });
+});
 
 if (IS_PROD) {
   // 快取分級：Vite hashed assets 內容不變可永久快取；BGM 檔名固定但內容
@@ -384,7 +394,10 @@ const AI_DELAY_SCALE = !IS_PROD
   : 1;
 
 function later(fn: () => void, ms: number): void {
-  const t = setTimeout(() => { aiTimers.delete(t); fn(); }, ms * AI_DELAY_SCALE);
+  const t = setTimeout(() => {
+    aiTimers.delete(t);
+    try { fn(); } catch (err) { logError('ai-timer', err); }
+  }, ms * AI_DELAY_SCALE);
   aiTimers.add(t);
 }
 
@@ -431,7 +444,7 @@ function maybeAiDiscussSpeak(pid: string, delayMs: number): void {
     smallDiscussLastLineAt + 1500 - now, 0);
   smallDiscussPending.add(pid);
   later(() => {
-    void (async () => {
+    guardAsync('ai-drive', (async () => {
       try {
         const cur = getState();
         if (cur.phase !== 'SMALL_DISCUSS' || !isAiDriven(cur, pid)) return;
@@ -452,7 +465,7 @@ function maybeAiDiscussSpeak(pid: string, delayMs: number): void {
       } finally {
         smallDiscussPending.delete(pid);
       }
-    })();
+    })());
   }, wait);
 }
 
@@ -488,7 +501,7 @@ function driveAi(phase: Phase): void {
     const speaker = state.currentSpeakerId;
     if (!isAiDriven(state, speaker)) return;
     guard(() => {
-      void (async () => {
+      guardAsync('ai-drive', (async () => {
         const cur = getState();
         const who = cur.currentSpeakerId;
         if (!who || !isAiDriven(cur, who)) return;
@@ -529,7 +542,7 @@ function driveAi(phase: Phase): void {
           if (cur2.phaseToken !== token || cur2.currentSpeakerId !== who) return;
           engine.apply({ type: cur2.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
         }, readMs);
-      })();
+      })());
     }, 900 + Math.floor(Math.random() * 900));
     return;
   }
@@ -541,7 +554,7 @@ function driveAi(phase: Phase): void {
       .filter((pid) => isAiDriven(state, pid) && !(pid in state.votes));
     voters.forEach((pid, i) => {
       guard(() => {
-        void (async () => {
+        guardAsync('ai-drive', (async () => {
           const cur = getState();
           if (pid in cur.votes) return;
           const decision = await aiDecide(cur, pid, 'vote');
@@ -551,7 +564,7 @@ function driveAi(phase: Phase): void {
             ? { type: 'PK_VOTE', voterId: pid, targetId: seatIdByIndex(now, decision.voteSeat) }
             : { type: 'VOTE', voterId: pid, targetId: seatIdByIndex(now, decision.voteSeat) });
           engine.onActionComplete();
-        })();
+        })());
       }, 700 + i * 420);
     });
     return;
@@ -562,14 +575,14 @@ function driveAi(phase: Phase): void {
     const shooter = state.hunterPending;
     if (!isAiDriven(state, shooter)) return;
     guard(() => {
-      void (async () => {
+      guardAsync('ai-drive', (async () => {
         const cur = getState();
         if (cur.hunterPending !== shooter) return;
         const decision = await aiDecide(cur, shooter!, 'hunter');
         const now = getState();
         if (now.hunterPending !== shooter) return;
         engine.apply({ type: 'HUNTER_SHOOT', shooterId: shooter!, targetId: seatIdByIndex(now, decision.targetSeat) });
-      })();
+      })());
     }, 900);
     return;
   }
@@ -579,7 +592,7 @@ function driveAi(phase: Phase): void {
     const actors = smallNightActors(state).filter((pid) => isAiDriven(state, pid));
     if (actors.length === 0) return;
     guard(() => {
-      void (async () => {
+      guardAsync('ai-drive', (async () => {
         for (const pid of actors) {
           const cur = getState();
           if (cur.phase !== 'SMALL_NIGHT' || cur.phaseToken !== token) return;
@@ -597,7 +610,7 @@ function driveAi(phase: Phase): void {
             centerIndexes: decision.centerIndexes ?? undefined,
           });
         }
-      })();
+      })());
     }, 800);
     return;
   }
@@ -620,7 +633,7 @@ function driveAi(phase: Phase): void {
     .filter((pid) => isAiDriven(state, pid) && aiShouldActNow(state, pid));
   if (actors.length === 0) return;
   guard(() => {
-    void (async () => {
+    guardAsync('ai-drive', (async () => {
       for (const pid of actors) {
         const cur = getState();
         if (cur.phase !== phase || cur.phaseToken !== token) return;
@@ -661,7 +674,7 @@ function driveAi(phase: Phase): void {
         });
         engine.onActionComplete();
       }
-    })();
+    })());
   }, 700);
 }
 
@@ -692,7 +705,8 @@ function scheduleIdleTimer(): void {
   cancelIdleTimer();
   idleTimer = setTimeout(() => {
     idleTimer = null;
-    if (!anySeatedOnline()) hardResetRoom('idle_reset');
+    try { if (!anySeatedOnline()) hardResetRoom('idle_reset'); }
+    catch (err) { logError('idle-timer', err); }
   }, IDLE_RESET_MS);
 }
 
@@ -708,6 +722,7 @@ function scheduleSeatTtl(playerId: string, phase: Phase): void {
   const seat = findSeatByPlayerId(getState(), playerId);
   if (!seat || seat.online) return;
   const timer = setTimeout(() => {
+   try {
     seatTtlTimers.delete(playerId);
     const s = getState();
     const target = findSeatByPlayerId(s, playerId);
@@ -718,6 +733,7 @@ function scheduleSeatTtl(playerId: string, phase: Phase): void {
     clearSeatTtl(playerId as string);
     broadcaster.broadcast();
     maybeScheduleIdle();
+   } catch (err) { logError('seat-ttl-timer', err); }
   }, WAITING_SEAT_TTL_MS);
   seatTtlTimers.set(playerId, timer);
 }
@@ -766,8 +782,10 @@ function hardResetRoom(reason: 'host_closed' | 'idle_reset'): void {
   // 讓 client 有時間收到 room_closed 並清 cookie，再切斷連線。
   disconnectTimer = setTimeout(() => {
     disconnectTimer = null;
-    const ids = [...io.sockets.sockets.keys()];
-    for (const id of ids) io.sockets.sockets.get(id)?.disconnect(true);
+    try {
+      const ids = [...io.sockets.sockets.keys()];
+      for (const id of ids) io.sockets.sockets.get(id)?.disconnect(true);
+    } catch (err) { logError('disconnect-timer', err); }
   }, 200);
 }
 
@@ -814,12 +832,14 @@ function scheduleSpeakerGrace(playerId: string): void {
   cancelSpeakerGrace(playerId);
   const token = state.phaseToken;
   const timer = setTimeout(() => {
+   try {
     speakerGraceTimers.delete(playerId);
     const cur = getState();
     if (cur.currentSpeakerId !== playerId) return;
     if (cur.phaseToken !== token) return;
     if (cur.phase !== 'DAY_SPEECH' && cur.phase !== 'LAST_WORDS') return;
     engine.apply({ type: cur.phase === 'LAST_WORDS' ? 'LAST_WORDS_NEXT' : 'SPEECH_NEXT' });
+   } catch (err) { logError('speaker-grace-timer', err); }
   }, 8000);
   speakerGraceTimers.set(playerId, timer);
 }
@@ -994,7 +1014,7 @@ io.on('connection', (socket) => {
   const on = (ev: string, fn: (...args: any[]) => void): void => {
     socket.on(ev as Parameters<typeof socket.on>[0], (...args: any[]) => {
       try { fn(...args); } catch (err) {
-        console.error(`[wolfgame] socket event ${ev} 未預期錯誤 (已攔截):`, err instanceof Error ? err.message : String(err));
+        logError(`socket:${ev}`, err); // 已攔截，服務繼續
       }
     });
   };
@@ -1852,24 +1872,74 @@ io.on('connection', (socket) => {
   });
 });
 
-// 最後防線：單一 socket listener 的未預期例外不得讓整個 Node process 崩潰。
-// 真正原因仍應修掉（見各 handler 的 safeAck），這裡只避免「一個惡意/畸形封包打掛全站」。
-process.on('uncaughtException', (err) => {
-  console.error('[wolfgame] uncaughtException (已攔截，服務繼續):', err?.message ?? String(err));
-});
-process.on('unhandledRejection', (err) => {
-  console.error('[wolfgame] unhandledRejection (已攔截，服務繼續):', err instanceof Error ? err.message : String(err));
+// Express 錯誤處理（必須在所有 route 之後）：先前沒有這層，body 解析失敗
+// （畸形 JSON／超過 16kb）與 sendFile 失敗走 Express 預設 HTML 錯誤頁，
+// dev 還會把 stack 印給用戶端。改回固定 JSON、不洩漏細節；
+// 用戶端錯誤（4xx）只記 warn（method+path，不含 query，避免敏感參數進 log），
+// 伺服器錯誤記完整 stack。
+app.use((err: unknown, req: import('express').Request, res: import('express').Response, next: import('express').NextFunction) => {
+  const e = err as { status?: unknown; statusCode?: unknown; type?: unknown };
+  const rawStatus = typeof e?.status === 'number' ? e.status
+    : typeof e?.statusCode === 'number' ? e.statusCode : 500;
+  const status = rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
+  if (res.headersSent) { next(err); return; }
+  if (status < 500) {
+    logWarn('http', `${req.method} ${sanitizeLogText(req.path, 200)} -> ${status}`);
+    res.status(status).json({ code: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'BAD_REQUEST', message: '請求格式不正確' });
+    return;
+  }
+  logError('http', err);
+  res.status(500).json({ code: 'INTERNAL', message: '伺服器錯誤' });
 });
 
-httpServer.listen(PORT, '0.0.0.0', () => {
-  const addr = httpServer.address();
-  const actualPort = addr && typeof addr === 'object' ? addr.port : PORT;
-  console.log(`[wolfgame] listening on 0.0.0.0:${actualPort} (${IS_PROD ? 'production' : 'development'}) ai_keys=${geminiKeyCount()}`);
-  // 啟動自我檢測：打一次最小 Gemini 請求，只 log 成功/失敗原因（不 log 金鑰），
-  // 避免 AI 全部走備援卻沒人發現。失敗原因由 gemini.ts 的 [ai] gemini fail 行顯示。
-  if (geminiKeyCount() > 0) {
-    void generateAiText('Reply with OK only.', 'ping', { maxOutputTokens: 256, thinkingBudget: 0 })
-      .then((r) => console.log(`[ai] gemini ping ${r ? 'ok' : 'fail'}`))
-      .catch(() => console.log('[ai] gemini ping fail'));
-  }
+// 最後防線：單一 socket listener 的未預期例外不得讓整個 Node process 崩潰。
+// 真正原因仍應修掉（見各 handler 的 safeAck），這裡只避免「一個惡意/畸形封包打掛全站」。
+// BQ：改記完整 stack（脫敏後），否則線上出事只剩一句 message 無法定位。
+process.on('uncaughtException', (err) => { logError('uncaughtException', err); });
+process.on('unhandledRejection', (err) => { logError('unhandledRejection', err); });
+
+// HTTP 層錯誤：listen 失敗（EADDRINUSE 等）要明確 log 並以非 0 結束，
+// 讓平台知道啟動失敗、重啟，而不是掛著假裝活著；畸形請求（clientError）
+// 只記代號並回 400 斷線，不把原始請求內容寫進 log。
+httpServer.on('error', (err) => {
+  logError('http-server', err);
+  if (!httpServer.listening) process.exit(1);
 });
+httpServer.on('clientError', (err, socket) => {
+  logWarn('http-clientError', `code=${(err as { code?: string }).code ?? 'unknown'}`);
+  if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+  else socket.destroy();
+});
+
+// 優雅關機（Render 部署/重啟送 SIGTERM）：先讓 health 回 503 停止導流，
+// 停上帝與計時器、斷開 socket、關 HTTP；5 秒未關完強制結束，避免卡住部署。
+function gracefulShutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  logInfo('shutdown', `收到 ${signal}，開始優雅關機`);
+  try { engine.stop(); } catch (err) { logError('shutdown', err); }
+  try { clearAllTimers(); } catch (err) { logError('shutdown', err); }
+  const force = setTimeout(() => process.exit(0), 5000);
+  force.unref();
+  try { io.disconnectSockets(true); } catch (err) { logError('shutdown', err); }
+  httpServer.close(() => process.exit(0));
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+// 等永久黑名單載入 settle 後才 listen（見 banLoadPromise 註解）。
+guardAsync('startup', banLoadPromise.then(() => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    const addr = httpServer.address();
+    const actualPort = addr && typeof addr === 'object' ? addr.port : PORT;
+    // 測試 helper 靠這行解析實際埠，格式不可改。
+    console.log(`[wolfgame] listening on 0.0.0.0:${actualPort} (${IS_PROD ? 'production' : 'development'}) ai_keys=${geminiKeyCount()}`);
+    // 啟動自我檢測：打一次最小 Gemini 請求，只 log 成功/失敗原因（不 log 金鑰），
+    // 避免 AI 全部走備援卻沒人發現。失敗原因由 gemini.ts 的 [ai] gemini fail 行顯示。
+    if (geminiKeyCount() > 0) {
+      void generateAiText('Reply with OK only.', 'ping', { maxOutputTokens: 256, thinkingBudget: 0 })
+        .then((r) => logInfo('ai', `gemini ping ${r ? 'ok' : 'fail'}`))
+        .catch(() => logWarn('ai', 'gemini ping fail'));
+    }
+  });
+}));

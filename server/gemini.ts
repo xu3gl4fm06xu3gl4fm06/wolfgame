@@ -14,6 +14,8 @@
 //   不再每個 AI 決策都重打 2 次＋等 pace/退避（額度耗盡時每決策卡 ~9.5 秒、
 //   還多燒呼叫）。429 尊重 Retry-After：太長就不做立即重試、直接進冷卻。
 
+import { safeLogToken } from './logging.js';
+
 const MODEL = 'gemini-3.1-flash-lite';
 const ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`;
 
@@ -73,7 +75,7 @@ export function setGeminiTimingForTest(t: Partial<GeminiTiming> | null): void {
 function startCooldown(ms: number, reason: string): void {
   cooldownUntil = Date.now() + ms;
   cooldownReason = reason;
-  console.warn(`[ai] gemini cooldown reason=${reason} ms=${ms}`);
+  console.warn(`[ai] gemini cooldown reason=${safeLogToken(reason)} ms=${ms}`);
 }
 
 /** 解析 Retry-After（秒數或 HTTP 日期）；無/不合法回 0。 */
@@ -162,7 +164,7 @@ export async function generateAiText(
   const ks = keys();
   if (ks.length === 0) { console.warn('[ai] gemini fail reason=no_key'); return null; }
   if (Date.now() < cooldownUntil) {
-    console.warn(`[ai] gemini fail reason=cooldown_${cooldownReason} retry_in_ms=${cooldownUntil - Date.now()}`);
+    console.warn(`[ai] gemini fail reason=cooldown_${safeLogToken(cooldownReason)} retry_in_ms=${cooldownUntil - Date.now()}`);
     return null;
   }
   const json = opts.json === true;
@@ -205,9 +207,9 @@ export async function generateAiText(
           const data = (await res.json()) as GeminiResponse;
           const text = data.candidates?.[0]?.content?.parts?.filter((p) => !p.thought).map((p) => p.text ?? '').join('') ?? '';
           const finish = data.candidates?.[0]?.finishReason;
-          if (finish && finish !== 'STOP') console.warn(`[ai] gemini finish=${finish} len=${text.length}`);
+          if (finish && finish !== 'STOP') console.warn(`[ai] gemini finish=${safeLogToken(finish)} len=${text.length}`);
           const cleaned = clean(text, json);
-          if (!cleaned) console.warn(`[ai] gemini fail reason=empty_response finish=${data.candidates?.[0]?.finishReason ?? 'none'}`);
+          if (!cleaned) console.warn(`[ai] gemini fail reason=empty_response finish=${safeLogToken(data.candidates?.[0]?.finishReason ?? 'none')}`);
           return cleaned;
         } catch {
           console.warn('[ai] gemini fail reason=bad_response_json');

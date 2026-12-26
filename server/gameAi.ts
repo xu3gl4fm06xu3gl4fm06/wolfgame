@@ -2,6 +2,7 @@
 // 備援觸發一律 log（只寫遊戲與原因，不寫私有資訊）。
 import { extractJsonObject, generateAiText} from './gemini.js';
 import { personaById} from './aiPersonas.js';
+import { safeLogToken } from './logging.js';
 
 export type GameAiModelFn = (system: string, user: string) => Promise<string | null>;
 let testModel: GameAiModelFn | null = null;
@@ -64,17 +65,17 @@ raw = null;
 }
 if (!raw) {
 fallbackCount += 1;
-console.warn(`[game-ai] fallback game=${game} reason=no_model`);
+console.warn(`[game-ai] fallback game=${safeLogToken(game)} reason=no_model`);
 return null;
 }
 const parsed = extractJsonObject(raw);
 if (parsed) return parsed;
 fallbackCount += 1;
-console.warn(`[game-ai] fallback game=${game} reason=parse_error`);
+console.warn(`[game-ai] fallback game=${safeLogToken(game)} reason=parse_error`);
 return null;
 }
 
 export function logGameAiFallback(game: string, reason: string): void {
 fallbackCount += 1;
-console.warn(`[game-ai] fallback game=${game} reason=${reason}`);
+console.warn(`[game-ai] fallback game=${safeLogToken(game)} reason=${safeLogToken(reason)}`);
 }
