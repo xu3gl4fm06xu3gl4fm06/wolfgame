@@ -1061,7 +1061,9 @@ io.on('connection', (socket) => {
         return;
       }
       setSession(pid, pid, nick);
-      socket.emit('joined', { playerId: pid, nickname: nick, resumed });
+      // DT：告知本人小遊戲入座狀態。非入座者不再收 uc/mp state，
+      // 前端據此清掉離座/寬限逾時後殘留的小遊戲畫面。
+      socket.emit('joined', { playerId: pid, nickname: nick, resumed, miniSeats: games.seatedGames(pid) });
       replyAck(ack, { ok: true });
       games.sendStatesTo(socket.id, pid);
       // 已入座者接下來的 broadcast 就包含自己，不再先單點送一份全量 state
@@ -1111,7 +1113,7 @@ io.on('connection', (socket) => {
     // V46：全量投影不便宜，per-player 節流防洗版（正常重連/刷新不受影響）。
     if (socket.data.playerId && !throttled(lastChatByPlayer, `state:${socket.data.playerId}`, 250)) {
       emitStateTo(socket.id, socket.data.playerId);
-      // BE：小遊戲 patch base 對不上也走這條，一併全量校準 uc/mp 並重置 diff 快取。
+      // BE/DT：小遊戲 patch base 對不上也走這條；只全量校準本人有座位的那款。
       games.sendStatesTo(socket.id, socket.data.playerId);
     }
   });
@@ -1538,10 +1540,11 @@ io.on('connection', (socket) => {
 
   on('chat_dead', g('chat_dead', ({ playerId }, data) => {
     const state = getState();
-    // V4 資安修正：死者頻道也要節流，避免單一死者洗版放大廣播。
-    if (throttled(lastChatByPlayer, playerId, 1000)) return;
     const allowed = assertDeadChatAllowed(state, playerId);
     if (!allowed.ok) { socket.emit('error', { code: allowed.code!, message: allowed.message! }); return; }
+    // V4 資安修正：死者頻道也要節流，避免單一死者洗版放大廣播。
+    // DU：先權限後節流（被拒不消耗額度），且與幽靈頻道分開計。
+    if (throttled(lastChatByPlayer, `dead:${playerId}`, 1000)) return;
     const msg: ChatMessage = {
       channel: 'dead_chat', senderId: playerId, nickname: nicknameOf(state, playerId),
       text: data.text, ts: Date.now(),
@@ -1821,12 +1824,12 @@ io.on('connection', (socket) => {
   // ghost_reply 協定無 ack，沿用 on + g（validatePayload + NO_SESSION）。
   on('ghost_reply', g('ghost_reply', ({ playerId }, data) => {
     const state = getState();
-    if (throttled(lastChatByPlayer, playerId, 1000)) return;
     const allowed = assertGhostChatAllowed(state, playerId);
     if (!allowed.ok) {
       socket.emit('error', { code: allowed.code!, message: allowed.message! });
       return;
     }
+    if (throttled(lastChatByPlayer, `ghost:${playerId}`, 1000)) return; // DU：先權限後節流、頻道分開計
     const pair = state.ghostPair;
     if (!pair) return; // helper 已擋，此為防禦性檢查
     const msg: ChatMessage = {
@@ -1874,7 +1877,7 @@ io.on('connection', (socket) => {
   on('mp_build', mini((pid, _n, p) => games.mpBuildHouse(pid, Number(p.tileIndex))));
   on('mp_end_turn', mini((pid) => games.mpEndTurn(pid)));
   on('mp_jail_choice', mini((pid, _n, p) => games.mpJail(pid, p.choice)));
-  on('mp_chat', mini((pid, _n, p) => games.mpChat(pid, String(p.text ?? ''))));
+  on('mp_chat', mini((pid, _n, p) => games.mpChat(pid, typeof p.text === 'string' ? p.text : ''))); // DU：型別不對不轉字串進聊天
   on('mp_kick', mini((pid, _n, p) => games.mpKick(pid, String(p.playerId ?? ''))));
   on('mp_close', mini((pid) => games.mpClose(pid)));
   on('mp_reset', mini((pid) => games.mpReset(pid)));

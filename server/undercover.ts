@@ -101,6 +101,20 @@ const UC_SIMP_TO_TRAD: Record<string, string> = Object.fromEntries(
 /** 描述含自己的詞視為違規（直接說出詞）。先去掉空白與標點再比對，
  *  避免「珍 珠 奶 茶」「珍、珠、奶、茶」拆字繞過；
  *  DM 再補：NFKC 正規化、簡體字對照、整詞倒著寫（「茶奶珠珍」）也算。 */
+/** DU：文字是否明示自己的詞（拆字/簡體/倒寫都算），describe 與聊天共用。 */
+export function ucTextLeaksOwnWord(room: UcRoom, playerId: string, text: string): boolean {
+  const word = room.words[playerId];
+  if (!word) return false;
+  const strip = (x: string) => [...x.normalize('NFKC')]
+    .map((ch) => UC_SIMP_TO_TRAD[ch] ?? ch)
+    .join('')
+    .replace(/[^\p{L}\p{N}]/gu, '');
+  const stripped = strip(text);
+  const w = strip(word);
+  if (w && stripped.includes(w)) return true;
+  return w.length > 1 && stripped.includes([...w].reverse().join(''));
+}
+
 export function ucDescribeValid(room: UcRoom, playerId: string, text: string): boolean {
   const t = text.trim();
   if (!t || t.length > 80) return false;
@@ -109,19 +123,7 @@ export function ucDescribeValid(room: UcRoom, playerId: string, text: string): b
   if (/[\u0000-\u001F\u007F\u202A-\u202E\u2066-\u2069]/.test(t)) return false;
   // 只有零寬字元/標點的描述畫面上是空白，視同無效（模型與真人都擋）。
   if (!/[\p{L}\p{N}]/u.test(t)) return false;
-  const word = room.words[playerId];
-  if (word) {
-    // 只留文字/數字再比對：拆字加標點、表情、零寬字元都算說出詞。
-    const strip = (x: string) => [...x.normalize('NFKC')]
-      .map((ch) => UC_SIMP_TO_TRAD[ch] ?? ch)
-      .join('')
-      .replace(/[^\p{L}\p{N}]/gu, '');
-    const stripped = strip(t);
-    const w = strip(word);
-    if (stripped.includes(w)) return false;
-    // 整詞倒寫也是明示（單字詞倒寫即原字，已在上面擋）。
-    if (w.length > 1 && stripped.includes([...w].reverse().join(''))) return false;
-  }
+  if (ucTextLeaksOwnWord(room, playerId, t)) return false;
   return true;
 }
 

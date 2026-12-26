@@ -116,7 +116,7 @@ export default function MiniShell(props: Props) {
           ) : messages.map((m, i) => {
             if (m.system) {
               return (
-                <div className="feed-system" key={`${m.ts}-${i}`}>
+                <div className="feed-system" key={m.id ?? `${m.ts}-${i}`}>
                   <span>{m.text}</span>
                   <time>{formatClock(m.ts)}</time>
                 </div>
@@ -124,7 +124,7 @@ export default function MiniShell(props: Props) {
             }
             const mine = m.senderId === selfId;
             return (
-              <div className={cls('feed-row', mine && 'feed-mine')} key={`${m.ts}-${i}`}>
+              <div className={cls('feed-row', mine && 'feed-mine')} key={m.id ?? `${m.ts}-${i}`}>
                 {!mine && (
                   <span className="feed-avatar">
                     <PlayerAvatar size={38} seed={(m.senderId ? seatIndex.get(m.senderId) : undefined) ?? m.nickname ?? m.senderId} />

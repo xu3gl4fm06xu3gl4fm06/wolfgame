@@ -323,6 +323,14 @@ function isObj(v: unknown): v is Record<string, unknown> {
 function isStr(v: unknown, max: number): boolean {
   return typeof v === 'string' && v.length <= max;
 }
+/** DU：聊天/發言文字清理。trim 後不可空；擋控制字元（含換行偽造公告）、
+ *  bidi 覆寫與零寬字元（顯示欺騙），比照暱稱/討論題目。合法回清理後文字。 */
+export function sanitizeChatText(raw: unknown, max: number): string | null {
+  if (typeof raw !== 'string' || raw.length > max) return null;
+  if (/[\u0000-\u001F\u007F\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/.test(raw)) return null;
+  const text = raw.trim();
+  return text.length > 0 ? text : null;
+}
 function isMetaOk(d: Record<string, unknown>): boolean {
   return typeof d.phase === 'string' && PHASES.includes(d.phase as Phase)
     && Number.isInteger(d.round) && (d.round as number) >= 0
@@ -407,8 +415,9 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
     }
     case 'speak': {
       if (!isMetaOk(d)) return { ok: false, reason: '缺少或錯誤的 phase/round/phaseToken' };
-      if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '發言長度不合法（上限 500 字）' };
-      return { ok: true, value: d };
+      const text = sanitizeChatText(d.text, MAX_MESSAGE);
+      if (text === null) return { ok: false, reason: '發言不可空白或含控制字元（上限 500 字）' };
+      return { ok: true, value: { ...d, text } };
     }
     case 'end_speech': {
       if (!isMetaOk(d)) return { ok: false, reason: '缺少或錯誤的 phase/round/phaseToken' };
@@ -425,14 +434,16 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
       return { ok: true, value: d };
     }
     case 'chat_dead': {
-      if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
-      return { ok: true, value: d };
+      const text = sanitizeChatText(d.text, MAX_MESSAGE);
+      if (text === null) return { ok: false, reason: '訊息不可空白或含控制字元（上限 500 字）' };
+      return { ok: true, value: { ...d, text } };
     }
     // ---- 第三階段（v3）：大廳聊天／幽靈私聊／幽靈發起 ----
     // 白名單務必齊全，漏了會被「未知事件」靜默丟棄（既有的 stand/reset_game 踩過）。
     case 'chat_lobby': {
-      if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
-      return { ok: true, value: d };
+      const text = sanitizeChatText(d.text, MAX_MESSAGE);
+      if (text === null) return { ok: false, reason: '訊息不可空白或含控制字元（上限 500 字）' };
+      return { ok: true, value: { ...d, text } };
     }
     case 'ghost_talk': {
       // 指定一名已出局玩家的 playerId（角色／階段／目標存活性由 index.ts 的 skillHandler 驗證）。
@@ -442,8 +453,9 @@ export function validatePayload(event: string, data: unknown): { ok: boolean; va
       return { ok: true, value: d };
     }
     case 'ghost_reply': {
-      if (!isStr(d.text, MAX_MESSAGE)) return { ok: false, reason: '訊息長度不合法（上限 500 字）' };
-      return { ok: true, value: d };
+      const text = sanitizeChatText(d.text, MAX_MESSAGE);
+      if (text === null) return { ok: false, reason: '訊息不可空白或含控制字元（上限 500 字）' };
+      return { ok: true, value: { ...d, text } };
     }
     case 'set_presence': {
       if (!['hub', 'wolf', 'undercover', 'monopoly'].includes(d.location as string)) return { ok: false, reason: 'location 不合法' };

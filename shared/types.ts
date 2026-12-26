@@ -620,7 +620,7 @@ export interface GameOverPayload {
 }
 
 export interface ServerToClientEvents {
-  joined: (p: { playerId: string; nickname: string; resumed: boolean }) => void;
+  joined: (p: { playerId: string; nickname: string; resumed: boolean; miniSeats?: { undercover: boolean; monopoly: boolean } }) => void;
   join_failed: (p: ErrorPayload) => void;
   room_closed: (p: RoomClosedPayload) => void;
   kicked: (p: KickedPayload) => void;

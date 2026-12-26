@@ -99,7 +99,11 @@ export function assertDeadChatAllowed(state: RoomState, playerId: string): { ok:
  * 需有 session（withGuard 已保證 playerId 存在）；alive 與否不重要（WAITING 尚未發牌）。
  */
 export function assertLobbyChatAllowed(state: RoomState, playerId: string): { ok: boolean; code?: string; message?: string } {
-  void playerId; // 身分已由 withGuard 的 NO_SESSION 檢查把關
+  // DU：僅已入座者可聊。舊版只查 phase，登入後停在遊戲選擇頁（未入座）
+  // 也能往狼人殺大廳/結算灌訊息，暱稱還查不到座位顯示成空。
+  if (!state.seats.some((x) => x.playerId === playerId)) {
+    return { ok: false, code: 'LOBBY_CHAT_CLOSED', message: '入座後才可使用大廳聊天' };
+  }
   // CO：結算（GAME_OVER）也開放同一頻道聊結果，比照小遊戲結算可聊天；
   // 訊息在回大廳（RESET_GAME clearAllChat）時清空，不帶進下一局。
   if (state.phase !== 'WAITING' && state.phase !== 'GAME_OVER') {

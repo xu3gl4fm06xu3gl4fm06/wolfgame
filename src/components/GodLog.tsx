@@ -31,7 +31,7 @@ export default function GodLog({ state }: Props) {
           <p className="log-empty">尚無公告，等待遊戲開始。</p>
         )}
         {announcements.map((m, i) => (
-          <div className={cls('log-row', 'log-system_log')} key={`${m.ts}-${m.senderId ?? 'sys'}-${i}`}>
+          <div className={cls('log-row', 'log-system_log')} key={m.id ?? `${m.ts}-${m.senderId ?? 'sys'}-${i}`}>
             <span className="log-time">{formatClock(m.ts)}</span>
             <span className="log-tag">[{CHANNEL_LABELS[m.channel]}]</span>
             <span className="log-text">{m.text}</span>

@@ -3120,3 +3120,6 @@ a:focus-visible, summary:focus-visible, [tabindex]:focus-visible {
   /* 320＋主題鈕＋關房最擠組合：收輪次那截，保階段＋倒數兩行不變三行。 */
   .view-game .chatroom-head:has(.theme-btn) .chatroom-status > span:first-of-type { display: none; }
 }
+
+/* DU：長 token/長暱稱在公告、暱稱、幽靈列、toast 不可撐破版面 */
+.feed-system, .feed-nick, .chat-row, .toast, .hub-notice { overflow-wrap: anywhere; min-width: 0; }

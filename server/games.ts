@@ -10,7 +10,7 @@ import { gameAiDecideJson, isMiniAi, logGameAiFallback } from './gameAi.js';
 import { ucFallbackDescribe, ucFallbackVote, mpFallbackBuy, mpFallbackBuild, mpFallbackJail } from './miniFallback.js';
 import {
   createUcRoom, ucApplyDescribe, ucApplyVote, ucCanStart, ucCurrentSpeaker,
-  ucDescribeValid, ucProject, ucStart, ucVoteTargets, UC_MAX, type UcRoom,
+  ucDescribeValid, ucProject, ucStart, ucTextLeaksOwnWord, ucVoteTargets, UC_MAX, type UcRoom,
 } from './undercover.js';
 import {
   createMpRoom, mpBuild, mpBuildableTiles, mpBuy, mpCanStart, mpCurrentId,
@@ -117,11 +117,21 @@ export class GamesManager {
   }
   private broadcastMini<S extends UcPublicState | MpPublicState>(
     cache: Map<string, DiffCache>, fullEvent: 'uc_state' | 'mp_state',
-    patchEvent: 'uc_state_patch' | 'mp_state_patch', project: (pid: string) => S,
+    patchEvent: 'uc_state_patch' | 'mp_state_patch', room: UcRoom | MpRoom,
+    project: (pid: string) => S,
   ): void {
+    // DT 投影收斂：只有該房入座真人收得到 state/patch。舊版送給所有登入者，
+    // 在 hub／狼人殺／另一款小遊戲的人也持續收到座位、聊天、描述、資產等
+    // 房內內容（uc 不含他人詞，但仍是房內資訊）。非入座者同時清掉 diff
+    // 快取：之後入座第一份必為全量，不會拿舊 base 套 patch 到殘留畫面。
+    const seated = new Set(room.seats.filter((x) => !x.isAi).map((x) => x.playerId));
     const live = new Set<string>();
     for (const [pid, sids] of this.deps.getSocketIds()) {
       if (sids.size === 0) continue;
+      if (!seated.has(pid)) {
+        for (const sid of sids) cache.delete(sid);
+        continue;
+      }
       const projected = project(pid);
       for (const sid of sids) {
         live.add(sid);
@@ -135,17 +145,32 @@ export class GamesManager {
     for (const sid of cache.keys()) if (!live.has(sid)) cache.delete(sid);
   }
   broadcastUc(): void {
-    this.broadcastMini(this.ucCache, 'uc_state', 'uc_state_patch', (pid) => ucProject(this.uc, pid));
+    this.broadcastMini(this.ucCache, 'uc_state', 'uc_state_patch', this.uc, (pid) => ucProject(this.uc, pid));
     this.deps.broadcastWolf();
   }
   broadcastMp(): void {
-    this.broadcastMini(this.mpCache, 'mp_state', 'mp_state_patch', (pid) => mpProject(this.mp, pid));
+    this.broadcastMini(this.mpCache, 'mp_state', 'mp_state_patch', this.mp, (pid) => mpProject(this.mp, pid));
     this.deps.broadcastWolf();
   }
-  /** 單點全量校準（join/重連/request_state）：永遠全量並重置該連線 diff 快取。 */
+  /**
+   * 單點全量校準（join/重連/request_state）：只送本人有座位的那款，
+   * 並重置該連線 diff 快取。非入座者不送（DT），hub 人數走狼人殺投影
+   * 的 hubCounts，不需要小遊戲全量。
+   */
   sendStatesTo(socketId: string, playerId: string): void {
-    this.sendMiniFull(this.ucCache, 'uc_state', socketId, playerId, ucProject(this.uc, playerId));
-    this.sendMiniFull(this.mpCache, 'mp_state', socketId, playerId, mpProject(this.mp, playerId));
+    if (this.seatOf(this.uc, playerId)) {
+      this.sendMiniFull(this.ucCache, 'uc_state', socketId, playerId, ucProject(this.uc, playerId));
+    } else this.ucCache.delete(socketId);
+    if (this.seatOf(this.mp, playerId)) {
+      this.sendMiniFull(this.mpCache, 'mp_state', socketId, playerId, mpProject(this.mp, playerId));
+    } else this.mpCache.delete(socketId);
+  }
+  /** 本人目前在兩款小遊戲的入座狀態（joined 告知前端清殘留畫面用）。 */
+  seatedGames(playerId: string): { undercover: boolean; monopoly: boolean } {
+    return {
+      undercover: this.seatOf(this.uc, playerId) !== undefined,
+      monopoly: this.seatOf(this.mp, playerId) !== undefined,
+    };
   }
   hubCounts(selfId: string) {
     const count = (room: UcRoom | MpRoom) => room.phase === 'WAITING'
@@ -316,6 +341,9 @@ export class GamesManager {
         if (other === this.uc) this.broadcastUc(); else this.broadcastMp();
       }
       this.deps.addSocketId(pid, socketId);
+      // DT：入座者這條連線強制全量。離開/被踢/關房時前端會清掉本地 state，
+      // 若只走 diff 且無變動（'none'），重進會停在沒有 state 的畫面。
+      (game === 'undercover' ? this.ucCache : this.mpCache).delete(socketId);
       if (game === 'undercover') { this.broadcastUc(); this.driveUc(); } else { this.broadcastMp(); this.driveMp(); }
       return ok;
     }
@@ -331,6 +359,8 @@ export class GamesManager {
     });
     this.reindex(room);
     this.deps.addSocketId(pid, socketId);
+    // DT：同上，入座第一份必全量（快取可能殘留同 socket 舊座位時期資料）。
+    (game === 'undercover' ? this.ucCache : this.mpCache).delete(socketId);
     this.announce(room, `${nickname} 加入大廳。`);
     if (game === 'undercover') this.broadcastUc(); else this.broadcastMp();
     return ok;
@@ -344,6 +374,8 @@ export class GamesManager {
       this.announce(room, `${seat.nickname} 離開大廳。`);
       this.removeSeat(room, pid);
     } else {
+      // DU：已離線（AI 代打中）重複 leave 不再公告/廣播，防洗版擠掉票型公告。
+      if (!seat.online) return ok;
       // 對局中離開：座位保留、標離線，AI 代打到本人回來；主持移交在線真人。
       seat.online = false;
       this.ensureHost(room);
@@ -434,8 +466,16 @@ export class GamesManager {
   private chat(game: 'undercover' | 'monopoly', pid: string, text: string): void {
     const room = game === 'undercover' ? this.uc : this.mp;
     const seat = this.seatOf(room, pid);
-    const t = String(text ?? '').trim().slice(0, 200);
-    if (!seat || !t) return;
+    // DU：先驗型別/長度再 trim（大字串不燒 CPU）；離線（AI 代打中）不可場外發言；
+    // 控制字元/bidi/零寬比照 describe 與狼人殺聊天擋下（偽造公告/反轉顯示）。
+    if (!seat || !seat.online || typeof text !== 'string' || text.length > 200) return;
+    if (/[\u0000-\u001F\u007F\u200B-\u200D\u202A-\u202E\u2066-\u2069\uFEFF]/.test(text)) return;
+    const t = text.trim();
+    if (!t) return;
+    // DU：臥底對局中聊天不可明示自己的詞，否則繞過 describe 整套防洩檢查
+    // （平民在聊天打自己的詞，臥底立刻知道平民詞）。等待/結算不擋。
+    if (game === 'undercover' && room.phase !== 'WAITING' && room.phase !== 'GAME_OVER'
+      && ucTextLeaksOwnWord(this.uc, pid, t)) return;
     // V46 安全稽核：原本無節流，單一玩家可洗版並放大全量廣播（含狼人殺投影）。
     const now = Date.now();
     if (now - (this.lastChatAt.get(pid) ?? 0) < 1000) return;
@@ -450,12 +490,12 @@ export class GamesManager {
     const cache = game === 'undercover' ? this.ucCache : this.mpCache;
     const cap = game === 'undercover' ? 120 : 160; // 與投影 slice/前端 merge 上限一致
     for (const s of room.seats) {
-      if (s.isAi) continue;
+      if (s.isAi || !s.online) continue; // DU：已離開（AI 代打）不收聊天增量
       for (const sid of this.deps.getSocketIds().get(s.playerId) ?? []) {
         this.deps.io.to(sid).emit(game === 'undercover' ? 'uc_message' : 'mp_message', msg);
         // BE：聊天增量已送達該連線，同步進 diff 快取指紋（上限裁切比照前端 merge），
         // 下一份 patch 的 messagesAppend 就不會把聊天訊息重送一次。
-        // 未入座者沒收到增量、快取不動，之後 broadcast 以 append 補齊。
+        // 未入座者沒收到增量、也沒有快取（DT），入座時全量校準帶歷史。
         const entry = cache.get(sid);
         const key = diffMsgKey(msg);
         if (entry && entry.playerId === s.playerId && key !== null) {

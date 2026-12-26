@@ -166,6 +166,18 @@ export default function App() {
     [setAuth, showToast],
   );
 
+  // DT：非入座者不再收 uc/mp state，離座（離開/被踢/關房/換遊戲/寬限逾時）
+  // 後本地殘留 state 不會再被新投影覆蓋，必須自己清掉，否則重進前會閃舊房
+  // 畫面、patch base 也對不上。重進入座時伺服端強制全量，不怕清太乾淨。
+  const clearMiniState = useCallback((game: 'undercover' | 'monopoly') => {
+    prevHostRef.current[game] = undefined;
+    if (game === 'undercover') {
+      ucRef.current = null; ucSeqRef.current = 0; setUcState(null);
+    } else {
+      mpRef.current = null; mpSeqRef.current = 0; setMpState(null);
+    }
+  }, []);
+
   // 登入：POST /api/login 成功後，等 disconnect 事件再 connect，讓新 handshake 帶上 cookie。
   // 失敗時把訊息丟回 Entry（欄位由 Entry 自己保留，App 不清）。
   const handleLogin = useCallback(
@@ -242,10 +254,10 @@ export default function App() {
 
   const handleLeaveMini = useCallback((game: 'undercover' | 'monopoly') => {
     typedSocket.emit(game === 'undercover' ? 'uc_leave' : 'mp_leave', (ack) => {
-      if (ack?.ok) setView('hub');
+      if (ack?.ok) { clearMiniState(game); setView('hub'); }
       else setErrorMsg(ack?.error?.message ?? '無法離開，請稍後再試');
     });
-  }, []);
+  }, [clearMiniState]);
 
   const handleKickPlayer = useCallback((playerId: string) => {
     typedSocket.emit('kick_player', { playerId }, (ack) => {
@@ -286,7 +298,19 @@ export default function App() {
       // 欄位由 Entry 自己管理，這裡不清空。
     };
 
-    const onJoined = () => {
+    const onJoined = (p: { miniSeats?: { undercover: boolean; monopoly: boolean } }) => {
+      // DT：重連時若小遊戲座位已不在（等待寬限逾時釋座等），清殘留畫面回 hub；
+      // 還在座位的那款緊接著會收到全量校準，不清。
+      if (p?.miniSeats) {
+        if (!p.miniSeats.undercover) {
+          clearMiniState('undercover');
+          if (viewRef.current === 'undercover') setView('hub');
+        }
+        if (!p.miniSeats.monopoly) {
+          clearMiniState('monopoly');
+          if (viewRef.current === 'monopoly') setView('hub');
+        }
+      }
       joinedRef.current = true;
       everJoinedRef.current = true;
       setJoined(true);
@@ -490,12 +514,12 @@ export default function App() {
       checkHostTransfer('monopoly', next.seats, next.selfId, next.seats.some((x) => x.playerId === next.selfId));
     };
     const onMiniClosed = (p: { game: 'undercover' | 'monopoly'; message: string }) => {
-      prevHostRef.current[p.game] = undefined;
+      clearMiniState(p.game);
       if (viewRef.current === p.game) setView('hub');
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message, ts: Date.now() });
     };
     const onMiniKicked = (p: { game: 'undercover' | 'monopoly'; message: string }) => {
-      prevHostRef.current[p.game] = undefined;
+      clearMiniState(p.game);
       if (viewRef.current === p.game) setView('hub');
       showToast({ channel: 'system_log', senderId: null, nickname: '系統', text: p.message, ts: Date.now() });
     };
@@ -613,7 +637,7 @@ export default function App() {
       typedSocket.off('mini_closed', onMiniClosed);
       typedSocket.off('mini_kicked', onMiniKicked);
     };
-  }, [showToast, setAuth, resetToEntry]);
+  }, [showToast, setAuth, resetToEntry, clearMiniState]);
 
   // CJ：重連次數（Socket.IO manager 事件）與瀏覽器離線/恢復。
   // 網路恢復時主動 connect，不等退避計時慢慢爬。
@@ -766,6 +790,9 @@ export default function App() {
             onEnterWolf={() => {
               typedSocket.emit('enter_wolf', (ack) => {
                 if (ack?.ok) {
+                  // DT：進狼人殺已釋放小遊戲等待座位，清殘留；對局中的不動。
+                  if (!ucState || ucState.phase === 'WAITING' || ucState.phase === 'GAME_OVER') clearMiniState('undercover');
+                  if (!mpState || mpState.phase === 'WAITING' || mpState.phase === 'GAME_OVER') clearMiniState('monopoly');
                   enteredWolfRef.current = true; setEnteredWolf(true);
                   setView(stateRef.current?.phase === 'WAITING' ? 'lobby' : 'game');
                 } else {
@@ -775,13 +802,19 @@ export default function App() {
             }}
             onEnterUndercover={() => {
               typedSocket.emit('uc_enter', (ack) => {
-                if (ack?.ok) setView('undercover');
+                if (ack?.ok) {
+                  if (!mpState || mpState.phase === 'WAITING' || mpState.phase === 'GAME_OVER') clearMiniState('monopoly');
+                  setView('undercover');
+                }
                 else showToast({ channel: 'system_log', senderId: null, nickname: '誰是臥底', text: ack?.error?.message ?? '對局進行中', ts: Date.now() });
               });
             }}
             onEnterMonopoly={() => {
               typedSocket.emit('mp_enter', (ack) => {
-                if (ack?.ok) setView('monopoly');
+                if (ack?.ok) {
+                  if (!ucState || ucState.phase === 'WAITING' || ucState.phase === 'GAME_OVER') clearMiniState('undercover');
+                  setView('monopoly');
+                }
                 else showToast({ channel: 'system_log', senderId: null, nickname: '大富翁', text: ack?.error?.message ?? '對局進行中', ts: Date.now() });
               });
             }}

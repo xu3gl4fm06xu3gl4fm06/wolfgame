@@ -1,6 +1,7 @@
-// BE 小遊戲欄位級 diff：uc/mp 入座/ready/開局/關房只送 uc_state_patch/mp_state_patch
+// BE 小遊戲欄位級 diff：uc/mp 入座後 ready/開局只送 uc_state_patch/mp_state_patch
 // （變動欄位＋messages drop/append），合併結果與 request_state 全量校準逐欄相等；
-// join/重連第一份永遠全量；聊天增量不重送；無變動 broadcast 不送。
+// DT：未入座 join 不送小遊戲 state，入座/重連（有座位）第一份全量；
+// 聊天增量不重送；無變動 broadcast 不送；關房後非入座不再送。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -96,29 +97,30 @@ async function assertMiniMatchesFull(st, game) {
   return full;
 }
 
-test('uc 入座/ready/開局/關房走 patch 且合併等於全量；重連全量校準', async () => {
+test('uc 入座全量、ready/開局走 patch 且合併等於全量；重連全量校準', async () => {
   const { proc, base, pw } = await startServer();
   const sts = [];
   try {
     const a = await joinPlayer(base, pw, '臥底差分甲', '198.51.105.1'); sts.push(a);
-    assert.equal(a.ucFull.length, 1, 'uc 第一份必須全量');
-    assert.equal(a.mpFull.length, 1, 'mp 第一份必須全量');
-    assert.equal(typeof a.uc.stateSeq, 'number');
-    assert.equal(typeof a.mp.stateSeq, 'number');
+    assert.equal(a.ucFull.length, 0, 'DT：未入座 join 不送 uc state');
+    assert.equal(a.mpFull.length, 0, 'DT：未入座 join 不送 mp state');
     const b = await joinPlayer(base, pw, '臥底差分乙', '198.51.105.2'); sts.push(b);
     await sleep(300);
 
-    // 入座：既有者收 patch（seats＋加入公告 append），不收全量
+    // 入座：入座者收全量，既有入座者收 patch（seats＋加入公告 append）
     assert.equal((await ack(a, 'uc_enter')).ok, true);
     assert.equal((await ack(b, 'uc_enter')).ok, true);
     await sleep(400);
-    assert.equal(b.ucFull.length, 1, '入座不可觸發 uc 全量');
-    assert.ok(b.ucPatches.length >= 1, '入座應走 uc_state_patch');
+    assert.equal(b.ucFull.length, 1, '入座第一份必須全量');
+    assert.equal(typeof b.uc.stateSeq, 'number');
+    assert.equal(b.mpFull.length, 0, 'DT：臥底入座者不收 mp state');
+    assert.ok(a.ucPatches.length >= 1, '既有入座者應走 uc_state_patch');
     assert.equal(b.uc.seats.length, 2);
     assert.ok(b.uc.messages.some((m) => m.text.includes('加入大廳')), '加入公告應經 messagesAppend 送達');
     await assertMiniMatchesFull(b, 'uc');
 
-    // 無變動 broadcast 不送：已入座者重複 uc_enter（online/暱稱未變、無公告）
+    // 無變動 broadcast 不送給其他入座者：已入座者重複 uc_enter
+    // （入座者本人強制全量校準，其他人 online/暱稱未變、無公告）
     const noChange = { full: b.ucFull.length, patches: b.ucPatches.length };
     assert.equal((await ack(a, 'uc_enter')).ok, true);
     await sleep(400);
@@ -163,7 +165,7 @@ test('uc 入座/ready/開局/關房走 patch 且合併等於全量；重連全�
     assert.ok(other.uc.messages.some((m) => m.text.includes('開局')), '開局公告應經 append 送達');
     await assertMiniMatchesFull(other, 'uc');
 
-    // 重連校準：斷線重連第一份 uc/mp 全量
+    // 重連校準：有臥底座位者重連第一份 uc 全量；無大富翁座位不送 mp
     other.s.disconnect();
     await sleep(400);
     const re = await joinPlayer(base, pw, other === a ? '臥底差分甲' : '臥底差分乙',
@@ -171,6 +173,7 @@ test('uc 入座/ready/開局/關房走 patch 且合併等於全量；重連全�
     sts.push(re);
     await sleep(300);
     assert.ok(re.ucFull.length >= 1, '重連 uc 第一份必須全量');
+    assert.equal(re.mpFull.length, 0, 'DT：無大富翁座位重連不送 mp state');
     assert.equal(re.uc.phase, 'DESCRIBE', '重連全量階段應一致');
     await assertMiniMatchesFull(re, 'uc');
   } finally {
@@ -179,7 +182,7 @@ test('uc 入座/ready/開局/關房走 patch 且合併等於全量；重連全�
   }
 });
 
-test('mp 入座/ready/速度/開局/關房走 patch，messagesDrop 清空且合併等於全量', async () => {
+test('mp 入座全量、ready/速度/開局走 patch 且合併等於全量；關房後停送、重進新全量', async () => {
   const { proc, base, pw } = await startServer();
   const sts = [];
   try {
@@ -189,8 +192,8 @@ test('mp 入座/ready/速度/開局/關房走 patch，messagesDrop 清空且合�
     assert.equal((await ack(a, 'mp_enter')).ok, true);
     assert.equal((await ack(b, 'mp_enter')).ok, true);
     await sleep(400);
-    assert.equal(b.mpFull.length, 1, '入座不可觸發 mp 全量');
-    assert.ok(b.mpPatches.length >= 1, '入座應走 mp_state_patch');
+    assert.equal(b.mpFull.length, 1, '入座第一份必須全量');
+    assert.ok(a.mpPatches.length >= 1, '既有入座者應走 mp_state_patch');
     assert.equal(b.mp.seats.length, 2);
     await assertMiniMatchesFull(b, 'mp');
 
@@ -218,19 +221,22 @@ test('mp 入座/ready/速度/開局/關房走 patch，messagesDrop 清空且合�
     assert.ok(other.mpPatches.length > beforeStart.patches, '開局應走 patch');
     await assertMiniMatchesFull(other, 'mp');
 
-    // 關房：fresh room messages 清空走 messagesDrop，seats 清空；合併等於全量
-    // （對局中關房僅主持人可，host 仍是主持人）
+    // 關房（DT）：全員離座，之後不再送 mp state/patch（前端靠 mini_closed
+    // 清本地畫面）；request_state 也要不回來。重進才是全新房全量。
     const beforeClose = { full: other.mpFull.length, patches: other.mpPatches.length };
     assert.equal((await ack(host, 'mp_close')).ok, true);
     await sleep(500);
+    assert.equal(other.mpFull.length, beforeClose.full, 'DT：關房後非入座不送 mp 全量');
+    assert.equal(other.mpPatches.length, beforeClose.patches, 'DT：關房後非入座不送 mp patch');
+    other.s.emit('request_state');
+    await sleep(400);
+    assert.equal(other.mpFull.length, beforeClose.full, 'DT：關房後 request_state 不回 mp 全量');
+    assert.equal((await ack(other, 'mp_enter')).ok, true);
+    await sleep(400);
+    assert.equal(other.mpFull.length, beforeClose.full + 1, '關房後重進應收新全量');
     assert.equal(other.mp.phase, 'WAITING');
-    assert.equal(other.mp.seats.length, 0, '關房後座位應清空');
-    assert.equal(other.mp.messages.length, 0, '關房後訊息應經 messagesDrop 清空');
-    assert.equal(other.mpFull.length, beforeClose.full, '關房不可觸發全量');
-    const closePatch = other.mpPatches.slice(beforeClose.patches)
-      .find((p) => p.messagesDrop > 0);
-    assert.ok(closePatch, '關房 patch 應帶 messagesDrop');
-    await assertMiniMatchesFull(other, 'mp');
+    assert.equal(other.mp.seats.length, 1, '新房只有自己');
+    assert.ok(!other.mp.messages.some((m) => m.text.includes('開局')), '新房不帶舊房訊息');
   } finally {
     for (const st of sts) st.s.disconnect();
     proc.kill('SIGKILL');

@@ -22,9 +22,9 @@ test('CO-1 狼人殺再來一局僅主持人、回遊戲室不 reset 全場', ()
 });
 
 test('CO-2 狼人殺結算可聊天、過期公告列不佔位、身分標在玩家卡', () => {
-  assert.equal(assertLobbyChatAllowed({ phase: 'GAME_OVER' }, 'p1').ok, true);
-  assert.equal(assertLobbyChatAllowed({ phase: 'WAITING' }, 'p1').ok, true);
-  assert.equal(assertLobbyChatAllowed({ phase: 'DAY_VOTE' }, 'p1').ok, false);
+  assert.equal(assertLobbyChatAllowed({ phase: 'GAME_OVER', seats: [{ playerId: 'p1' }] }, 'p1').ok, true);
+  assert.equal(assertLobbyChatAllowed({ phase: 'WAITING', seats: [{ playerId: 'p1' }] }, 'p1').ok, true);
+  assert.equal(assertLobbyChatAllowed({ phase: 'DAY_VOTE', seats: [{ playerId: 'p1' }] }, 'p1').ok, false);
   const game = read('src/views/Game.tsx');
   assert.ok(game.includes('結算聊天…') && game.includes("emit('chat_lobby'"));
   assert.ok(game.includes('!isGameOver && (state.mode'), '結算藏跳過發言/加票等過期旗標');

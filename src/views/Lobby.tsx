@@ -185,7 +185,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
         ) : lobbyMessages.map((m, i) => {
           if (m.channel === 'system_log') {
             return (
-              <div className="feed-system" key={`${m.ts}-${i}`}>
+              <div className="feed-system" key={m.id ?? `${m.ts}-${i}`}>
                 <span>{m.text}</span>
                 <time>{formatClock(m.ts)}</time>
               </div>
@@ -193,7 +193,7 @@ export default function Lobby({ state, onCloseRoom, onLeaveRoom, onBackToHub, on
           }
           const mine = m.senderId === self.playerId;
           return (
-            <div className={cls('feed-row', mine && 'feed-mine')} key={`${m.ts}-${i}`}>
+            <div className={cls('feed-row', mine && 'feed-mine')} key={m.id ?? `${m.ts}-${i}`}>
               {!mine && <span className="feed-avatar"><PlayerAvatar size={38} seed={(m.senderId ? seatIndexByPlayerId.get(m.senderId) : undefined) ?? m.nickname ?? m.senderId} /></span>}
               <div className="feed-bubble-wrap">
                 {!mine && <span className="feed-nick">{m.nickname ?? '玩家'}</span>}

@@ -47,13 +47,13 @@ function connect(base, cookie, ip) {
     extraHeaders: { Cookie: cookie, 'CF-Connecting-IP': ip, 'X-Forwarded-For': ip },
     reconnection: false, forceNew: true,
   });
-  const st = { socket, cookie, ip, state: null, uc: null, mp: null, joined: null, joinFailed: null, errors: [] };
+  const st = { socket, cookie, ip, state: null, uc: null, mp: null, ucEvents: 0, mpEvents: 0, joined: null, joinFailed: null, errors: [] };
   socket.on('state_update', (p) => { st.state = p; });
   socket.on('state_patch', (p) => { st.state = applyStatePatch(st.state, p); });
-  socket.on('uc_state', (p) => { st.uc = p; });
-  socket.on('mp_state', (p) => { st.mp = p; });
-  socket.on('uc_state_patch', (p) => { st.uc = applyStatePatch(st.uc, p, 120); });
-  socket.on('mp_state_patch', (p) => { st.mp = applyStatePatch(st.mp, p, 160); });
+  socket.on('uc_state', (p) => { st.ucEvents += 1; st.uc = p; });
+  socket.on('mp_state', (p) => { st.mpEvents += 1; st.mp = p; });
+  socket.on('uc_state_patch', (p) => { st.ucEvents += 1; st.uc = applyStatePatch(st.uc, p, 120); });
+  socket.on('mp_state_patch', (p) => { st.mpEvents += 1; st.mp = applyStatePatch(st.mp, p, 160); });
   socket.on('uc_message', (m) => { if (st.uc && !st.uc.messages.some((x) => x.id === m.id)) st.uc = { ...st.uc, messages: [...st.uc.messages, m].slice(-120) }; });
   socket.on('mp_message', (m) => { if (st.mp && !st.mp.messages.some((x) => x.id === m.id)) st.mp = { ...st.mp, messages: [...st.mp.messages, m].slice(-160) }; });
   socket.on('joined', (p) => { st.joined = p; });
@@ -240,9 +240,15 @@ test('跨遊戲互斥：等待中換遊戲自動離座、對局中擋下其他�
     assert.equal((await ack(S[0], 'uc_enter')).ok, true);
     await sleep(200);
     assert.ok(S[0].uc.seats.some((x) => x.playerId === S[0].uc.selfId), '甲應在臥底座位');
+    const ucEventsBeforeSwitch = S[0].ucEvents;
     assert.equal((await ack(S[0], 'mp_enter')).ok, true);
     await sleep(250);
-    assert.equal(S[0].uc.seats.some((x) => x.playerId === S[0].uc.selfId), false, '進大富翁後應離開臥底等待座位');
+    // DT：離開臥底座位後不再收 uc 投影（本地殘留由前端清），
+    // 且 request_state 也要不回 uc 全量，證明座位已釋放。
+    assert.equal(S[0].ucEvents, ucEventsBeforeSwitch, '進大富翁後不應再收 uc state');
+    S[0].socket.emit('request_state');
+    await sleep(300);
+    assert.equal(S[0].ucEvents, ucEventsBeforeSwitch, '離開臥底座位後 request_state 不回 uc 全量');
     assert.ok(S[0].mp.seats.some((x) => x.playerId === S[0].mp.selfId), '甲應在大富翁座位');
     await ack(S[0], 'mp_leave');
     await sleep(200);

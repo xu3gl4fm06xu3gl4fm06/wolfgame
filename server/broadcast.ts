@@ -87,7 +87,9 @@ export function createBroadcaster(
       const { ghostViewers: _gv, ...wire } = msg;
       for (const [playerId, socketIds] of getSocketIds()) {
         const seat = findSeatByPlayerId(state, playerId);
-        if (msg.channel === 'dead_chat' && seat?.alive !== false) continue;
+        // DU：未入座者不收增量（與 projectStateFor 一致），hub 不可旁聽。
+        if (!seat) continue;
+        if (msg.channel === 'dead_chat' && seat.alive !== false) continue;
         if (msg.channel === 'ghost_chat') {
           const viewers = msg.ghostViewers;
           // 沒有 ghostViewers 或不是這兩人 → 不投遞（雙重裁剪：projectStateFor 亦過濾）。
@@ -100,7 +102,11 @@ export function createBroadcaster(
           // 收件人判定與 projectStateFor 過濾一致，故序列仍與投影對齊。
           const entry = cache.get(socketId);
           const key = diffMsgKey(msg);
-          if (entry && entry.playerId === playerId && key !== null) entry.msgKeys.push(key);
+          if (entry && entry.playerId === playerId && key !== null) {
+            entry.msgKeys.push(key);
+            // DU：純聊天不觸發 broadcast，快取不會重置；比照小遊戲裁到上限防無限成長。
+            if (entry.msgKeys.length > 1000) entry.msgKeys.splice(0, entry.msgKeys.length - 1000);
+          }
         }
       }
     },

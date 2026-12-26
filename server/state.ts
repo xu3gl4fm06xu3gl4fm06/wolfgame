@@ -627,7 +627,9 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
   // - dead_chat：僅已出局者（alive === false）。
   // - lobby_chat：僅 WAITING 階段全體可見；開局後訊息由 game.ts 清空，這裡仍雙重把關。
   // - ghost_chat：僅該訊息 ghostViewers 指定的兩名 playerId 可見，其餘一律看不到。
-  const messages: ChatMessage[] = s.messages.filter((m) => {
+  // DU：未入座（停在遊戲選擇頁）不給任何聊天/公告內容。舊版 public_speech/
+  // system_log/lobby_chat 對所有登入者可見，hub 原始 socket 可旁聽整局發言與公告。
+  const messages: ChatMessage[] = !selfSeat ? [] : s.messages.filter((m) => {
     switch (m.channel) {
       case 'system_log':
       case 'public_speech':
@@ -643,6 +645,11 @@ export function projectStateFor(s: RoomState, playerId: string): PublicState {
       default:
         return false;
     }
+  }).map((m) => {
+    // DU：ghostViewers 只供伺服端裁剪，全量投影也不上線路（增量路徑已剝）。
+    if (m.ghostViewers === undefined) return m;
+    const { ghostViewers: _gv, ...wire } = m;
+    return wire;
   });
 
   const livingIds = livingPlayers(s).map((st) => st.playerId as string);
